@@ -438,3 +438,92 @@ def test_shown_credential_holds_no_secret() -> None:
     )
     assert creds.secret not in repr(shown)
     assert not hasattr(shown, "secret")
+
+
+# --- findings of the second review -----------------------------------------
+
+
+@pytest.mark.parametrize("sandbox", ["dev", None, ""])
+def test_config_with_sandbox_and_no_credential_field_is_not_a_partial_source(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str], sandbox: object
+) -> None:
+    _write(tmp_path / "config.json", {"sandbox": sandbox})
+    found = _lookup(tmp_path, scan_all=True)
+    assert found.sources == []
+    assert [(p.code, p.missing) for p in found.problems] == [("no_credential", ())]
+    assert "Incomplete sources" not in found.problems[0].message
+    assert found.notices == []
+
+
+def test_config_with_sandbox_below_a_complete_environment_gives_no_notice(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    for name, value in A.items():
+        monkeypatch.setenv(name.upper(), value)
+    _write(tmp_path / "config.json", {"sandbox": "dev"})
+    found = _lookup(tmp_path, scan_all=True)
+    assert [(s.kind, s.used) for s in found.sources] == [("environment", True)]
+    assert found.notices == []
+
+
+def test_null_sandbox_is_not_listed_as_a_field(tmp_path: Path) -> None:
+    _write(tmp_path / "config.json", {**A, "sandbox": None})
+    assert _lookup(tmp_path).sources[0].fields == ["org_id", "client_id", "secret", "scopes"]
+
+
+def test_scan_lists_the_profile_variable_below_a_profile_flag(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    _write(tmp_path / ".aa" / "orgs" / "prod" / "config.json", A)
+    _write(tmp_path / ".aa" / "orgs" / "other" / "config.json", {"org_id": B["org_id"]}, mode=0o644)
+    monkeypatch.setenv("AA_PROFILE", "other")
+    found = _lookup(tmp_path, profile="prod", scan_all=True)
+    assert found.error is None
+    assert found.profile == "prod"
+    assert found.creds is not None
+    assert found.creds.source == "profile:prod"
+    assert [(s.kind, s.name, s.used, s.skipped) for s in found.sources] == [
+        ("flag_profile", "profile prod", True, None),
+        ("profile_variable", "profile other", False, "partial"),
+    ]
+    assert found.problems == []
+    if os.name != "nt":
+        assert [w.code for w in found.warnings] == ["file_readable_by_others"]
+    # A normal run does not read the profile of the variable at all.
+    assert [s.kind for s in _lookup(tmp_path, profile="prod").sources] == ["flag_profile"]
+
+
+@pytest.mark.parametrize("name", ["missing", "../x"])
+def test_scan_leaves_out_a_profile_variable_that_cannot_be_read(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, name: str
+) -> None:
+    _write(tmp_path / ".aa" / "orgs" / "prod" / "config.json", A)
+    monkeypatch.setenv("AA_PROFILE", name)
+    found = _lookup(tmp_path, profile="prod", scan_all=True)
+    assert found.error is None
+    assert [s.kind for s in found.sources] == ["flag_profile"]
+    assert found.problems == []
+    assert found.warnings == []
+
+
+def test_old_style_profile_name_warning_is_in_the_lookup_result(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    _write(tmp_path / ".aa" / "orgs" / "my profile" / "config.json", A)
+    found = _lookup(tmp_path, profile="my profile")
+    assert capsys.readouterr().err == ""
+    assert [w.code for w in found.warnings] == [None]
+    assert found.warnings[0].message.startswith("profile name 'my profile' breaks the profile name rule")
+    found.announce()
+    assert capsys.readouterr().err.count("\n") == 1
+
+
+def test_scrub_removes_the_secret_and_masks_the_client_id() -> None:
+    creds = credentials.Credentials(source="x", **A)
+    text = f"client_secret={A['secret']} id {A['client_id']} again {A['secret']} access_token=ab+cd/ef=%3D&x=1"
+    assert credentials.scrub(text, creds) == (
+        "client_secret=[REDACTED] id aaaa****4444 again **** access_token=[REDACTED]&x=1"
+    )
+
+
+def test_scrub_leaves_a_very_short_value_alone() -> None:
+    creds = credentials.Credentials(org_id="O", client_id="C", secret="S", scopes="X", source="x")
+    assert credentials.scrub("ConnectionError: Socket closed", creds) == "ConnectionError: Socket closed"

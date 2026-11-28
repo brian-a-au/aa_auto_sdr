@@ -28,6 +28,7 @@ _REQUIRED_FIELDS = ("org_id", "client_id", "secret", "scopes")
 _KNOWN_FILE_KEYS = (*_REQUIRED_FIELDS, "sandbox")
 
 MASK = "****"
+_SCRUB_MIN_LENGTH = 8
 
 
 def mask_client_id(client_id: str) -> str:
@@ -85,6 +86,22 @@ class ShownCredential:
     org_id: str
     client_id: str
     scopes: str
+
+
+def scrub(text: str, creds: Credentials) -> str:
+    """`text` with every copy of the secret replaced by `****` and the client ID masked.
+
+    For text that comes from Adobe or from the SDK and is shown to the person,
+    e.g. an error message. The token patterns of the log filter are applied too.
+    A value shorter than 8 characters is left alone, because it would also
+    match parts of ordinary words. Adobe does not issue values that short."""
+    from aa_auto_sdr.core.logging import redact_text
+
+    if len(creds.secret) >= _SCRUB_MIN_LENGTH:
+        text = text.replace(creds.secret, MASK)
+    if len(creds.client_id) >= _SCRUB_MIN_LENGTH:
+        text = text.replace(creds.client_id, mask_client_id(creds.client_id))
+    return redact_text(text)
 
 
 def _missing_fields(c: Credentials) -> list[str]:
@@ -154,7 +171,8 @@ def _read_json_source(path: Path, label: str, source: str) -> tuple[Credentials,
     for key in data:
         if key not in _KNOWN_FILE_KEYS:
             logger.debug("unknown_key key=%s path=%s (ignored)", key, path, extra={"path": str(path)})
-    return _from_dict(data, source=source), "sandbox" in data
+    sandbox = data.get("sandbox")
+    return _from_dict(data, source=source), sandbox is not None and bool(str(sandbox).strip())
 
 
 @dataclass(frozen=True, slots=True)
@@ -248,6 +266,11 @@ def _fail(out: Lookup, error: ConfigError) -> Lookup:
     return out
 
 
+def _holds_credential_field(report: SourceReport) -> bool:
+    """True when the source holds one or more of the four fields. `sandbox` is not one of them."""
+    return any(f != "sandbox" for f in report.fields)
+
+
 def _present_fields(c: Credentials, *, sandbox: bool = False) -> list[str]:
     present = [f for f in _REQUIRED_FIELDS if getattr(c, f).strip()]
     return [*present, "sandbox"] if sandbox else present
@@ -276,9 +299,10 @@ def _report(
         fields=_present_fields(creds, sandbox=sandbox),
         missing=_missing_fields(creds),
     )
-    if report.fields:
+    # A file that holds `sandbox` and none of the four fields is not a credential source.
+    if _holds_credential_field(report):
         out.sources.append(report)
-        if path is not None and [f for f in report.fields if f != "sandbox"]:
+        if path is not None:
             _check_file_mode(out, path)
     return report
 
@@ -334,15 +358,32 @@ def _lookup_profile(out: Lookup, name: str, kind: str, profiles_base: Path | Non
     logger.debug("resolve attempt source=profile:%s", name)
     out.profile = name
     try:
-        profiles.check_profile_name(name, base=profiles_base)
+        warning = profiles.profile_name_warning(name, base=profiles_base)
     except ConfigError as exc:
         _fail(out, exc)
         return
+    if warning:
+        out.warnings.append(Message(None, warning))
     path = profiles.profile_config_path(name, base=profiles_base)
     if not os.path.exists(path):
         _fail(out, _error(f"Profile '{name}' not found at {path}", "profile_not_found"))
         return
     _lookup_explicit_file(out, kind, f"profile {name}", path, f"Profile '{name}'", f"profile:{name}")
+
+
+def _list_profile_variable(out: Lookup, name: str, profiles_base: Path | None) -> None:
+    """For the config check: list the AA_PROFILE profile below a --profile or --config that won.
+
+    The profile is not used, so a profile that is missing or damaged is left
+    out, and nothing about it becomes a problem of this lookup."""
+    scratch = Lookup()
+    _lookup_profile(scratch, name, "profile_variable", profiles_base)
+    for report in scratch.sources:
+        report.used = False
+        report.skipped = report.skipped or "lower_priority"
+        out.sources.append(report)
+    if scratch.sources:
+        out.warnings.extend(scratch.warnings)
 
 
 def _lookup_config_flag(out: Lookup, path: Path) -> None:
@@ -451,7 +492,7 @@ def _lookup_ambient(out: Lookup, working_dir: Path, *, scan_all: bool, explicit_
         elif _is_complete(creds):
             _use(out, report, creds)
             found = True
-        elif report.fields:
+        elif _holds_credential_field(report):
             _skip_partial(out, report)
 
     if not found:
@@ -510,6 +551,8 @@ def lookup(
         explicit = False
     if explicit and (out.error is not None or not scan_all):
         return out
+    if (config_path or profile) and os.environ.get("AA_PROFILE"):
+        _list_profile_variable(out, os.environ["AA_PROFILE"], profiles_base)
     _lookup_ambient(out, working_dir, scan_all=scan_all, explicit_won=explicit)
     return out
 

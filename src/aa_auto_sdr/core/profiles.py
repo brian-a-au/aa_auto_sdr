@@ -68,17 +68,28 @@ def check_profile_name(name: str, *, base: Path | None = None) -> None:
     name that is one plain folder name and already has a folder under orgs/
     is accepted, with one warning. A name with a path separator, or `.` or
     `..`, is always refused, so it never reaches a path."""
+    warning = profile_name_warning(name, base=base)
+    if warning:
+        notices.say("warning", warning)
+
+
+def profile_name_warning(name: str, *, base: Path | None = None) -> str | None:
+    """The check of `check_profile_name`, with the warning returned and not printed.
+
+    The credential lookup uses it, so that the warning is also in the lookup
+    result and in the config check JSON. Returns None for a name that keeps
+    the rule."""
     try:
         validate_profile_name(name)
     except ConfigError:
         if not _is_one_folder_under_orgs(name, base) or not os.path.isdir(_profile_dir(name, base)):
             raise
-        notices.say(
-            "warning",
+        return (
             f"profile name '{name}' breaks the profile name rule (letters, digits, dots, underscores and "
             "hyphens, starting with a letter or a digit, 64 characters or fewer). The profile still works. "
-            "Import it again under a new name to remove this warning.",
+            "Import it again under a new name to remove this warning."
         )
+    return None
 
 
 def _profile_dir(name: str, base: Path | None) -> Path:
