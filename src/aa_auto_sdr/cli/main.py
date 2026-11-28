@@ -23,6 +23,7 @@ from aa_auto_sdr.cli.parser import (
     _configured_long_options,
     build_parser,
 )
+from aa_auto_sdr.core.exceptions import ConfigError
 from aa_auto_sdr.core.exit_codes import ExitCode
 from aa_auto_sdr.core.logging import infer_run_mode, setup_logging
 
@@ -732,7 +733,36 @@ def _explicit_format(ns: argparse.Namespace, argv: list[str]) -> str | None:
 
 
 def run(argv: list[str]) -> int:
-    """CLI entry point.
+    """CLI entry point. Runs one command and forgets the `--config` path of the run after it.
+
+    The path is module state in `core.credentials`. Clearing it here keeps a
+    second `run()` call in the same process, or a caller that uses the lookup
+    after `run()`, from reading the `--config` file of an earlier run."""
+    from aa_auto_sdr.core import credentials
+
+    try:
+        return _run(argv)
+    finally:
+        credentials.set_config_path(None)
+
+
+def _early_error(ns: argparse.Namespace, message: str, exit_code: int) -> int:
+    """Report an error found before any command runs. Returns `exit_code`.
+
+    A run that writes its result to stdout gets the JSON error envelope on
+    stderr, like every later error of such a run."""
+    if is_stdout_path(getattr(ns, "output", None)):
+        from aa_auto_sdr.output.error_envelope import emit_error_envelope
+
+        error_class = ValueError if exit_code == ExitCode.USAGE.value else ConfigError
+        emit_error_envelope(error_class(message), exit_code)
+    else:
+        print(f"error: {message}", file=sys.stderr)
+    return exit_code
+
+
+def _run(argv: list[str]) -> int:
+    """Parse the command line and run one command.
 
     Order of namespace mutations (each step reads the post-step state of
     the previous one):
@@ -770,12 +800,13 @@ def run(argv: list[str]) -> int:
     # --config and --profile both name the credential, so giving both is an
     # error. Checked before any command so that no lookup runs with both set.
     if ns.config and ns.profile:
-        print("error: --profile and --config cannot be used together. Give one of them.", file=sys.stderr)
-        return ExitCode.USAGE.value
+        message = "--profile and --config cannot be used together. Give one of them."
+        return _early_error(ns, message, ExitCode.USAGE.value)
     # --profile-test names a profile too, so the message names the option the person typed.
-    if ns.config and ns.profile_test:
-        print("error: --profile-test and --config cannot be used together. Give one of them.", file=sys.stderr)
-        return ExitCode.USAGE.value
+    # An empty name still counts as the option being given.
+    if ns.config and ns.profile_test is not None:
+        message = "--profile-test and --config cannot be used together. Give one of them."
+        return _early_error(ns, message, ExitCode.USAGE.value)
     from aa_auto_sdr.core import credentials
 
     credentials.set_config_path(ns.config)
@@ -785,13 +816,11 @@ def run(argv: list[str]) -> int:
     # are left out: they report an invalid name themselves, also as JSON.
     if ns.profile is not None and not (ns.show_config or ns.config_status):
         from aa_auto_sdr.core import profiles
-        from aa_auto_sdr.core.exceptions import ConfigError
 
         try:
             profiles.check_profile_name(ns.profile)
         except ConfigError as exc:
-            print(f"error: {exc}", file=sys.stderr)
-            return ExitCode.CONFIG.value
+            return _early_error(ns, str(exc), ExitCode.CONFIG.value)
 
     # v1.10.0 — sampling flag mode-scoping. Uses raise SystemExit (not return)
     # so the exit happens before setup_logging/run_start fire — matches argparse's
@@ -998,7 +1027,9 @@ def _dispatch(ns: argparse.Namespace, parser: argparse.ArgumentParser, argv: lis
         ("profile_show", "--profile-show"),
     )
     for attr, flag in _inline_id_actions:
-        if getattr(ns, attr) and rsids:
+        # An empty profile name is still the option being given.
+        given = getattr(ns, attr) is not None if attr.startswith("profile_") else bool(getattr(ns, attr))
+        if given and rsids:
             print(
                 f"error: {flag} takes its RSID inline; extra positional arguments are not supported",
                 file=sys.stderr,
@@ -1016,7 +1047,6 @@ def _dispatch(ns: argparse.Namespace, parser: argparse.ArgumentParser, argv: lis
     # v1.12.0 — load --quality-policy file (if any) and fill unset CLI fields
     # before any branch can read them. CLI flags always win.
     if getattr(ns, "quality_policy", None) is not None:
-        from aa_auto_sdr.core.exceptions import ConfigError
         from aa_auto_sdr.sdr.quality_policy import apply_policy_defaults, load_policy
 
         try:
@@ -1226,11 +1256,11 @@ def _dispatch(ns: argparse.Namespace, parser: argparse.ArgumentParser, argv: lis
         from aa_auto_sdr.cli.commands import profiles as prof_cmd
 
         return prof_cmd.list_run(format_name=ns.format)
-    if ns.profile_test:
+    if ns.profile_test is not None:  # an empty name reaches the name check
         from aa_auto_sdr.cli.commands import profiles as prof_cmd
 
         return prof_cmd.test_run(ns.profile_test, retry_policy=ns.retry_policy, format_name=_explicit_format(ns, argv))
-    if ns.profile_show:
+    if ns.profile_show is not None:  # an empty name reaches the name check
         from aa_auto_sdr.cli.commands import profiles as prof_cmd
 
         return prof_cmd.show_run(ns.profile_show)

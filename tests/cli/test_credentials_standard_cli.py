@@ -307,6 +307,9 @@ def test_token_request_sends_the_credential_as_form_fields(monkeypatch: pytest.M
         (200, ["access_token"], "unreachable"),
         (400, {"error": "invalid_client", "error_description": "invalid client_id parameter"}, "bad_client_id"),
         (401, {"error": "invalid_client", "error_description": "invalid client_secret parameter"}, "bad_secret"),
+        (401, {"error": "invalid_client", "error_description": "Invalid Client Secret"}, "bad_secret"),
+        (307, ValueError("not json"), "unreachable"),
+        (302, {"error": "invalid_client"}, "unreachable"),
         (400, {"error": "invalid_client"}, "bad_client_id"),
         (400, {"error": "invalid_scope", "error_description": "scope is not allowed"}, "scopes_rejected"),
         (503, {"error": "server_error", "error_description": "try later"}, "sign_in_failed"),
@@ -336,7 +339,9 @@ def test_post_makes_one_form_request_with_a_timeout(monkeypatch: pytest.MonkeyPa
 
     seen: list[tuple[str, dict[str, str], Any]] = []
 
-    def fake(url: str, *, data: dict[str, str], timeout: Any) -> _Answer:
+    def fake(url: str, *, data: dict[str, str], timeout: Any, allow_redirects: bool) -> _Answer:
+        # A redirect must not be followed: a 307 or 308 would send the secret on.
+        assert allow_redirects is False
         seen.append((url, data, timeout))
         return _Answer(200, {"access_token": "stub-token"})
 
@@ -356,7 +361,7 @@ def test_adobe_message_is_cut_and_holds_no_secret(monkeypatch: pytest.MonkeyPatc
     assert result.message is not None
     assert len(result.message) == 200
     assert secret not in result.message
-    assert result.message.startswith("Adobe answered HTTP 400: client_secret=**** was refused for ****.")
+    assert result.message.startswith("Adobe answered HTTP 400: client_secret=[REDACTED] was refused for ****.")
 
 
 def test_adobe_message_shows_the_client_id_masked(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -651,3 +656,137 @@ def test_config_check_reports_an_invalid_name_as_json(home: Path, capsys: pytest
     code, out, _ = _cli(["--config-status", "--format", "json", "--profile", "../x"], capsys)
     assert code == ExitCode.CONFIG.value
     assert [p["code"] for p in json.loads(out)["problems"]] == ["invalid_profile_name"]
+
+
+# --- findings of the second review -----------------------------------------
+
+
+@pytest.mark.parametrize("error_class", [AuthError, ApiError])
+def test_profile_test_company_check_message_holds_no_secret_and_masks_the_client_id(
+    home: Path,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+    error_class: type[Exception],
+) -> None:
+    secret = "fake+secret/A=not%a-credential"
+    _profile(tmp_path, "prod", {**A, "secret": secret})
+    _answer(monkeypatch, 200, {"access_token": "stub-token"})
+    _company(monkeypatch, error_class(f"POST failed: client_secret={secret} client {A['client_id']} sent {secret}"))
+    for argv in (["--profile-test", "prod"], ["--profile-test", "prod", "--format", "json"]):
+        _, out, err = _cli(argv, capsys)
+        assert secret not in out + err
+        assert "secret/A" not in out + err
+        assert A["client_id"] not in out + err
+        assert "client aaaa****4444 sent ****" in out
+
+
+def test_bootstrap_error_holds_no_secret_and_masks_the_client_id(monkeypatch: pytest.MonkeyPatch) -> None:
+    from unittest.mock import MagicMock
+
+    from aa_auto_sdr.api import client as api_client
+
+    sdk = MagicMock()
+    sdk.Login.side_effect = RuntimeError(f"bad answer for {A['client_id']} with {A['secret']}")
+    monkeypatch.setattr(api_client, "aanalytics2", sdk)
+    with pytest.raises(ApiError) as excinfo:
+        api_client.AaClient.from_credentials(_creds())
+    assert str(excinfo.value) == "auth bootstrap failed at sign-in: RuntimeError: bad answer for aaaa****4444 with ****"
+
+
+@pytest.mark.parametrize("flag", ["--profile-test", "--profile-show"])
+def test_empty_name_of_a_profile_command_is_an_invalid_name(
+    home: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str], flag: str
+) -> None:
+    # A complete credential in the environment must not be tested in place of the profile.
+    for name, value in A.items():
+        monkeypatch.setenv(name.upper(), value)
+    monkeypatch.setattr(profiles_cmd, "request_token", lambda _c: pytest.fail("no sign-in for an empty name"))
+    code, out, err = _cli([flag, ""], capsys)
+    assert code == ExitCode.CONFIG.value
+    assert "invalid profile name '': the name is empty" in out + err
+    code, _, err = _cli([flag, "", "rs1"], capsys)
+    assert code == ExitCode.USAGE.value
+    assert f"error: {flag} takes its RSID inline" in err
+
+
+def test_empty_profile_test_name_with_config_is_still_a_usage_error(
+    home: Path, tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    path = _write(tmp_path / "cred.json", A)
+    code, _, err = _cli(["--profile-test", "", "--config", str(path)], capsys)
+    assert code == ExitCode.USAGE.value
+    assert err == "error: --profile-test and --config cannot be used together. Give one of them.\n"
+
+
+def test_empty_profile_test_name_as_json_has_the_code(home: Path, capsys: pytest.CaptureFixture[str]) -> None:
+    code, out, _ = _cli(["--profile-test", "", "--format", "json"], capsys)
+    assert code == ExitCode.CONFIG.value
+    assert [p["code"] for p in json.loads(out)["problems"]] == ["invalid_profile_name"]
+
+
+@pytest.mark.parametrize(
+    ("argv", "exit_code", "error_type", "text"),
+    [
+        (["rs1", "--format", "json", "--output", "-", "--profile", "../other"], 10, "ConfigError", "invalid profile"),
+        (
+            ["--render-from", "rs1@latest", "--agent-mode", "--profile", "../other"],
+            10,
+            "ConfigError",
+            "invalid profile",
+        ),
+        (["rs1", "--agent-mode", "--profile", "prod", "--config", "c.json"], 2, "ValueError", "--profile and --config"),
+    ],
+)
+def test_early_credential_errors_of_a_stdout_run_are_json_envelopes(
+    home: Path, capsys: pytest.CaptureFixture[str], argv: list[str], exit_code: int, error_type: str, text: str
+) -> None:
+    code, out, err = _cli(argv, capsys)
+    assert code == exit_code
+    assert out == ""
+    envelope = json.loads(err)["error"]
+    assert (envelope["code"], envelope["type"]) == (exit_code, error_type)
+    assert text in envelope["message"]
+
+
+def test_config_path_is_cleared_when_the_run_ends(
+    home: Path, tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    from aa_auto_sdr.core import credentials
+
+    path = _write(tmp_path / "cred.json", A)
+    _profile(tmp_path, "prod", B)
+    code, _, _ = _cli(["--validate-config", "--config", str(path)], capsys)
+    assert code == ExitCode.OK.value
+    assert credentials.resolve(profile="prod").source == "profile:prod"
+
+
+def test_config_check_json_holds_the_warning_about_an_old_style_name(
+    home: Path, tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    _profile(tmp_path, "my profile", A)
+    code, out, err = _cli(["--config-status", "--format", "json", "--profile", "my profile"], capsys)
+    assert code == ExitCode.OK.value
+    warnings = json.loads(out)["warnings"]
+    assert len(warnings) == 1
+    assert warnings[0]["message"].startswith("profile name 'my profile' breaks the profile name rule")
+    assert err.count("warning: profile name 'my profile'") == 1
+
+
+def test_config_check_lists_the_profile_variable_below_a_config_file(
+    home: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    path = _write(tmp_path / "cred.json", A)
+    _profile(tmp_path, "other", B)
+    monkeypatch.setenv("AA_PROFILE", "other")
+    monkeypatch.setenv("ORG_ID", B["org_id"])
+    code, out, _ = _cli(["--config-status", "--format", "json", "--config", str(path)], capsys)
+    report = json.loads(out)
+    assert code == ExitCode.OK.value
+    assert [(s["kind"], s["used"], s["skipped"]) for s in report["sources"]] == [
+        ("flag_config", True, None),
+        ("profile_variable", False, "lower_priority"),
+        ("environment", False, "lower_priority"),
+    ]
+    assert report["profile"] is None
+    assert report["credential"]["client_id"] == "aaaa****4444"

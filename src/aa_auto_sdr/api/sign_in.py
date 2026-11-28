@@ -13,7 +13,7 @@ from __future__ import annotations
 from dataclasses import dataclass
 from typing import Any
 
-from aa_auto_sdr.core.credentials import MASK, Credentials, mask_client_id
+from aa_auto_sdr.core.credentials import Credentials, scrub
 
 IMS_SIGN_IN_URL = "https://ims-na1.adobelogin.com/ims/token/v3"
 # Seconds to wait for a connection, and then for the answer.
@@ -62,20 +62,16 @@ def _post(url: str, data: dict[str, str]) -> Any:
     """The one network call of this module. Tests replace it."""
     import requests
 
-    return requests.post(url, data=data, timeout=TIMEOUT)
+    # A redirect is not followed. A 307 or 308 answer would send the form,
+    # and so the secret, to the address the answer names.
+    return requests.post(url, data=data, timeout=TIMEOUT, allow_redirects=False)
 
 
 def _without_secret(text: str, creds: Credentials) -> str:
     """Adobe's text with any copy of the secret removed, cut to MESSAGE_LIMIT characters.
 
     A copy of the client ID is shown masked, as everywhere else."""
-    from aa_auto_sdr.core.logging import redact_text
-
-    if creds.secret:
-        text = text.replace(creds.secret, MASK)
-    if creds.client_id:
-        text = text.replace(creds.client_id, mask_client_id(creds.client_id))
-    return redact_text(text)[:MESSAGE_LIMIT]
+    return scrub(text, creds)[:MESSAGE_LIMIT]
 
 
 def _failed(code: str, *, no_answer: bool = False) -> StepResult:
@@ -110,9 +106,12 @@ def request_token(creds: Credentials) -> StepResult:
         # Adobe answers 200 only with a token. Another 200 comes from something
         # between, e.g. a proxy or the sign-in page of a network.
         return _failed("unreachable")
+    if 300 <= resp.status_code < 400:
+        # Adobe's sign-in service does not redirect a token request. Something between did.
+        return _failed("unreachable")
     error = str(body.get("error") or "")
     description = str(body.get("error_description") or "")
-    if error == "invalid_client" and "secret" in description:
+    if error == "invalid_client" and "secret" in description.lower():
         return _failed("bad_secret")
     if error == "invalid_client":
         return _failed("bad_client_id")

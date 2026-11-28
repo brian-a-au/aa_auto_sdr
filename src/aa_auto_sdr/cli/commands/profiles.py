@@ -76,18 +76,24 @@ def _company_check(
 
     Returns the result, the company ID, the exit code and the label of the
     old `FAIL [...]` line."""
+
+    def shown(exc: Exception) -> str:
+        # The SDK can repeat the request in its error, so the message goes to
+        # stdout with the secret removed and the client ID masked.
+        return credentials.scrub(str(exc), creds)
+
     try:
         from aa_auto_sdr.api.client import AaClient
 
         client = AaClient.from_credentials(creds, retry_policy=retry_policy)
     except NoCompanyAccessError as exc:
-        return StepResult(False, "no_product_access", str(exc)), None, ExitCode.AUTH.value, "auth"
+        return StepResult(False, "no_product_access", shown(exc)), None, ExitCode.AUTH.value, "auth"
     except AuthError as exc:
-        return StepResult(False, "unreachable", str(exc)), None, ExitCode.AUTH.value, "auth"
+        return StepResult(False, "unreachable", shown(exc)), None, ExitCode.AUTH.value, "auth"
     except ApiError as exc:
         # The bootstrap retries getCompanyId, so an exhausted budget arrives
         # here as TransientApiError rather than AuthError.
-        return StepResult(False, "unreachable", str(exc)), None, ExitCode.API.value, "api"
+        return StepResult(False, "unreachable", shown(exc)), None, ExitCode.API.value, "api"
     return StepResult(True), client.company_id, ExitCode.OK.value, ""
 
 
@@ -121,6 +127,9 @@ def test_run(
         sign_in_result, company, company_id = NOT_RUN, NOT_RUN, None
         label, failure, problem_code = "", "", ""
         try:
+            # The lookup reads an empty name as "no profile" and would go on to
+            # the other sources, so the name is checked here first.
+            profiles.check_profile_name(name, base=base)
             creds = credentials.resolve(profile=name, profiles_base=base)
         except ConfigError as exc:
             exit_code, label, failure = ExitCode.CONFIG.value, "config", str(exc)

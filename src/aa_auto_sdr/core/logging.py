@@ -38,8 +38,9 @@ _REDACTION_PATTERNS = (
     # Character class covers URL-safe base64 (`-`, `_`) and standard base64 (`+`, `/`, `=`).
     (re.compile(r"Bearer\s+[A-Za-z0-9._\-+/=]+", re.IGNORECASE), "Bearer [REDACTED]"),
     (re.compile(r"Authorization:\s*[^\r\n]+", re.IGNORECASE), "Authorization: [REDACTED]"),
-    (re.compile(r"client_secret=[A-Za-z0-9._\-]+", re.IGNORECASE), "client_secret=[REDACTED]"),
-    (re.compile(r"access_token=[A-Za-z0-9._\-]+", re.IGNORECASE), "access_token=[REDACTED]"),
+    # The value runs to the next space, quote or `&`, so a value with `+`, `/`, `=` or `%` is covered whole.
+    (re.compile(r"client_secret=[^\s&'\"]+", re.IGNORECASE), "client_secret=[REDACTED]"),
+    (re.compile(r"access_token=[^\s&'\"]+", re.IGNORECASE), "access_token=[REDACTED]"),
 )
 _SENSITIVE_FIELDS = frozenset({"secret", "client_secret", "access_token", "authorization", "bearer"})
 _REDACTION_SENTINEL = "[log-redaction-error]"
