@@ -37,7 +37,8 @@ installed, two situations now give a different credential, because
   the `env` extra, and without it such a run stopped when the variables were
   only in `.env`. The file is loaded into the environment after the Adobe
   credential lookup has run, so it does not change which Adobe credential the
-  run uses.
+  run uses. When that file cannot be read, or is not UTF-8, the run prints a
+  warning, skips the file, and goes on.
 - A `.env` file that cannot be read, or that is not UTF-8, used to stop the
   run with exit 10 when the `env` extra was installed. The tool now prints a
   warning, skips the file, and goes on to `config.json`.
@@ -51,7 +52,17 @@ installed, two situations now give a different credential, because
   already exists under a name that breaks the rule still works, and the tool
   prints one warning.
   The name is also checked before the tool builds a snapshot folder path from
-  `--profile`, so `--profile ../other --list-snapshots` now exits 10.
+  `--profile`, so `--profile ../other --list-snapshots` now exits 10. A run
+  that writes its result to stdout (`--output -` or `--agent-mode`) gets this
+  error as the JSON error envelope on stderr, like its other errors.
+- `--profile-test ""` and `--profile-show ""` used to print the usage text and
+  exit 2, and `--profile-test "" <RSID>` used to skip the test and generate
+  the SDR. An empty name now exits 10 with `invalid profile name`, and an
+  extra report suite argument exits 2.
+- The log and the error messages now replace the whole value after
+  `client_secret=` and `access_token=`. Before, the replacement stopped at
+  the first character that was not a letter, a digit, `.`, `_` or `-`, so
+  the rest of a value with a character such as `+` stayed in the text.
 - The client ID is now masked the same way everywhere: the first 4
   characters, `****`, and the last 4 characters, e.g., `aaaa****4444`. A
   client ID of 8 characters or fewer is shown as `****`. `--show-config`,
@@ -67,7 +78,11 @@ installed, two situations now give a different credential, because
   for sign-in and one for the company check. It makes its own token request
   to Adobe's sign-in service first, and runs the company check only when
   sign-in worked. The `PASS` and `FAIL [config]`, `FAIL [auth]` and
-  `FAIL [api]` lines and the exit codes are as before.
+  `FAIL [api]` lines and the exit codes are as before. The token request
+  does not follow a redirect, so the secret is never sent to another
+  address, and a redirect answer is reported as `unreachable`. A message from
+  Adobe or from the SDK is printed with the secret removed and the client ID
+  masked. The same holds for the sign-in error of every other command.
 - When the credential sees no Analytics company, every command now prints
   the same message: "Sign-in worked, but this credential sees no Analytics
   company. In the Adobe Admin Console, add the credential's technical account
@@ -88,7 +103,8 @@ installed, two situations now give a different credential, because
   check as JSON, with `"schema": "adobe-credentials/v1/config-check"`. It
   lists every source that held a value, the masked client ID, `secret_set`,
   the scopes, the problems, the notices and the warnings. There is no
-  `secret` key. These commands had no JSON output before. They print JSON
+  `secret` key. With `--profile` or `--config`, the list also holds the
+  profile of `AA_PROFILE` as a source that was not used. These commands had no JSON output before. They print JSON
   only when `--format json` is on the command line, so `--agent-mode` alone
   leaves their text output as it is.
 - `--format json` on `--profile-test` prints the live test as JSON, with

@@ -128,7 +128,7 @@ A failed result has a code:
 | `scopes_rejected` | sign-in | Adobe rejected one or more scopes. |
 | `sign_in_failed` | sign-in | Sign-in failed for another reason. The message holds Adobe's own text, cut to 200 characters. |
 | `no_product_access` | company check | Sign-in worked and the credential sees no Analytics company. Add the credential's technical account to an Analytics product profile in the Admin Console. |
-| `unreachable` | either | The tool could not reach Adobe, or the answer did not come from Adobe. |
+| `unreachable` | either | The tool could not reach Adobe, or the answer did not come from Adobe. A redirect answer to the token request counts as this, and the tool does not follow it. |
 
 Add `--format json` for JSON on stdout with `"schema": "adobe-credentials/v1/live-test"`.
 
