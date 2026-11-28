@@ -13,10 +13,21 @@ from typing import Any
 
 
 def _maybe_load_dotenv() -> None:
-    """Load a ``.env`` file. ``python-dotenv`` is a required dependency."""
+    """Load a ``.env`` file. ``python-dotenv`` is a required dependency.
+
+    A file that cannot be read, or that is not UTF-8, is skipped with one
+    warning, as the credential lookup does."""
     from dotenv import load_dotenv
 
-    load_dotenv()
+    from aa_auto_sdr.core import notices
+
+    try:
+        load_dotenv()
+    except (OSError, UnicodeDecodeError) as exc:
+        reason = exc.strerror or str(exc) if isinstance(exc, OSError) else "the file is not valid UTF-8"
+        notices.say(
+            "warning", f".env: could not read the file for the Notion variables: {reason}. The file was skipped."
+        )
 
 
 def _require_notion_client() -> Any:
