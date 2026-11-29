@@ -985,3 +985,98 @@ def test_config_check_lists_the_dotenv_value_replaced_notice(
     code, out, err = _cli(["--config-status"], capsys)
     assert code == ExitCode.OK.value
     assert "notice: The .env file sets SCOPES with ${NAME}" in err
+
+
+# --- a credential file that the lookup cannot use (code file_unreadable) ----
+
+_UNUSABLE = {"not_json": '{"org_id": ', "not_an_object": "[]"}
+
+
+def _unusable_file(path: Path, kind: str) -> Path:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    if kind != "missing":
+        path.write_text(_UNUSABLE[kind], encoding="utf-8")
+        path.chmod(0o600)
+    return path
+
+
+@pytest.mark.parametrize("kind", ["missing", "not_json", "not_an_object"])
+@pytest.mark.parametrize("command", ["--config-status", "--show-config"])
+def test_config_check_reports_an_unusable_config_file_as_file_unreadable(
+    home: Path,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+    command: str,
+    kind: str,
+) -> None:
+    for name, value in B.items():
+        monkeypatch.setenv(name.upper(), value)  # a lower source does not take over
+    path = _unusable_file(tmp_path / "cred.json", kind)
+    code, out, _ = _cli([command, "--format", "json", "--config", str(path)], capsys)
+    report = json.loads(out)
+    assert code == ExitCode.CONFIG.value
+    assert report["ok"] is False
+    assert [p["code"] for p in report["problems"]] == ["file_unreadable"]
+    assert str(path) in report["problems"][0]["message"]
+    assert report["credential"]["client_id"] is None
+    # The text form is the same as before: it names the file, with exit 10.
+    code, out, err = _cli([command, "--config", str(path)], capsys)
+    assert code == ExitCode.CONFIG.value
+    assert f"--config: {'no file at ' if kind == 'missing' else ''}{path}" in out + err
+
+
+@pytest.mark.parametrize("kind", ["not_json", "not_an_object"])
+def test_config_check_reports_an_unusable_profile_as_file_unreadable(
+    home: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str], kind: str
+) -> None:
+    for name, value in B.items():
+        monkeypatch.setenv(name.upper(), value)
+    _unusable_file(tmp_path / "home" / ".aa" / "orgs" / "prod" / "config.json", kind)
+    code, out, _ = _cli(["--config-status", "--format", "json", "--profile", "prod"], capsys)
+    report = json.loads(out)
+    assert code == ExitCode.CONFIG.value
+    assert [p["code"] for p in report["problems"]] == ["file_unreadable"]
+    assert [s["kind"] for s in report["sources"] if s["used"]] == []
+
+
+@pytest.mark.parametrize("kind", ["not_json", "not_an_object"])
+def test_config_check_reports_an_unusable_config_json_as_file_unreadable(
+    home: Path, capsys: pytest.CaptureFixture[str], kind: str
+) -> None:
+    _unusable_file(home / "config.json", kind)
+    code, out, _ = _cli(["--config-status", "--format", "json"], capsys)
+    assert code == ExitCode.CONFIG.value
+    assert [p["code"] for p in json.loads(out)["problems"]] == ["file_unreadable"]
+
+
+def test_profile_test_reports_an_unusable_profile_as_file_unreadable(
+    home: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    _unusable_file(tmp_path / "home" / ".aa" / "orgs" / "prod" / "config.json", "not_json")
+    calls = _company(monkeypatch, _Client())
+    monkeypatch.setattr(profiles_cmd, "request_token", lambda _c: pytest.fail("no sign-in for an unusable file"))
+    code, out, _ = _cli(["--profile-test", "prod", "--format", "json"], capsys)
+    report = json.loads(out)
+    assert code == ExitCode.CONFIG.value
+    assert [p["code"] for p in report["problems"]] == ["file_unreadable"]
+    assert calls == []
+
+
+@pytest.mark.parametrize("kind", ["missing", "not_json", "not_an_object"])
+def test_a_run_with_an_unusable_config_file_stops_with_exit_10(
+    home: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str], kind: str
+) -> None:
+    for name, value in B.items():
+        monkeypatch.setenv(name.upper(), value)
+    calls = _company(monkeypatch, _Client())
+    path = _unusable_file(tmp_path / "cred.json", kind)
+    code, out, err = _cli(["RS1", "--config", str(path)], capsys)
+    assert code == ExitCode.CONFIG.value
+    assert out == ""
+    assert f"error: --config: {'no file at ' if kind == 'missing' else ''}{path}" in err
+    assert calls == []  # the run never signs in
+    code, out, err = _cli(["RS1", "--config", str(path), "--format", "json", "--output", "-"], capsys)
+    assert code == ExitCode.CONFIG.value
+    assert out == ""
+    assert json.loads(err.splitlines()[-1])["error"]["code"] == ExitCode.CONFIG.value

@@ -271,7 +271,7 @@ def _error(message: str, code: str, missing: list[str] | None = None) -> ConfigE
 
 def _fail(out: Lookup, error: ConfigError) -> Lookup:
     out.error = error
-    # A file that is damaged has no code of its own in the standard.
+    # An error without a code of the standard is reported as no_credential.
     out.problems.append(Message(error.code or "no_credential", str(error), error.missing))
     return out
 
@@ -399,7 +399,7 @@ def _list_profile_variable(out: Lookup, name: str, profiles_base: Path | None) -
 def _lookup_config_flag(out: Lookup, path: Path) -> None:
     logger.debug("resolve attempt source=config")
     if not os.path.isfile(path):
-        _fail(out, _error(f"--config: no file at {path}", "no_credential"))
+        _fail(out, _error(f"--config: no file at {path}", "file_unreadable"))
         return
     _lookup_explicit_file(out, "flag_config", "config file", path, "--config", f"config:{path}")
 

@@ -127,18 +127,27 @@ def read_config_object(path: Path, label: str) -> dict[str, Any]:
     """Read a JSON credentials file that must hold one object.
 
     A file that cannot be opened, is not UTF-8 JSON, or holds something other
-    than an object raises ConfigError (exit 10) naming `label` and the path."""
+    than an object raises ConfigError (exit 10) naming `label` and the path.
+    Its code is `file_unreadable`, the error code of the Adobe credentials
+    standard for a file that the lookup cannot use."""
     try:
         # utf-8-sig: Windows PowerShell 5 writes UTF-8 with a byte-order mark.
         with path.open(encoding="utf-8-sig") as fh:
             data = json.load(fh)
     except OSError as exc:
-        raise ConfigError(f"{label}: could not read {path}: {exc.strerror or exc}") from exc
+        raise unreadable_file_error(f"{label}: could not read {path}: {exc.strerror or exc}") from exc
     except ValueError as exc:  # JSONDecodeError and UnicodeDecodeError
-        raise ConfigError(f"{label}: {path} is not valid UTF-8 JSON: {exc}") from exc
+        raise unreadable_file_error(f"{label}: {path} is not valid UTF-8 JSON: {exc}") from exc
     if not isinstance(data, dict):
-        raise ConfigError(f"{label}: {path} must hold a JSON object, got {type(data).__name__}")
+        raise unreadable_file_error(f"{label}: {path} must hold a JSON object, got {type(data).__name__}")
     return data
+
+
+def unreadable_file_error(message: str) -> ConfigError:
+    """A ConfigError with the code `file_unreadable`."""
+    error = ConfigError(message)
+    error.code = "file_unreadable"
+    return error
 
 
 def write_profile(name: str, data: dict[str, Any], *, base: Path | None = None) -> Path:

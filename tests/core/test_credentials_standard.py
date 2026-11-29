@@ -288,7 +288,7 @@ def test_damaged_config_file_is_an_error(tmp_path: Path) -> None:
     path.write_text("{not json", encoding="utf-8")
     found = _lookup(tmp_path, config=path)
     assert found.creds is None
-    assert [p.code for p in found.problems] == ["no_credential"]
+    assert [p.code for p in found.problems] == ["file_unreadable"]
     assert "--config" in found.problems[0].message
 
 

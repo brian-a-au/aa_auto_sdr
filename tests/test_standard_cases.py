@@ -144,15 +144,27 @@ def _credential(spec: dict[str, Any]) -> dict[str, str]:
     return cred
 
 
+# The text of a file source that the case says cannot be used (source key `file`).
+_UNUSABLE_FILE_TEXT = {"not_json": '{"org_id": ', "not_an_object": "[]"}
+
+
 def _write_json(path: Path, spec: dict[str, Any]) -> None:
-    """Write a credential file. The mode is 0600 unless the case gives one."""
+    """Write a credential file. The mode is 0600 unless the case gives one.
+
+    With `file`, the file is not written (`missing`) or holds text that the
+    tool cannot use as a credential (`not_json`, `not_an_object`)."""
+    unusable = spec.get("file")
+    assert unusable in (None, "missing", *_UNUSABLE_FILE_TEXT), f"file {unusable} is not handled by the adapter"
+    if unusable == "missing":
+        return
     path.parent.mkdir(parents=True, exist_ok=True)
     target = path
     if spec.get("through_symlink"):
         target = path.parent / "real" / path.name
         target.parent.mkdir()
         path.symlink_to(target)
-    target.write_text(json.dumps({**_credential(spec), **spec.get("extra_keys", {})}), encoding="utf-8")
+    text = _UNUSABLE_FILE_TEXT.get(unusable) or json.dumps({**_credential(spec), **spec.get("extra_keys", {})})
+    target.write_text(text, encoding="utf-8")
     target.chmod(int(spec.get("file_mode", "0600"), 8))
 
 
@@ -176,7 +188,7 @@ class World:
         return self.home / ".aa" / "orgs"
 
     def write_profile(self, spec: dict[str, Any]) -> None:
-        if "credential" in spec:
+        if "credential" in spec or "file" in spec:
             _write_json(self.orgs / spec["name"] / "config.json", spec)
 
     def build(self, sources: dict[str, Any]) -> None:
