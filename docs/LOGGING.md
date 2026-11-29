@@ -31,8 +31,8 @@ The following patterns are scrubbed from records before they reach disk (case-in
 
 - `Bearer <token>` → `Bearer [REDACTED]`
 - `Authorization: <value>` → `Authorization: [REDACTED]` (full header value, not just the scheme)
-- `client_secret=<value>` → `client_secret=[REDACTED]`
-- `access_token=<value>` → `access_token=[REDACTED]`
+- `client_secret=<value>` → `client_secret=[REDACTED]` (the value runs to the next space, quote or `&`)
+- `access_token=<value>` → `access_token=[REDACTED]` (the same)
 - `extra={"client_secret": "..."}` and other known sensitive keys are also redacted in JSON output.
 
 **Scoped to OAuth Server-to-Server.** Redaction patterns cover the credential shapes that actually appear on the OAuth S2S wire — `Bearer` headers, the `Authorization:` line, and `client_secret`/`access_token` form/query values. Patterns for `id_token`, `refresh_token`, and `jwt_token` are deliberately not included: OAuth S2S responses do not emit them, JWT auth is sunset, and `CLAUDE.md` mandates OAuth S2S as the only supported path. If a future Adobe API change adds new shapes, extend `_REDACTION_PATTERNS` in `src/aa_auto_sdr/core/logging.py`.

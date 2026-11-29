@@ -30,8 +30,14 @@ from aa_auto_sdr.api.resilience import (
     log_retry_attempt,
     with_retries,
 )
-from aa_auto_sdr.core.credentials import Credentials
-from aa_auto_sdr.core.exceptions import AaAutoSdrError, ApiError, AuthError, TransientApiError
+from aa_auto_sdr.core.credentials import Credentials, mask_client_id, scrub
+from aa_auto_sdr.core.exceptions import (
+    AaAutoSdrError,
+    ApiError,
+    AuthError,
+    NoCompanyAccessError,
+    TransientApiError,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -102,7 +108,7 @@ def install_listing_page_guard(handle: Any) -> None:
 
 
 @contextmanager
-def _normalized(step: str, *, token_exchange: bool = False) -> Iterator[None]:
+def _normalized(step: str, *, creds: Credentials | None = None, token_exchange: bool = False) -> Iterator[None]:
     """Translate an SDK failure in one bootstrap step to our typed hierarchy.
 
     The same job `api/fetch.py::_retry_and_normalize` does for the fetchers.
@@ -129,6 +135,10 @@ def _normalized(step: str, *, token_exchange: bool = False) -> Iterator[None]:
     KeyboardInterrupt and SystemExit derive from BaseException, so a Ctrl-C
     during the bootstrap still shuts down cleanly.
     """
+
+    def detail(exc: Exception) -> str:
+        return scrub(str(exc), creds) if creds is not None else str(exc)
+
     try:
         yield
     except AaAutoSdrError:
@@ -138,7 +148,7 @@ def _normalized(step: str, *, token_exchange: bool = False) -> Iterator[None]:
             # Any other TypeError is an unexpected shape, not a sign-in
             # problem. An SDK signature change raises one, and telling the
             # user to rotate working credentials would send them the wrong way.
-            raise ApiError(f"auth bootstrap failed at {step}: {type(exc).__name__}: {exc}") from exc
+            raise ApiError(f"auth bootstrap failed at {step}: {type(exc).__name__}: {detail(exc)}") from exc
         logger.error(
             "auth_failure reason=no_access_token",
             extra={"error_class": "AuthError", "reason": "no_access_token"},
@@ -158,7 +168,7 @@ def _normalized(step: str, *, token_exchange: bool = False) -> Iterator[None]:
             "error can also cause it, in which case a re-run succeeds.",
         ) from exc
     except Exception as exc:
-        raise ApiError(f"auth bootstrap failed at {step}: {type(exc).__name__}: {exc}") from exc
+        raise ApiError(f"auth bootstrap failed at {step}: {type(exc).__name__}: {detail(exc)}") from exc
 
 
 @dataclass(slots=True)
@@ -190,12 +200,13 @@ class AaClient:
         max_delay=10s)."""
         creds.validate()
         config = credentials_to_aanalytics2_config(creds)
-        with _normalized("configure"):
+        with _normalized("configure", creds=creds):
             aanalytics2.configure(**config)
+        masked_client_id = mask_client_id(creds.client_id)
         logger.debug(
-            "aanalytics2 configured client_id_prefix=%s",
-            creds.client_id[:8],
-            extra={"client_id_prefix": creds.client_id[:8]},
+            "aanalytics2 configured client_id_masked=%s",
+            masked_client_id,
+            extra={"client_id_masked": masked_client_id},
         )
 
         policy = retry_policy or DEFAULT_RETRY_POLICY
@@ -203,7 +214,7 @@ class AaClient:
         # AdobeRequest, which exchanges the credentials for an OAuth token over
         # the network before returning. So it is the step most likely to fail
         # in the field, and both of its failure shapes used to escape raw.
-        with _normalized("sign-in", token_exchange=True):
+        with _normalized("sign-in", creds=creds, token_exchange=True):
             login = aanalytics2.Login()
         # Wrap getCompanyId in the same retry pattern as fetchers (per spike
         # D1, aanalytics2 0.5.1's swallowed-stub behavior surfaces transient
@@ -215,7 +226,7 @@ class AaClient:
         # `log_retry_attempt` threads bootstrap retries into the same
         # `retry_attempt` DEBUG record stream as fetcher retries so operators
         # can grep them under `--log-format json`.
-        with _normalized("getCompanyId"):
+        with _normalized("getCompanyId", creds=creds):
             companies = (
                 with_retries(
                     lambda: classify_transient_sdk_call(login.getCompanyId),
@@ -229,7 +240,7 @@ class AaClient:
         # `except`, so whatever Adobe puts there arrives here: indexing or
         # calling `.get` on it can raise, and the typed AuthErrors below have
         # to keep their class while anything else becomes an ApiError.
-        with _normalized("getCompanyId response"):
+        with _normalized("getCompanyId response", creds=creds):
             logger.debug(
                 "getCompanyId returned count=%s",
                 len(companies),
@@ -240,9 +251,9 @@ class AaClient:
                     "auth_failure reason=no_companies",
                     extra={"error_class": "AuthError", "reason": "no_companies"},
                 )
-                raise AuthError(
-                    "No companies visible to these credentials. Verify the integration "
-                    "is added to an Adobe Analytics Product Profile in Admin Console.",
+                raise NoCompanyAccessError(
+                    "Sign-in worked, but this credential sees no Analytics company. In the Adobe Admin "
+                    "Console, add the credential's technical account to an Analytics product profile.",
                 )
 
             chosen = company_id or companies[0].get("globalCompanyId")
@@ -253,7 +264,7 @@ class AaClient:
                 )
                 raise AuthError("getCompanyId() returned a record with no globalCompanyId field")
 
-        with _normalized("Analytics", token_exchange=True):
+        with _normalized("Analytics", creds=creds, token_exchange=True):
             handle = aanalytics2.Analytics(chosen)
         install_listing_page_guard(handle)
         logger.info(
