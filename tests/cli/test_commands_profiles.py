@@ -204,7 +204,7 @@ class TestProfileTest:
         class _StubClient:
             company_id = "TEST_COMPANY"
 
-        def _stub_from_credentials(cls, creds, *, company_id=None, retry_policy=None):
+        def _stub_from_credentials(cls, creds, *, company_id=None, retry_policy=None, read_discovery_status=False):
             return _StubClient()
 
         monkeypatch.setattr(
@@ -226,7 +226,7 @@ class TestProfileTest:
         monkeypatch.setattr(cmd, "request_token", lambda _creds: StepResult(ok=True))
         from aa_auto_sdr.api import client as api_client
 
-        def _raise(cls, creds, *, company_id=None, retry_policy=None):
+        def _raise(cls, creds, *, company_id=None, retry_policy=None, read_discovery_status=False):
             raise AuthError("bad creds")
 
         monkeypatch.setattr(

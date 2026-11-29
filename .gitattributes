@@ -1,3 +1,7 @@
 # The CSV writer emits RFC 4180 CRLF line endings, and the committed samples
 # must match it byte for byte, so the CR is not trailing whitespace here.
 sample_outputs/*.csv whitespace=cr-at-eol
+
+# The shared cases of the credentials standard have checksums of the files
+# with LF line endings in SOURCE.json, so a checkout must keep LF.
+tests/standard_cases/*.json text eol=lf

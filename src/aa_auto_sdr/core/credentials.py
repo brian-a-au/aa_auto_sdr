@@ -139,12 +139,16 @@ def _from_env() -> Credentials:
     )
 
 
-def _from_dotenv(working_dir: Path) -> Credentials | None:
+def _from_dotenv(working_dir: Path) -> tuple[Credentials, list[str]] | None:
     """Read `.env` in the working folder as a source of its own.
 
     The file is not loaded into the environment, and parent folders are not
     searched. Returns None when there is no file. Raises ConfigError when the
-    file cannot be read; `lookup()` turns that into a warning and goes on."""
+    file cannot be read; `lookup()` turns that into a warning and goes on.
+
+    python-dotenv fills in `${NAME}` in a value. This release keeps doing so,
+    and also returns the credential fields whose value was filled in, for the
+    notice `dotenv_value_replaced` (rule L3.4 of the credentials standard)."""
     from dotenv import dotenv_values
 
     path = working_dir / ".env"
@@ -154,11 +158,13 @@ def _from_dotenv(working_dir: Path) -> Credentials | None:
     # normalize to the lowercase keys `_from_dict` expects, mirroring `_from_env`.
     try:
         values = {k.lower(): v for k, v in dotenv_values(path).items()}
+        as_written = {k.lower(): v for k, v in dotenv_values(path, interpolate=False).items()}
     except OSError as exc:
         raise ConfigError(f".env: could not read {path}: {exc.strerror or exc}") from exc
     except UnicodeDecodeError as exc:
         raise ConfigError(f".env: {path} is not valid UTF-8: {exc}") from exc
-    return _from_dict(values, source=".env")
+    replaced = [f for f in _REQUIRED_FIELDS if values.get(f) != as_written.get(f)]
+    return _from_dict(values, source=".env"), replaced
 
 
 def _read_json_source(path: Path, label: str, source: str) -> tuple[Credentials, bool]:
@@ -400,14 +406,24 @@ def _read_dotenv(out: Lookup, working_dir: Path, *, quiet: bool = False) -> tupl
     A file that cannot be read is skipped with a warning."""
     path = working_dir / ".env"
     try:
-        creds = _from_dotenv(working_dir)
+        read = _from_dotenv(working_dir)
     except ConfigError as exc:
         if not quiet:
             out.warnings.append(Message(None, f"{exc}. The file was skipped."))
         return None
-    if creds is None:
+    if read is None:
         return None
+    creds, replaced = read
     report = _report(out, "dotenv", ".env", path, creds)
+    if replaced and not quiet:
+        # The notice names the fields only. A value can hold the secret.
+        out.notices.append(
+            Message(
+                "dotenv_value_replaced",
+                f"The .env file sets {', '.join(f.upper() for f in replaced)} with ${{NAME}}, and this "
+                "release fills it in from a variable. A later release will read the value as written.",
+            )
+        )
     return (report, creds)
 
 

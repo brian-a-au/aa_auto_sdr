@@ -527,3 +527,110 @@ def test_scrub_removes_the_secret_and_masks_the_client_id() -> None:
 def test_scrub_leaves_a_very_short_value_alone() -> None:
     creds = credentials.Credentials(org_id="O", client_id="C", secret="S", scopes="X", source="x")
     assert credentials.scrub("ConnectionError: Socket closed", creds) == "ConnectionError: Socket closed"
+
+
+# --- ${NAME} in a .env value (rule L3.4, notice dotenv_value_replaced) ------
+
+
+def _dotenv_lines(folder: Path, lines: list[str]) -> None:
+    path = folder / ".env"
+    path.write_text("".join(f"{line}\n" for line in lines), encoding="utf-8")
+    path.chmod(0o600)
+
+
+def _lines(cred: dict[str, str], **override: str) -> list[str]:
+    return [f"{k.upper()}={override.get(k, v)}" for k, v in cred.items()]
+
+
+def test_dotenv_value_that_is_filled_in_gives_a_notice_and_keeps_the_value(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    monkeypatch.setenv("EXTRA_SCOPE", "additional_info.projectedProductContext")
+    _dotenv_lines(tmp_path, _lines(A, scopes="openid,AdobeID,${EXTRA_SCOPE}"))
+    found = _lookup(tmp_path)
+    # The value is still filled in. A later major release reads it as written.
+    assert found.creds is not None
+    assert found.creds.scopes == A["scopes"]
+    assert [(n.code, n.message) for n in found.notices] == [
+        (
+            "dotenv_value_replaced",
+            (
+                "The .env file sets SCOPES with ${NAME}, and this release fills it in from a variable. "
+                "A later release will read the value as written."
+            ),
+        )
+    ]
+    assert capsys.readouterr().err == ""
+    found.announce()
+    assert capsys.readouterr().err == f"notice: {found.notices[0].message}\n"
+
+
+def test_dotenv_value_with_a_variable_that_is_not_set_gives_a_notice(tmp_path: Path) -> None:
+    _dotenv_lines(tmp_path, _lines(A, scopes="openid,AdobeID,${EXTRA_SCOPE}"))
+    found = _lookup(tmp_path)
+    assert found.creds is not None
+    assert found.creds.scopes == "openid,AdobeID,"
+    assert [n.code for n in found.notices] == ["dotenv_value_replaced"]
+
+
+def test_dotenv_notice_names_every_field_and_no_part_of_the_secret(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # The secret comes from a variable, so the filled-in value is the secret itself.
+    monkeypatch.setenv("SECRET_PART", A["secret"][4:])
+    _dotenv_lines(tmp_path, _lines(A, secret=A["secret"][:4] + "${SECRET_PART}", org_id="${ORG_PART}@AdobeOrg"))
+    monkeypatch.setenv("ORG_PART", A["org_id"].removesuffix("@AdobeOrg"))
+    found = _lookup(tmp_path)
+    assert found.creds is not None
+    assert found.creds.secret == A["secret"]
+    assert [n.code for n in found.notices] == ["dotenv_value_replaced"]
+    message = found.notices[0].message
+    assert message.startswith("The .env file sets ORG_ID, SECRET with ${NAME},")
+    for i in range(len(A["secret"]) - 3):
+        assert A["secret"][i : i + 4] not in message
+    assert "SECRET_PART" not in message
+
+
+@pytest.mark.parametrize(
+    "lines",
+    [
+        _lines(A),
+        _lines(A, scopes="'openid,AdobeID,$EXTRA_SCOPE'"),  # python-dotenv fills in ${NAME} only
+        [*_lines(A), "NOTION_TOKEN=${OTHER}"],  # not a credential field
+    ],
+    ids=["plain", "dollar-name-without-braces", "other-key"],
+)
+def test_dotenv_value_that_is_not_filled_in_gives_no_notice(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, lines: list[str]
+) -> None:
+    monkeypatch.setenv("EXTRA_SCOPE", "x")
+    monkeypatch.setenv("OTHER", "y")
+    _dotenv_lines(tmp_path, lines)
+    found = _lookup(tmp_path)
+    assert found.creds is not None
+    assert found.creds.source == ".env"
+    assert found.notices == []
+
+
+def test_dotenv_below_the_winning_source_gives_no_notice(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    for name, value in B.items():
+        monkeypatch.setenv(name.upper(), value)
+    monkeypatch.setenv("EXTRA_SCOPE", "x")
+    _dotenv_lines(tmp_path, _lines(A, scopes="openid,${EXTRA_SCOPE}"))
+    for scan_all in (False, True):
+        found = _lookup(tmp_path, scan_all=scan_all)
+        assert found.creds is not None
+        assert found.creds.source == "env"
+        assert found.notices == []
+
+
+def test_partial_dotenv_with_a_filled_in_value_gives_both_notices(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv("EXTRA_SCOPE", "x")
+    _dotenv_lines(tmp_path, [f"ORG_ID={A['org_id']}", "SCOPES=openid,${EXTRA_SCOPE}"])
+    _write(tmp_path / "config.json", B)
+    found = _lookup(tmp_path)
+    assert found.creds is not None
+    assert found.creds.source == "config.json"
+    assert sorted(n.code for n in found.notices) == ["dotenv_value_replaced", "partial_source_skipped"]

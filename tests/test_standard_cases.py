@@ -48,6 +48,8 @@ _CASE_FILES = (
 _FIXTURES = json.loads((_CASES_DIR / "fixtures.json").read_text(encoding="utf-8"))["credentials"]
 _KNOWN = json.loads((_REPO / "known-differences.json").read_text(encoding="utf-8"))
 _EXPECTED_TO_FAIL = {case_id for diff in _KNOWN["differences"] for case_id in diff.get("cases", [])}
+# A Level 3 rule that is not under `differences` is met, so a case with that `until_rule` is skipped.
+_RULES_NOT_MET = {diff["rule"] for diff in _KNOWN["differences"]}
 # Commands this tool does not have. The rule is under `not_applicable` in known-differences.json.
 _COMMANDS_NOT_IN_THIS_TOOL = {"run_child"}
 
@@ -70,6 +72,8 @@ def _skip_reason(case: dict[str, Any]) -> str | None:
         return "the case is for another tool"
     if case["given"].get("command") in _COMMANDS_NOT_IN_THIS_TOOL:
         return "the tool has no such command"
+    if "until_rule" in case and case["until_rule"] not in _RULES_NOT_MET:
+        return f"the tool meets {case['until_rule']}, so it has no notice to print"
     if case["area"] == "permissions" and os.name == "nt":
         return "mode bits do not describe access on Windows"
     return None
@@ -216,17 +220,8 @@ class World:
 
 
 def _shows_secret(secret: str, text: str) -> bool:
-    """True when `text` holds 4 characters in a row from the secret.
-
-    The made-up secrets are built from plain words, e.g. "secret" and
-    "credential", which any output about credentials holds. So the check uses
-    the runs that belong to this secret alone: a run that is also in another
-    made-up secret, or that is digits only, is left out."""
-    others = [cred["secret"] for cred in _FIXTURES.values() if cred["secret"] != secret]
-    runs = {secret[i : i + 4] for i in range(len(secret) - 3)}
-    own = {run for run in runs if not run.isdigit() and not any(run in other for other in others)}
-    assert own, "the secret has no run of its own to look for"
-    return secret in text or any(run in text for run in own)
+    """True when `text` holds 4 characters in a row from the secret."""
+    return any(secret[i : i + 4] in text for i in range(len(secret) - 3))
 
 
 def _has_key(value: Any, key: str) -> bool:
@@ -342,7 +337,22 @@ class _Answer:
         self._body = body
 
     def json(self) -> Any:
+        if isinstance(self._body, Exception):
+            raise self._body
         return self._body
+
+
+# The answer of Analytics discovery for each product answer of the cases. The
+# live test reads the raw answer through the SDK's connector. A body that is
+# an exception is one that is not JSON.
+_PRODUCT_ANSWERS: dict[str, tuple[int, Any]] = {
+    "has_access": (200, {"imsOrgs": [{"companies": [{"globalCompanyId": "testco0"}]}]}),
+    "no_access": (200, {"imsOrgs": [{"companies": []}]}),
+    "forbidden": (403, {"error_code": "403025", "message": "Profile is not valid"}),
+    "rate_limited": (429, {"error_code": "429050", "message": "Too many requests"}),
+    "server_error": (503, {"error_code": "503", "message": "Service Unavailable"}),
+    "unreadable": (200, ValueError("the body is not JSON")),
+}
 
 
 def _check_live_test(
@@ -370,12 +380,15 @@ def _check_live_test(
     monkeypatch.setattr(sign_in, "_post", fake_post)
     login = MagicMock()
     product_answer = given.get("product_answer")
-    if product_answer == "has_access":
-        login.getCompanyId.return_value = [{"globalCompanyId": "testco0"}]
-    elif product_answer == "no_access":
-        login.getCompanyId.return_value = []
-    else:
-        login.getCompanyId.side_effect = requests.ConnectionError("the network is down")
+    known = (None, "connection_error", *_PRODUCT_ANSWERS)
+    assert product_answer in known, f"product answer {product_answer} is not handled by the adapter"
+
+    def fake_get_data(endpoint: str, *args: Any, **kwargs: Any) -> _Answer:
+        if product_answer == "connection_error":
+            raise requests.ConnectionError("the network is down")
+        return _Answer(*_PRODUCT_ANSWERS[product_answer])
+
+    login.connector.getData.side_effect = fake_get_data
 
     argv = ["--profile-test", "prod", "--max-retries", "0"]
     with (
@@ -475,6 +488,8 @@ def _check(
         _check_pure(case)
         return
     world = World(tmp_path, monkeypatch)
+    for name, value in given.get("variables", {}).items():
+        monkeypatch.setenv(name, value)
     if given.get("action") == "create_profile":
         _check_create_profile(case, world, capsys)
     elif command == "live_test":
@@ -520,7 +535,7 @@ def test_known_differences_file_has_the_shared_shape() -> None:
     assert set(schema["required"]) <= set(_KNOWN)
     assert _KNOWN["tool"] == TOOL
     for entry in _KNOWN["not_applicable"]:
-        assert set(entry) == {"rule", "reason"}
+        assert {"rule", "reason"} <= set(entry) <= {"rule", "reason", "cases"}
     for diff in _KNOWN["differences"]:
         assert {"rule", "summary"} <= set(diff) <= {"rule", "cases", "summary", "planned"}
 
@@ -532,6 +547,15 @@ def test_known_differences_name_real_cases_that_apply_to_this_tool() -> None:
             assert case_id in by_id, f"{case_id} is not a shared case"
             assert _skip_reason(by_id[case_id]) is None, f"{case_id} is skipped by this tool"
             assert by_id[case_id]["rule"] == diff["rule"]
+
+
+def test_not_applicable_cases_are_real_cases_that_this_tool_skips() -> None:
+    by_id = {case["id"]: case for case in _CASES}
+    for entry in _KNOWN["not_applicable"]:
+        for case_id in entry.get("cases", []):
+            assert case_id in by_id, f"{case_id} is not a shared case"
+            assert by_id[case_id]["rule"] == entry["rule"]
+            assert _skip_reason(by_id[case_id]) is not None, f"{case_id} is run by this tool"
 
 
 def test_every_level_1_and_level_2_case_is_expected_to_pass() -> None:

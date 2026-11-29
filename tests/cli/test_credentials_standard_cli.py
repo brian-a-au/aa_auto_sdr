@@ -17,8 +17,9 @@ from aa_auto_sdr.api.sign_in import StepResult
 from aa_auto_sdr.cli.commands import completion
 from aa_auto_sdr.cli.commands import profiles as profiles_cmd
 from aa_auto_sdr.cli.main import run
+from aa_auto_sdr.core import notices
 from aa_auto_sdr.core.credentials import Credentials
-from aa_auto_sdr.core.exceptions import ApiError, AuthError, NoCompanyAccessError
+from aa_auto_sdr.core.exceptions import ApiError, AuthError, NoCompanyAccessError, ProductCheckFailedError
 from aa_auto_sdr.core.exit_codes import ExitCode
 
 A = {
@@ -386,7 +387,10 @@ def _company(monkeypatch: pytest.MonkeyPatch, outcome: Any) -> list[Any]:
 
     calls: list[Any] = []
 
-    def from_credentials(cls: Any, creds: Any, *, company_id: Any = None, retry_policy: Any = None) -> Any:
+    def from_credentials(
+        cls: Any, creds: Any, *, company_id: Any = None, retry_policy: Any = None, read_discovery_status: bool = False
+    ) -> Any:
+        assert read_discovery_status, "the live test reads the HTTP status of discovery"
         calls.append(creds)
         if isinstance(outcome, Exception):
             raise outcome
@@ -458,6 +462,12 @@ def test_profile_test_network_failure_at_sign_in_exits_with_the_api_code(
         (NoCompanyAccessError("this credential sees no Analytics company"), "no_product_access", ExitCode.AUTH, "auth"),
         (AuthError("no globalCompanyId"), "unreachable", ExitCode.AUTH, "auth"),
         (ApiError("auth bootstrap failed"), "unreachable", ExitCode.API, "api"),
+        (
+            ProductCheckFailedError("Adobe Analytics answered with HTTP 404."),
+            "product_check_failed",
+            ExitCode.API,
+            "api",
+        ),
     ],
 )
 def test_profile_test_company_check_failures(
@@ -661,7 +671,7 @@ def test_config_check_reports_an_invalid_name_as_json(home: Path, capsys: pytest
 # --- findings of the second review -----------------------------------------
 
 
-@pytest.mark.parametrize("error_class", [AuthError, ApiError])
+@pytest.mark.parametrize("error_class", [AuthError, ApiError, ProductCheckFailedError])
 def test_profile_test_company_check_message_holds_no_secret_and_masks_the_client_id(
     home: Path,
     tmp_path: Path,
@@ -790,3 +800,215 @@ def test_config_check_lists_the_profile_variable_below_a_config_file(
     ]
     assert report["profile"] is None
     assert report["credential"]["client_id"] == "aaaa****4444"
+
+
+# --- the company check reads the HTTP status of discovery -------------------
+
+_NO_COMPANY = (
+    "Sign-in worked, but this credential sees no Analytics company. In the Adobe Admin Console, "
+    "add the credential's technical account to an Analytics product profile."
+)
+
+
+def _busy(status: int) -> str:
+    return f"Adobe Analytics answered the company check with HTTP {status} after the retries. Wait a few minutes and try again."
+
+
+_COMPANIES = {"imsOrgs": [{"companies": [{"globalCompanyId": "testco0"}]}]}
+
+
+def _discovery(monkeypatch: pytest.MonkeyPatch, *answers: Any) -> Any:
+    """Replace the SDK. Discovery gives the answers in turn, and then the last one again.
+
+    An answer is (status, body), or an exception that the connection raises."""
+    from unittest.mock import MagicMock
+
+    from aa_auto_sdr.api import client as api_client
+
+    sdk = MagicMock()
+    login = sdk.Login.return_value
+    login.getCompanyId.side_effect = AssertionError("the live test reads the status itself")
+    queue = list(answers)
+
+    def get_data(endpoint: str, params: Any = None, *args: Any, **kwargs: Any) -> Any:
+        assert endpoint == "https://analytics.adobe.io/discovery/me"
+        assert kwargs == {"headers": login.header, "format": "raw"}
+        answer = queue.pop(0) if len(queue) > 1 else queue[0]
+        if isinstance(answer, Exception):
+            raise answer
+        return _Answer(*answer)
+
+    login.connector.getData.side_effect = get_data
+    monkeypatch.setattr(api_client, "aanalytics2", sdk)
+    monkeypatch.setattr("aa_auto_sdr.api.resilience.time.sleep", lambda _s: None)
+    return login
+
+
+@pytest.mark.parametrize(
+    ("answer", "code", "exit_code", "message"),
+    [
+        ((200, _COMPANIES), None, ExitCode.OK, None),
+        ((200, {"imsOrgs": [{"companies": []}]}), "no_product_access", ExitCode.AUTH, _NO_COMPANY),
+        ((200, {"imsOrgs": []}), "no_product_access", ExitCode.AUTH, _NO_COMPANY),
+        (
+            (401, {"error_code": "401013", "message": "Oauth token is not valid"}),
+            "no_product_access",
+            ExitCode.AUTH,
+            _NO_COMPANY,
+        ),
+        (
+            (403, {"error_code": "403025", "message": "Profile is not valid"}),
+            "no_product_access",
+            ExitCode.AUTH,
+            _NO_COMPANY,
+        ),
+        (
+            (429, {"error_code": "429050", "message": "Too many requests"}),
+            "product_check_failed",
+            ExitCode.API,
+            _busy(429),
+        ),
+        (
+            (503, ValueError("not JSON")),
+            "product_check_failed",
+            ExitCode.API,
+            _busy(503),
+        ),
+        (
+            (404, {"error_code": "404", "message": "Not found"}),
+            "product_check_failed",
+            ExitCode.API,
+            "Adobe Analytics answered the company check with HTTP 404.",
+        ),
+        (
+            (200, ValueError("not JSON")),
+            "product_check_failed",
+            ExitCode.API,
+            "Adobe Analytics answered the company check with HTTP 200, but the tool could not read the answer.",
+        ),
+        (
+            (200, {"imsOrgs": [{"companies": [{"name": "no id"}]}]}),
+            "product_check_failed",
+            ExitCode.API,
+            "Adobe Analytics answered the company check with HTTP 200, but the tool could not read the answer.",
+        ),
+        (
+            (200, {"imsOrgs": "x"}),
+            "product_check_failed",
+            ExitCode.API,
+            "Adobe Analytics answered the company check with HTTP 200, but the tool could not read the answer.",
+        ),
+        (
+            (200, {"imsOrgs": [{"companies": "x"}]}),
+            "product_check_failed",
+            ExitCode.API,
+            "Adobe Analytics answered the company check with HTTP 200, but the tool could not read the answer.",
+        ),
+    ],
+    ids=[
+        "company",
+        "no-company",
+        "no-org",
+        "401",
+        "403",
+        "429",
+        "503",
+        "404",
+        "not-json",
+        "no-id",
+        "bad-shape",
+        "companies-not-a-list",
+    ],
+)
+def test_profile_test_company_check_reads_the_status(
+    home: Path,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+    answer: tuple[int, Any],
+    code: str | None,
+    exit_code: ExitCode,
+    message: str | None,
+) -> None:
+    _profile(tmp_path, "prod", A)
+    _answer(monkeypatch, 200, {"access_token": "stub-token"})
+    _discovery(monkeypatch, answer)
+    rc, out, _ = _cli(["--profile-test", "prod", "--format", "json", "--max-retries", "0"], capsys)
+    report = json.loads(out)
+    assert rc == exit_code.value
+    assert report["product_access"] == {"ok": code is None, "code": code, "message": message}
+    rc, out, _ = _cli(["--profile-test", "prod", "--max-retries", "0"], capsys)
+    assert rc == exit_code.value
+    if code is not None:
+        assert f"company check: FAIL [{code}] {message}\n" in out
+
+
+def test_profile_test_retries_a_busy_answer_and_then_passes(
+    home: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    _profile(tmp_path, "prod", A)
+    _answer(monkeypatch, 200, {"access_token": "stub-token"})
+    login = _discovery(monkeypatch, (503, {}), (429, {}), (200, _COMPANIES))
+    rc, out, _ = _cli(["--profile-test", "prod", "--format", "json", "--max-retries", "2"], capsys)
+    assert rc == ExitCode.OK.value
+    assert json.loads(out)["company_id"] == "testco0"
+    assert login.connector.getData.call_count == 3
+
+
+def test_profile_test_busy_answer_after_every_retry_is_product_check_failed(
+    home: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    _profile(tmp_path, "prod", A)
+    _answer(monkeypatch, 200, {"access_token": "stub-token"})
+    login = _discovery(monkeypatch, (429, {}))
+    rc, out, _ = _cli(["--profile-test", "prod", "--format", "json", "--max-retries", "2"], capsys)
+    assert rc == ExitCode.API.value
+    assert json.loads(out)["product_access"]["code"] == "product_check_failed"
+    assert login.connector.getData.call_count == 3
+
+
+def test_profile_test_no_answer_from_discovery_is_unreachable(
+    home: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    import requests
+
+    _profile(tmp_path, "prod", A)
+    _answer(monkeypatch, 200, {"access_token": "stub-token"})
+    _discovery(monkeypatch, requests.ConnectionError("the network is down"))
+    rc, out, _ = _cli(["--profile-test", "prod", "--format", "json", "--max-retries", "0"], capsys)
+    assert rc == ExitCode.API.value
+    assert json.loads(out)["product_access"]["code"] == "unreachable"
+
+
+def test_other_commands_still_read_the_companies_through_the_sdk(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Only the live test reads the status itself. A normal run keeps the SDK's getCompanyId."""
+    from unittest.mock import MagicMock
+
+    from aa_auto_sdr.api import client as api_client
+
+    sdk = MagicMock()
+    sdk.Login.return_value.getCompanyId.return_value = [{"globalCompanyId": "testco0"}]
+    monkeypatch.setattr(api_client, "aanalytics2", sdk)
+    assert api_client.AaClient.from_credentials(_creds()).company_id == "testco0"
+    sdk.Login.return_value.connector.getData.assert_not_called()
+
+
+def test_config_check_lists_the_dotenv_value_replaced_notice(
+    home: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    (home / ".env").write_text(
+        "".join(f"{k.upper()}={v}\n" for k, v in {**A, "scopes": "openid,AdobeID,${EXTRA_SCOPE}"}.items()),
+        encoding="utf-8",
+    )
+    (home / ".env").chmod(0o600)
+    monkeypatch.setenv("EXTRA_SCOPE", "additional_info.projectedProductContext")
+    code, out, err = _cli(["--config-status", "--format", "json"], capsys)
+    report = json.loads(out)
+    assert code == ExitCode.OK.value
+    assert report["credential"]["scopes"] == A["scopes"]
+    assert [n["code"] for n in report["notices"]] == ["dotenv_value_replaced"]
+    assert f"notice: {report['notices'][0]['message']}\n" in err
+    notices.reset()  # a notice is printed once per process
+    code, out, err = _cli(["--config-status"], capsys)
+    assert code == ExitCode.OK.value
+    assert "notice: The .env file sets SCOPES with ${NAME}" in err

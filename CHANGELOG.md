@@ -89,6 +89,18 @@ installed, two situations now give a different credential, because
   address, and a redirect answer is reported as `unreachable`. A message from
   Adobe or from the SDK is printed with the secret removed and the client ID
   masked. The same holds for the sign-in error of every other command.
+- The company check of `--profile-test` now reads the HTTP status of the
+  answer from Analytics discovery. Before, the SDK hid the status, so every
+  answer without a company list gave the "no Analytics company" message,
+  `FAIL [auth]` and exit 11. Now these answers act like this:
+  - HTTP 401 or 403, or an answer with no company, still gives the "no
+    Analytics company" message, `FAIL [auth]` and exit 11.
+  - HTTP 429 or a 5xx that is still there after the retries, another 4xx,
+    or HTTP 200 with an answer that the tool cannot read now gives
+    `FAIL [api]` and exit 12. The message names the HTTP status, or says
+    that the tool could not read the answer. A 429 or a 5xx is retried as
+    `--max-retries` says.
+  The other commands still find the company through the SDK, as before.
 - When the credential sees no Analytics company, every command now prints
   the same message: "Sign-in worked, but this credential sees no Analytics
   company. In the Adobe Admin Console, add the credential's technical account
@@ -121,7 +133,13 @@ installed, two situations now give a different credential, because
   - `scopes_rejected`
   - `sign_in_failed`
   - `no_product_access`
+  - `product_check_failed`
   - `unreachable`
+
+  In `product_access`, `no_product_access` means that Analytics answered that
+  the credential has no access. `product_check_failed` means that Analytics
+  answered, but the answer shows neither access nor missing access.
+  `unreachable` means that no answer came.
 - Notices and warnings about the credential lookup. Each is one line on
   stderr that starts with `notice:` or `warning:`. Each is printed once per
   run, never goes to stdout, and never changes the exit code.
@@ -130,6 +148,12 @@ installed, two situations now give a different credential, because
   - A notice when the environment variables, `.env` or `config.json` hold
     some of the four fields and are skipped. The notice names the missing
     fields. A later major release will stop with an error here.
+  - A notice when the tool fills in `${NAME}` in one of the four credential
+    fields in `.env` with the value of a variable. The notice names the
+    field and never shows the value. The tool still fills in the value. A
+    later major release will read it as written. In the JSON of
+    `--config-status` and `--show-config` the notice has the code
+    `dotenv_value_replaced`.
   - A warning when a credential file can be read by the group or by other
     users, with the `chmod 600` command that fixes it. The check is skipped
     on Windows.
@@ -146,7 +170,10 @@ installed, two situations now give a different credential, because
 - The shared cases of the Adobe credentials standard are copied into
   `tests/standard_cases/` and run by `tests/test_standard_cases.py`. The
   cases listed in `known-differences.json` must fail, and every other case
-  must pass.
+  must pass. The copy is of commit 3f52c12 of the standard, which has 82
+  cases. The check for the secret in the output now looks for every run of
+  4 characters of the secret, because the made-up secrets no longer share
+  text with the labels that the tool prints.
 - `tests/core/test_credentials_lookup_pins.py` pins which source wins the
   lookup. It was written before the lookup code changed and passes
   unchanged after it.

@@ -88,6 +88,7 @@ Run `aa_auto_sdr --show-config` to see which source resolved for a given invocat
 - **A profile or a `--config` file** must hold all four fields. If the profile is missing, or a field is missing, the run stops with exit 10. It does not fall back to another source.
 - **The environment variables, `.env` and `config.json`** are skipped when they hold some of the four fields and not all of them. The tool prints a notice on stderr that names the missing fields, and goes on to the next source. A later major release will stop with an error here.
 - **`.env` beats `config.json`.** When both files in the working directory hold a complete credential and the two differ, the tool uses `.env` and prints a notice that says so.
+- **`${NAME}` in a `.env` value** is filled in with the value of the variable `NAME`, from the environment or from another line of the file. A name that is not set becomes empty text. When the tool fills in one of the four credential fields this way, it prints a notice that names the field. A later major release will read the value as written.
 - **A `.env` file that cannot be read**, e.g., because of its permissions or because it is not UTF-8, is skipped with a warning on stderr.
 - **Unknown keys** in a JSON credential file are ignored. With `--log-level DEBUG` the log names each one. `sandbox` is accepted and ignored.
 
@@ -117,7 +118,7 @@ Add `--format json` to `--config-status` or `--show-config` for JSON on stdout. 
 `aa_auto_sdr --profile-test <name>` reports two results, because one can pass while the other fails:
 
 - **Sign-in.** The tool asks Adobe's sign-in service for a token.
-- **Company check.** The tool asks Adobe Analytics which companies the credential sees. This runs only when sign-in worked.
+- **Company check.** The tool asks Adobe Analytics which companies the credential sees. This runs only when sign-in worked. The tool reads the HTTP status of the answer, so it can tell a credential with no access from an answer that it could not use.
 
 A failed result has a code:
 
@@ -127,8 +128,9 @@ A failed result has a code:
 | `bad_secret` | sign-in | Adobe knows the client ID and rejected the secret. |
 | `scopes_rejected` | sign-in | Adobe rejected one or more scopes. |
 | `sign_in_failed` | sign-in | Sign-in failed for another reason. The message holds Adobe's own text, cut to 200 characters. |
-| `no_product_access` | company check | Sign-in worked and the credential sees no Analytics company. Add the credential's technical account to an Analytics product profile in the Admin Console. |
-| `unreachable` | either | The tool could not reach Adobe, or the answer did not come from Adobe. A redirect answer to the token request counts as this, and the tool does not follow it. |
+| `no_product_access` | company check | Sign-in worked and Analytics answered that the credential has no access. This is an answer with no Analytics company, or HTTP 401 or 403. Add the credential's technical account to an Analytics product profile in the Admin Console. |
+| `product_check_failed` | company check | Sign-in worked and Analytics answered, but the answer shows neither access nor missing access. This is HTTP 429 or a 5xx that is still there after the retries, another 4xx, or HTTP 200 with an answer that the tool cannot read. The message names the HTTP status. Wait a few minutes and try again. The exit code is 12. |
+| `unreachable` | either | No answer came, e.g., the connection failed or timed out. At sign-in, it also means that the answer did not come from Adobe, e.g., HTTP 200 with no token. A redirect answer to the token request counts as this, and the tool does not follow it. |
 
 Add `--format json` for JSON on stdout with `"schema": "adobe-credentials/v1/live-test"`.
 
@@ -255,7 +257,7 @@ Logging is documented in [`LOGGING.md`](LOGGING.md): flags (`--log-level`, `--lo
 | `aa_auto_sdr --sample-config` | Emit a `config.json` template to stdout. |
 | `aa_auto_sdr --profile-list` | List profiles under `~/.aa/orgs/`. |
 | `aa_auto_sdr --profile-show <NAME>` | Show a profile's fields with secrets masked. |
-| `aa_auto_sdr --profile-test <NAME>` | Live test: OAuth + `getCompanyId()`. Prints PASS / FAIL. |
+| `aa_auto_sdr --profile-test <NAME>` | Live test: OAuth + the company check. Prints PASS / FAIL. |
 | `aa_auto_sdr --profile-import <NAME> <FILE>` | Import a JSON config as a named profile. Use `--profile-overwrite` to replace. |
 
 ## Common failure modes
