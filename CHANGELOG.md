@@ -131,6 +131,44 @@ installed, two situations now give a different credential, because
   with the reason `discovery_refused`, where they gave the reason
   `no_companies` before. The reason `missing_global_company_id` is no
   longer used.
+- In the company check of `--profile-test`, the SDK asks Adobe's sign-in
+  service for a token again. When that fails, the result is now reported
+  like this:
+  - When Adobe answered but gave no token, the code is now
+    `product_check_failed` with exit 12. Before, it was `unreachable` with
+    exit 11.
+  - When an answer came that the SDK could not read, or the company check
+    failed for a reason that is not a failed connection, the code is now
+    `product_check_failed`. Before, it was `unreachable`. The exit code is
+    still 12.
+  - When no answer came, the code is still `unreachable` with exit 12.
+
+  When the sign-in again failed, the message now starts with "The tool
+  could not sign in again for the company check." The other commands still
+  give `auth error:` with exit 11, or `api error:` with exit 12, as before.
+- At sign-in, `--profile-test` now treats HTTP 429 and every 5xx answer by
+  the status alone. The code is `sign_in_failed`, with exit 11 as before. The
+  message now says "Adobe's sign-in service answered HTTP 503. The cause can
+  be at Adobe, e.g., a rate limit or a fault. Wait a few minutes and try
+  again." and then gives Adobe's own text after "Adobe said:". Before, the
+  message was "Adobe answered HTTP 503: " with Adobe's text, and a 429 or
+  5xx whose body named `invalid_client` or `invalid_scope` gave
+  `bad_client_id`, `bad_secret` or `scopes_rejected`.
+- Text that a message takes from Adobe or from the SDK is now cut to 200
+  characters after any secret is removed, and the tool's own words around
+  it no longer count toward the limit. At sign-in, the whole message was
+  cut to 200 characters before, so a message can now be a little longer
+  than 200 characters and show more of Adobe's text. The "auth bootstrap failed
+  at ..." message of every command now cuts the text of the SDK or network
+  error to 200 characters. Before, it was not cut.
+- The config check now reports a credential file that it cannot use with
+  the problem code `file_unreadable`. This covers a `--config` file that
+  does not exist, and a profile, a `--config` file or a `config.json` that is
+  not valid JSON or does not hold one JSON object. Before, the code was
+  `no_credential`. You see the code in the JSON of `--config-status`,
+  `--show-config` and `--profile-test`. The text output, the message and
+  exit code 10 are the same as before, in these commands and in every other
+  command.
 - When the credential sees no Analytics company, every command now prints
   the same message: "Sign-in worked, but this credential sees no Analytics
   company. In the Adobe Admin Console, add the credential's technical account
@@ -150,7 +188,8 @@ installed, two situations now give a different credential, because
 - `--format json` on `--show-config` and `--config-status` prints the config
   check as JSON, with `"schema": "adobe-credentials/v1/config-check"`. It
   lists every source that held a value, the masked client ID, `secret_set`,
-  the scopes, the problems, the notices and the warnings. There is no
+  the scopes, the problems, the notices and the warnings. A problem has a
+  code, e.g., `file_unreadable` or `no_credential`. There is no
   `secret` key. With `--profile` or `--config`, the list also holds the
   profile of `AA_PROFILE` as a source that was not used. These commands had no JSON output before. They print JSON
   only when `--format json` is on the command line, so `--agent-mode` alone
@@ -200,7 +239,7 @@ installed, two situations now give a different credential, because
 - The shared cases of the Adobe credentials standard are copied into
   `tests/standard_cases/` and run by `tests/test_standard_cases.py`. The
   cases listed in `known-differences.json` must fail, and every other case
-  must pass. The copy is of commit 3f52c12 of the standard, which has 82
+  must pass. The copy is of commit 7198243 of the standard, which has 89
   cases. The check for the secret in the output now looks for every run of
   4 characters of the secret, because the made-up secrets no longer share
   text with the labels that the tool prints.

@@ -113,6 +113,8 @@ When the tool reads a credential file that the group or other users can read, it
 
 Add `--format json` to `--config-status` or `--show-config` for JSON on stdout. The JSON has `"schema": "adobe-credentials/v1/config-check"` and reports the secret as `secret_set: true` or `false`. It lists the sources, the problems, the notices and the warnings. The exit code is 0 when a credential was found and 10 when not.
 
+A problem has a code. `file_unreadable` means that a file the lookup reads cannot be used: a `--config` file that does not exist, or a profile, a `--config` file or a `config.json` that is not valid JSON or does not hold one JSON object. The message names the file. The lookup stops there and does not go on to a lower source. `--profile-test --format json` reports the same code under `problems`.
+
 ### Test a profile against Adobe
 
 `aa_auto_sdr --profile-test <name>` reports two results, because one can pass while the other fails:
@@ -127,10 +129,10 @@ A failed result has a code:
 | `bad_client_id` | sign-in | Adobe does not know the client ID. |
 | `bad_secret` | sign-in | Adobe knows the client ID and rejected the secret. |
 | `scopes_rejected` | sign-in | Adobe rejected one or more scopes. |
-| `sign_in_failed` | sign-in | Sign-in failed for another reason. The message holds Adobe's own text, cut to 200 characters. |
+| `sign_in_failed` | sign-in | Sign-in failed for another reason. For HTTP 429 or a 5xx, the message names the status and says that the cause can be at Adobe, so wait a few minutes and try again. The tool does not try the sign-in again by itself. The text that the message takes from Adobe is cut to 200 characters after any secret is removed. |
 | `no_product_access` | company check | Sign-in worked and Analytics answered that the credential has no access. This is an answer with no Analytics company, or HTTP 401 or 403. Add the credential's technical account to an Analytics product profile in the Admin Console. |
-| `product_check_failed` | company check | Sign-in worked and Analytics answered, but the answer shows neither access nor missing access. This is HTTP 429 or a 5xx that is still there after the retries, another 4xx, or HTTP 200 with an answer that the tool cannot read. The message names the HTTP status. Wait a few minutes and try again. The exit code is 12. |
-| `unreachable` | either | No answer came, e.g., the connection failed or timed out. At sign-in, it also means that the answer did not come from Adobe, e.g., HTTP 200 with no token. A redirect answer to the token request counts as this, and the tool does not follow it. |
+| `product_check_failed` | company check | Sign-in worked and Analytics answered, but the answer shows neither access nor missing access. This is HTTP 429 or a 5xx that is still there after the retries, another 4xx, or HTTP 200 with an answer that the tool cannot read. The message names the HTTP status. Wait a few minutes and try again. The exit code is 12. The SDK signs in again during the company check. When Adobe answers that sign-in without a token, the code is also `product_check_failed`, and the message starts with "The tool could not sign in again for the company check." |
+| `unreachable` | either | No answer came, e.g., the connection failed or timed out. This includes the sign-in that the SDK makes again during the company check. At sign-in, it also means that the answer did not come from Adobe, e.g., HTTP 200 with no token. A redirect answer to the token request counts as this, and the tool does not follow it. |
 
 Every other command that talks to Adobe makes the same company check and reads the answer the same way. An answer that would give `no_product_access` exits 11 and prints the "no Analytics company" message after `auth error:`. An answer that would give `product_check_failed` or `unreachable` exits 12 and prints the message after `api error:`.
 
