@@ -55,12 +55,42 @@ installed, two situations now give a different credential, because
   a name with a space, and now refuse them for a new profile. `--profile`,
   `AA_PROFILE`, `--profile-test` and `--profile-show` used to accept a name
   with a path in it, e.g., `../other`, and now exit 10. A profile that
-  already exists under a name that breaks the rule still works, and the tool
-  prints one warning.
+  already exists under a name that breaks the rule is still read, and the
+  tool prints one warning. The next item says what the tool no longer
+  writes into such a profile.
   The name is also checked before the tool builds a snapshot folder path from
   `--profile`, so `--profile ../other --list-snapshots` now exits 10. A run
   that writes its result to stdout (`--output -` or `--agent-mode`) gets this
   error as the JSON error envelope on stderr, like its other errors.
+- The tool no longer writes into a profile folder that already exists under
+  a name that breaks the profile name rule, e.g., `my prod`, `_x`, or a name
+  of 65 characters. Before, it wrote into such a folder with one warning.
+  These commands now exit 10 with `invalid profile name`, and they write
+  and delete nothing:
+  - `--profile-import NAME FILE --profile-overwrite`, which rewrote
+    `config.json`, and `--profile-add NAME`.
+  - A run with `--profile NAME` and `--snapshot`, `--auto-snapshot`,
+    `--git-commit`, `--watch` or `--prune-snapshots`. A dry run of one of
+    these is refused too, so that it ends the same way as the real run.
+    These runs stop before the tool signs in or fetches anything.
+  These still work, with one warning: the credential lookup, `--profile-show`,
+  `--profile-test`, and the reads of snapshots and baselines, e.g.,
+  `--list-snapshots`, `--diff` and `--compare-with-prev`. A plain report run
+  with `--profile NAME` or `AA_PROFILE` still works, because it writes
+  nothing into the profile folder. A snapshot run with `--snapshot-dir`
+  still works too, because its snapshots go to that folder.
+  The warning says that release 1.27.0 will refuse to read such a profile as
+  well. The warning and the error both give the command that renames the
+  folder to a name that keeps the rule. Renaming the folder keeps the
+  credential and the snapshots. Then use the new name with `--profile` or
+  `AA_PROFILE`. On macOS and Linux the command looks like this:
+  ```bash
+  mv "$HOME/.aa/orgs/my prod" "$HOME/.aa/orgs/my-prod"
+  ```
+  On Windows the tool prints a PowerShell command of this form:
+  ```powershell
+  Move-Item -LiteralPath 'C:\Users\me\.aa\orgs\my prod' -Destination 'C:\Users\me\.aa\orgs\my-prod'
+  ```
 - `--profile-test ""` and `--profile-show ""` used to print the usage text and
   exit 2, and `--profile-test "" <RSID>` used to skip the test and generate
   the SDR. An empty name now exits 10 with `invalid profile name`, and an
