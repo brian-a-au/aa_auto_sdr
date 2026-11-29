@@ -33,9 +33,14 @@ installed, two situations now give a different credential, because
   still works.
 - A Notion run (`--format notion`, `--push-to-notion` and the other
   `--notion-*` commands) now reads `NOTION_TOKEN` and the other Notion
-  variables from a `.env` file on every install. Before, it did so only with
-  the `env` extra, and without it such a run stopped when the variables were
-  only in `.env`. The file is loaded into the environment after the Adobe
+  variables from a `.env` file with or without the `env` extra. Before, it
+  did so only with the extra, and without it such a run stopped when the
+  variables were only in `.env`. The search for this file is the same as
+  before. It starts in the folder that holds the installed package and goes
+  up through the parent folders. So it finds a `.env` in a source checkout,
+  or in a project folder that holds the virtual environment. It does not
+  look in the working folder when the package is installed somewhere else.
+  The file is loaded into the environment after the Adobe
   credential lookup has run, so it does not change which Adobe credential the
   run uses. When that file cannot be read, or is not UTF-8, the run prints a
   warning, skips the file, and goes on.
