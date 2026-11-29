@@ -20,7 +20,7 @@
         "partial-004"
       ],
       "summary": "A partial set of environment variables or a partial .env file is skipped with the notice partial_source_skipped, and the lookup goes on to the next source. The four fields are never mixed between sources.",
-      "planned": "2.0.0"
+      "planned": "1.27.0"
     },
     {
       "rule": "L3.4",
@@ -29,7 +29,7 @@
         "lookup-014"
       ],
       "summary": "The tool reads .env with python-dotenv, which fills in ${NAME} in a value from the environment or from another line of the file. A name that is not set becomes empty text. The tool prints the notice dotenv_value_replaced when it fills in a credential field from .env.",
-      "planned": "2.0.0"
+      "planned": "1.27.0"
     },
     {
       "rule": "L3.1",

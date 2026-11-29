@@ -8,7 +8,7 @@ This change brings the tool to Levels 1 and 2 of the Adobe credentials
 standard, version 1. The standard is shared by the Adobe Analytics and
 Customer Journey Analytics tools. It says how a tool finds, checks, shows and
 protects an OAuth Server-to-Server credential. The tool now prints a notice
-where a later major release will act differently. `known-differences.json`
+where release 1.27.0 will act differently. `known-differences.json`
 in the repository root lists the rules the tool does not meet yet.
 
 The lookup order is the same as before. If you did not have the `env` extra
@@ -147,11 +147,11 @@ installed, two situations now give a different credential, because
     different complete credentials. The run uses `.env`.
   - A notice when the environment variables, `.env` or `config.json` hold
     some of the four fields and are skipped. The notice names the missing
-    fields. A later major release will stop with an error here.
+    fields. Release 1.27.0 will stop with an error here.
   - A notice when the tool fills in `${NAME}` in one of the four credential
     fields in `.env` with the value of a variable. The notice names the
-    field and never shows the value. The tool still fills in the value. A
-    later major release will read it as written. In the JSON of
+    field and never shows the value. The tool still fills in the value.
+    Release 1.27.0 will read it as written. In the JSON of
     `--config-status` and `--show-config` the notice has the code
     `dotenv_value_replaced`.
   - A warning when a credential file can be read by the group or by other

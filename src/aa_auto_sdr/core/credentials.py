@@ -27,6 +27,10 @@ _REQUIRED_FIELDS = ("org_id", "client_id", "secret", "scopes")
 # Keys a credential file may hold. `sandbox` is accepted and ignored.
 _KNOWN_FILE_KEYS = (*_REQUIRED_FIELDS, "sandbox")
 
+# The release that applies the Level 3 rules of the credentials standard. The
+# notices about those rules name it.
+STRICT_LOOKUP_RELEASE = "1.27.0"
+
 MASK = "****"
 _SCRUB_MIN_LENGTH = 8
 
@@ -335,7 +339,7 @@ def _skip_partial(out: Lookup, report: SourceReport) -> None:
         Message(
             "partial_source_skipped",
             f"{_PARTIAL_NAMES[report.kind]} set some credential fields and not {names}, so this source "
-            "was skipped. A later release will stop with an error in this situation.",
+            f"was skipped. Release {STRICT_LOOKUP_RELEASE} will stop with an error in this situation.",
             tuple(report.missing),
         )
     )
@@ -421,7 +425,8 @@ def _read_dotenv(out: Lookup, working_dir: Path, *, quiet: bool = False) -> tupl
             Message(
                 "dotenv_value_replaced",
                 f"The .env file sets {', '.join(f.upper() for f in replaced)} with ${{NAME}}, and this "
-                "release fills it in from a variable. A later release will read the value as written.",
+                f"release fills it in from a variable. Release {STRICT_LOOKUP_RELEASE} will read the value "
+                "as written.",
             )
         )
     return (report, creds)
@@ -520,7 +525,7 @@ def _lookup_ambient(out: Lookup, working_dir: Path, *, scan_all: bool, explicit_
         )
         if partial:
             # The run stops here, so the missing fields go in the error and
-            # the "a later release will stop" notices are dropped.
+            # the "release 1.27.0 will stop" notices are dropped.
             out.notices = [n for n in out.notices if n.code != "partial_source_skipped"]
             details = "; ".join(f"{s.name} has no {', '.join(s.missing)}" for s in partial)
             missing = [f for f in _REQUIRED_FIELDS if any(f in s.missing for s in partial)]

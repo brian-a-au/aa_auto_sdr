@@ -86,9 +86,9 @@ Run `aa_auto_sdr --show-config` to see which source resolved for a given invocat
 ### How the lookup treats each source
 
 - **A profile or a `--config` file** must hold all four fields. If the profile is missing, or a field is missing, the run stops with exit 10. It does not fall back to another source.
-- **The environment variables, `.env` and `config.json`** are skipped when they hold some of the four fields and not all of them. The tool prints a notice on stderr that names the missing fields, and goes on to the next source. A later major release will stop with an error here.
+- **The environment variables, `.env` and `config.json`** are skipped when they hold some of the four fields and not all of them. The tool prints a notice on stderr that names the missing fields, and goes on to the next source. Release 1.27.0 will stop with an error here.
 - **`.env` beats `config.json`.** When both files in the working directory hold a complete credential and the two differ, the tool uses `.env` and prints a notice that says so.
-- **`${NAME}` in a `.env` value** is filled in with the value of the variable `NAME`, from the environment or from another line of the file. A name that is not set becomes empty text. When the tool fills in one of the four credential fields this way, it prints a notice that names the field. A later major release will read the value as written.
+- **`${NAME}` in a `.env` value** is filled in with the value of the variable `NAME`, from the environment or from another line of the file. A name that is not set becomes empty text. When the tool fills in one of the four credential fields this way, it prints a notice that names the field. Release 1.27.0 will read the value as written.
 - **A `.env` file that cannot be read**, e.g., because of its permissions or because it is not UTF-8, is skipped with a warning on stderr.
 - **Unknown keys** in a JSON credential file are ignored. With `--log-level DEBUG` the log names each one. `sandbox` is accepted and ignored.
 

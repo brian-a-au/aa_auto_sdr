@@ -548,7 +548,7 @@ def test_dotenv_value_that_is_filled_in_gives_a_notice_and_keeps_the_value(
     monkeypatch.setenv("EXTRA_SCOPE", "additional_info.projectedProductContext")
     _dotenv_lines(tmp_path, _lines(A, scopes="openid,AdobeID,${EXTRA_SCOPE}"))
     found = _lookup(tmp_path)
-    # The value is still filled in. A later major release reads it as written.
+    # The value is still filled in. Release 1.27.0 reads it as written.
     assert found.creds is not None
     assert found.creds.scopes == A["scopes"]
     assert [(n.code, n.message) for n in found.notices] == [
@@ -556,7 +556,7 @@ def test_dotenv_value_that_is_filled_in_gives_a_notice_and_keeps_the_value(
             "dotenv_value_replaced",
             (
                 "The .env file sets SCOPES with ${NAME}, and this release fills it in from a variable. "
-                "A later release will read the value as written."
+                "Release 1.27.0 will read the value as written."
             ),
         )
     ]
