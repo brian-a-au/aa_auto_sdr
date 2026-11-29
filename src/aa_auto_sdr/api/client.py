@@ -36,6 +36,7 @@ from aa_auto_sdr.core.exceptions import (
     ApiError,
     AuthError,
     NoCompanyAccessError,
+    ProductCheckFailedError,
     TransientApiError,
 )
 
@@ -50,6 +51,65 @@ _STRING_INDEXING_MESSAGE = "string indices must be integers"
 # thread pool, keeps only the bodies that carry `content`, prints "Retrieved
 # data are partial" to stdout, and returns what it got as if it were complete.
 _PAGED_LISTING_PATHS = ("/collections/suites", "/reportsuites/virtualreportsuites")
+
+
+# The discovery service that `Login.getCompanyId` calls.
+DISCOVERY_URL = "https://analytics.adobe.io/discovery/me"
+
+NO_COMPANY_MESSAGE = (
+    "Sign-in worked, but this credential sees no Analytics company. In the Adobe Admin "
+    "Console, add the credential's technical account to an Analytics product profile."
+)
+
+
+class _BusyAnswer(ProductCheckFailedError, TransientApiError):
+    """HTTP 429 or a 5xx from discovery. `with_retries` retries it, and the last one reaches the caller."""
+
+
+def _discover_companies(login: Any) -> list[Any]:
+    """Ask Analytics discovery for the companies, and read the HTTP status here.
+
+    `Login.getCompanyId` returns None under a bare `except` for every answer
+    it cannot index. So a 401, a 403, a 429 or a 5xx after the SDK's retries,
+    another 4xx and a body that is not JSON all look like "no company". This
+    call goes through the same SDK connector, with its token and its retries
+    for 429 and 5xx, but asks for the raw answer, so the status is known.
+
+    Raises `NoCompanyAccessError` for 401 and 403, and `ProductCheckFailedError`
+    for any other answer that shows neither access nor missing access. A
+    failed connection raises the `requests` error, as before."""
+    answer = login.connector.getData(DISCOVERY_URL, headers=login.header, format="raw")
+    status = answer.status_code
+    if status in (401, 403):
+        logger.error(
+            "auth_failure reason=discovery_refused status=%s",
+            status,
+            extra={"error_class": "AuthError", "reason": "discovery_refused"},
+        )
+        raise NoCompanyAccessError(NO_COMPANY_MESSAGE)
+    if status == 429 or status >= 500:
+        raise _BusyAnswer(
+            f"Adobe Analytics answered the company check with HTTP {status} after the retries. "
+            "Wait a few minutes and try again."
+        )
+    if status != 200:
+        raise ProductCheckFailedError(f"Adobe Analytics answered the company check with HTTP {status}.")
+    unreadable = ProductCheckFailedError(
+        "Adobe Analytics answered the company check with HTTP 200, but the tool could not read the answer."
+    )
+    try:
+        body = answer.json()
+    except ValueError as exc:
+        raise unreadable from exc
+    orgs = body.get("imsOrgs") if isinstance(body, dict) else None
+    if not isinstance(orgs, list) or (orgs and not isinstance(orgs[0], dict)):
+        raise unreadable
+    companies = orgs[0].get("companies", []) if orgs else []
+    if not isinstance(companies, list):
+        raise unreadable
+    if companies and not (isinstance(companies[0], dict) and companies[0].get("globalCompanyId")):
+        raise unreadable
+    return companies
 
 
 def _page_number(params: Any) -> int:
@@ -186,6 +246,7 @@ class AaClient:
         *,
         company_id: str | None = None,
         retry_policy: RetryPolicy | None = None,
+        read_discovery_status: bool = False,
     ) -> AaClient:
         """Build an authenticated client.
 
@@ -197,7 +258,11 @@ class AaClient:
         bootstrap call AND is stored on the returned client so downstream
         fetch helpers (api/fetch.py) share the same budget. When ``None``,
         ``DEFAULT_RETRY_POLICY`` is used (max_retries=3, base_delay=0.5s,
-        max_delay=10s)."""
+        max_delay=10s).
+
+        ``read_discovery_status`` is for the live test. The company list then
+        comes from ``_discover_companies``, which reads the HTTP status of
+        discovery, instead of from the SDK's ``getCompanyId``."""
         creds.validate()
         config = credentials_to_aanalytics2_config(creds)
         with _normalized("configure", creds=creds):
@@ -216,6 +281,7 @@ class AaClient:
         # in the field, and both of its failure shapes used to escape raw.
         with _normalized("sign-in", creds=creds, token_exchange=True):
             login = aanalytics2.Login()
+
         # Wrap getCompanyId in the same retry pattern as fetchers (per spike
         # D1, aanalytics2 0.5.1's swallowed-stub behavior surfaces transient
         # 5xx as KeyError/ValueError on indexing — `classify_transient_sdk_call`
@@ -226,10 +292,15 @@ class AaClient:
         # `log_retry_attempt` threads bootstrap retries into the same
         # `retry_attempt` DEBUG record stream as fetcher retries so operators
         # can grep them under `--log-format json`.
+        def discover() -> Any:
+            if read_discovery_status:
+                return _discover_companies(login)
+            return classify_transient_sdk_call(login.getCompanyId)
+
         with _normalized("getCompanyId", creds=creds):
             companies = (
                 with_retries(
-                    lambda: classify_transient_sdk_call(login.getCompanyId),
+                    discover,
                     policy=policy,
                     on_attempt=log_retry_attempt,
                 )
@@ -251,10 +322,7 @@ class AaClient:
                     "auth_failure reason=no_companies",
                     extra={"error_class": "AuthError", "reason": "no_companies"},
                 )
-                raise NoCompanyAccessError(
-                    "Sign-in worked, but this credential sees no Analytics company. In the Adobe Admin "
-                    "Console, add the credential's technical account to an Analytics product profile.",
-                )
+                raise NoCompanyAccessError(NO_COMPANY_MESSAGE)
 
             chosen = company_id or companies[0].get("globalCompanyId")
             if not chosen:

@@ -35,6 +35,13 @@ class ApiError(AaAutoSdrError):
     """Network or API-level error."""
 
 
+class ProductCheckFailedError(ApiError):
+    """Analytics answered the company check, but the answer shows neither access nor missing access.
+
+    This is HTTP 429 or a 5xx after the retries, a 4xx other than 401 and 403,
+    or HTTP 200 with an answer that the tool cannot read."""
+
+
 class UnsupportedByApi20(ApiError):
     """Raised when a feature is only available in the legacy 1.4 API.
 

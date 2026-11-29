@@ -5,7 +5,10 @@
   "not_applicable": [
     {
       "rule": "L1.1",
-      "reason": "The part of the rule about a worker or a child process does not apply. The tool runs batch workers as threads in its own process, and the only child process it starts is git, which gets no credential. Case mask-009 is skipped. The rest of the rule applies and is met."
+      "reason": "The part of the rule about a worker or a child process does not apply. The tool runs batch workers as threads in its own process, and the only child process it starts is git, which gets no credential. Case mask-009 is skipped. The rest of the rule applies and is met.",
+      "cases": [
+        "mask-009"
+      ]
     }
   ],
   "differences": [
@@ -17,6 +20,15 @@
         "partial-004"
       ],
       "summary": "A partial set of environment variables or a partial .env file is skipped with the notice partial_source_skipped, and the lookup goes on to the next source. The four fields are never mixed between sources.",
+      "planned": "2.0.0"
+    },
+    {
+      "rule": "L3.4",
+      "cases": [
+        "lookup-013",
+        "lookup-014"
+      ],
+      "summary": "The tool reads .env with python-dotenv, which fills in ${NAME} in a value from the environment or from another line of the file. A name that is not set becomes empty text. The tool prints the notice dotenv_value_replaced when it fills in a credential field from .env.",
       "planned": "2.0.0"
     },
     {

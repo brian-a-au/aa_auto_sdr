@@ -239,7 +239,7 @@ aa_auto_sdr --profile-add client-b
 # List, show, test
 aa_auto_sdr --profile-list
 aa_auto_sdr --profile-show client-a
-aa_auto_sdr --profile-test client-a          # live OAuth + getCompanyId()
+aa_auto_sdr --profile-test client-a          # live OAuth + company check
 
 # Use a profile
 aa_auto_sdr --list-reportsuites --profile client-a

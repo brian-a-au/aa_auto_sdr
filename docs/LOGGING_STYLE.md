@@ -40,7 +40,7 @@ Every record that touches one of these concepts MUST pass it via `extra={...}` e
 | `not_compared` | list[str] — component family names | `diff_scope_mismatch` — families one capture collected and the other did not. |
 | `not_compared_fields` | list[str] — component field names | `diff_legacy_capture_fields` — dimension and metric fields an older capture did not collect. |
 | `sheet` | str — workbook sheet name | Template-fill records. On `template_overflow_sheet_written` it is the name of the appended Overflow sheet; on the other `template_*` events it is the template sheet being filled. |
-| `reason` | str — discriminator | `auth_failure` records — short stable reason code (`no_companies` / `missing_global_company_id` / `no_access_token`). |
+| `reason` | str — discriminator | `auth_failure` records — short stable reason code (`no_companies` / `missing_global_company_id` / `no_access_token` / `discovery_refused`, the last for HTTP 401 or 403 from discovery in `--profile-test`). |
 | `command` | str — dispatch attribute name | Emitted on `command_start` / `command_complete` un-prefixed records from `cli/commands/*`. Values match dispatch attribute names (e.g., `generate`, `batch`, `diff`, `list_metrics`). Vocabulary meta-test enforces presence of *some* `command` extra on cli/commands/*.py INFO records, not a fixed enum. |
 | `creds_source` | str — `profile:<name>` / `env` / `.env` / `config.json` | Emitted on the INFO record from `core/credentials.resolve()` indicating which source matched. |
 | `snapshot_spec` | str | Emitted from `snapshot/resolver.py` on resolve attempts. The user-supplied snapshot spec string. Used at DEBUG and ERROR. |

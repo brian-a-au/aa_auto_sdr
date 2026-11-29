@@ -13,7 +13,13 @@ from typing import Any
 from aa_auto_sdr.api.resilience import RetryPolicy
 from aa_auto_sdr.api.sign_in import NOT_RUN, StepResult, request_token
 from aa_auto_sdr.core import credentials, notices, profiles
-from aa_auto_sdr.core.exceptions import ApiError, AuthError, ConfigError, NoCompanyAccessError
+from aa_auto_sdr.core.exceptions import (
+    ApiError,
+    AuthError,
+    ConfigError,
+    NoCompanyAccessError,
+    ProductCheckFailedError,
+)
 from aa_auto_sdr.core.exit_codes import ExitCode
 from aa_auto_sdr.core.version import __version__
 from aa_auto_sdr.snapshot.store import list_snapshots
@@ -72,7 +78,12 @@ LIVE_TEST_SCHEMA = "adobe-credentials/v1/live-test"
 def _company_check(
     creds: credentials.Credentials, retry_policy: RetryPolicy | None
 ) -> tuple[StepResult, str | None, int, str]:
-    """The second result of the live test: one call to Analytics for the company.
+    """The second result of the live test: the call to Analytics discovery for the company.
+
+    The company check reads the HTTP status of discovery. 401 and 403 are
+    `no_product_access`, and so is an answer with no company. A lasting 429
+    or 5xx, another status and an answer that cannot be read are
+    `product_check_failed`. No answer is `unreachable`.
 
     Returns the result, the company ID, the exit code and the label of the
     old `FAIL [...]` line."""
@@ -85,14 +96,17 @@ def _company_check(
     try:
         from aa_auto_sdr.api.client import AaClient
 
-        client = AaClient.from_credentials(creds, retry_policy=retry_policy)
+        client = AaClient.from_credentials(creds, retry_policy=retry_policy, read_discovery_status=True)
     except NoCompanyAccessError as exc:
         return StepResult(False, "no_product_access", shown(exc)), None, ExitCode.AUTH.value, "auth"
     except AuthError as exc:
         return StepResult(False, "unreachable", shown(exc)), None, ExitCode.AUTH.value, "auth"
+    except ProductCheckFailedError as exc:
+        # Analytics answered, but the answer shows neither access nor missing access.
+        return StepResult(False, "product_check_failed", shown(exc)), None, ExitCode.API.value, "api"
     except ApiError as exc:
-        # The bootstrap retries getCompanyId, so an exhausted budget arrives
-        # here as TransientApiError rather than AuthError.
+        # No answer came, e.g., the connection failed after the bootstrap's
+        # retries, so the error arrives here rather than as AuthError.
         return StepResult(False, "unreachable", shown(exc)), None, ExitCode.API.value, "api"
     return StepResult(True), client.company_id, ExitCode.OK.value, ""
 
@@ -115,8 +129,8 @@ def test_run(
     """Test a profile against Adobe and report two results.
 
     The first result is sign-in: one token request to Adobe's sign-in service.
-    The second is the company check: an OAuth + getCompanyId() round trip
-    through the SDK. It runs only when sign-in worked. The report is this
+    The second is the company check: an OAuth + discovery round trip
+    through the SDK, which reads the HTTP status of discovery. It runs only when sign-in worked. The report is this
     command's result, so it goes to stdout. `format_name="json"` prints it as
     JSON in the shape every Adobe tool shares."""
     started_ms = time.monotonic()
