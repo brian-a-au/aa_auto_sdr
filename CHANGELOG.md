@@ -36,10 +36,11 @@ installed, two situations now give a different credential, because
   variables from a `.env` file with or without the `env` extra. Before, it
   did so only with the extra, and without it such a run stopped when the
   variables were only in `.env`. The search for this file is the same as
-  before. It starts in the folder that holds the installed package and goes
-  up through the parent folders. So it finds a `.env` in a source checkout,
-  or in a project folder that holds the virtual environment. It does not
-  look in the working folder when the package is installed somewhere else.
+  before. It starts inside the installed `aa_auto_sdr` package and goes up
+  through the parent folders. It does not start in the working folder. So it
+  finds a `.env` only in a folder above the place where the package is
+  installed, e.g. the top folder of a source checkout that holds the virtual
+  environment.
   The file is loaded into the environment after the Adobe
   credential lookup has run, so it does not change which Adobe credential the
   run uses. When that file cannot be read, or is not UTF-8, the run prints a
