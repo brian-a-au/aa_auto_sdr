@@ -53,7 +53,7 @@ In the **Adobe Admin Console** (https://adminconsole.adobe.com/):
 2. Open the **Product Profile** that contains the report suites you want to access
 3. Add the integration (the one you just created in Developer Console) to the profile
 
-Without this step, authentication can succeed while no Analytics companies or report suites are visible. In the underlying SDK flow, `Login().getCompanyId()` may return no companies and subsequent `Analytics()` calls may return empty data. `aa_auto_sdr --show-config` cannot detect this — the first generation attempt is what surfaces the problem.
+Without this step, authentication can succeed while no Analytics companies or report suites are visible. The company check then finds no Analytics company, and every command that talks to Adobe stops with exit 11 and the message "Sign-in worked, but this credential sees no Analytics company." `aa_auto_sdr --show-config` cannot detect this — the first generation attempt is what surfaces the problem.
 
 ## Analytics company context: RSID vs Global Company ID
 
@@ -131,6 +131,8 @@ A failed result has a code:
 | `no_product_access` | company check | Sign-in worked and Analytics answered that the credential has no access. This is an answer with no Analytics company, or HTTP 401 or 403. Add the credential's technical account to an Analytics product profile in the Admin Console. |
 | `product_check_failed` | company check | Sign-in worked and Analytics answered, but the answer shows neither access nor missing access. This is HTTP 429 or a 5xx that is still there after the retries, another 4xx, or HTTP 200 with an answer that the tool cannot read. The message names the HTTP status. Wait a few minutes and try again. The exit code is 12. |
 | `unreachable` | either | No answer came, e.g., the connection failed or timed out. At sign-in, it also means that the answer did not come from Adobe, e.g., HTTP 200 with no token. A redirect answer to the token request counts as this, and the tool does not follow it. |
+
+Every other command that talks to Adobe makes the same company check and reads the answer the same way. An answer that would give `no_product_access` exits 11 and prints the "no Analytics company" message after `auth error:`. An answer that would give `product_check_failed` or `unreachable` exits 12 and prints the message after `api error:`.
 
 Add `--format json` for JSON on stdout with `"schema": "adobe-credentials/v1/live-test"`.
 

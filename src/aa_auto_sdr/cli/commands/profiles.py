@@ -96,7 +96,7 @@ def _company_check(
     try:
         from aa_auto_sdr.api.client import AaClient
 
-        client = AaClient.from_credentials(creds, retry_policy=retry_policy, read_discovery_status=True)
+        client = AaClient.from_credentials(creds, retry_policy=retry_policy)
     except NoCompanyAccessError as exc:
         return StepResult(False, "no_product_access", shown(exc)), None, ExitCode.AUTH.value, "auth"
     except AuthError as exc:

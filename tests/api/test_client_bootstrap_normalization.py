@@ -3,7 +3,7 @@
 `api/fetch.py::_retry_and_normalize` already wrapped any non-`ApiError` that
 escaped a fetcher's retries, so the CLI's `except ApiError` saw one shape.
 The bootstrap had no such step, so a network timeout or a bad SDK shape from
-`getCompanyId` escaped raw and no caller caught it. Our own typed exceptions
+the company check escaped raw and no caller caught it. Our own typed exceptions
 pass through, and KeyboardInterrupt and SystemExit still propagate so a
 Ctrl-C during the bootstrap is not reported as an API failure.
 """
@@ -18,7 +18,8 @@ import requests
 from aa_auto_sdr.api.client import AaClient
 from aa_auto_sdr.api.resilience import RetryPolicy
 from aa_auto_sdr.core.credentials import Credentials
-from aa_auto_sdr.core.exceptions import ApiError, AuthError, ConfigError, TransientApiError
+from aa_auto_sdr.core.exceptions import ApiError, AuthError, ConfigError, ProductCheckFailedError, TransientApiError
+from tests._discovery_fakes import answer_discovery, companies_body
 
 _NO_RETRIES = RetryPolicy(max_retries=0)
 
@@ -29,7 +30,7 @@ def _creds() -> Credentials:
 
 def _bootstrap(aa_module: MagicMock, error: BaseException) -> None:
     login = MagicMock()
-    login.getCompanyId.side_effect = error
+    answer_discovery(login, error)
     aa_module.Login.return_value = login
     AaClient.from_credentials(_creds(), retry_policy=_NO_RETRIES)
 
@@ -52,9 +53,16 @@ def test_untyped_bootstrap_failure_becomes_api_error(aa_module: MagicMock, error
 
 
 @patch("aa_auto_sdr.api.client.aanalytics2")
-def test_transient_sdk_stub_stays_transient(aa_module: MagicMock) -> None:
-    with pytest.raises(TransientApiError):
-        _bootstrap(aa_module, KeyError("stub"))
+def test_busy_answer_after_the_retries_is_product_check_failed(aa_module: MagicMock) -> None:
+    """A 503 is retried as a TransientApiError. The last one reaches the caller
+    as a plain ProductCheckFailedError, an ApiError, so the class name in the
+    JSON error envelope is a public one."""
+    answer_discovery(aa_module.Login.return_value, (503, {}))
+    with pytest.raises(ProductCheckFailedError) as excinfo:
+        AaClient.from_credentials(_creds(), retry_policy=_NO_RETRIES)
+    assert type(excinfo.value) is ProductCheckFailedError
+    assert not isinstance(excinfo.value, TransientApiError)
+    assert "HTTP 503" in str(excinfo.value)
 
 
 @patch("aa_auto_sdr.api.client.aanalytics2")
@@ -78,7 +86,7 @@ def test_control_flow_still_propagates(aa_module: MagicMock, error) -> None:
 
 @patch("aa_auto_sdr.api.client.aanalytics2")
 def test_successful_bootstrap_is_unchanged(aa_module: MagicMock) -> None:
-    aa_module.Login.return_value.getCompanyId.return_value = [{"globalCompanyId": "abc123"}]
+    answer_discovery(aa_module.Login.return_value, [{"globalCompanyId": "abc123"}])
     client = AaClient.from_credentials(_creds(), retry_policy=_NO_RETRIES)
     assert client.company_id == "abc123"
 
@@ -94,7 +102,7 @@ def test_successful_bootstrap_is_unchanged(aa_module: MagicMock) -> None:
 @patch("aa_auto_sdr.api.client.aanalytics2")
 @pytest.mark.parametrize("step", ["configure", "Login", "Analytics"], ids=["configure", "login", "analytics"])
 def test_untyped_failure_in_any_bootstrap_step_becomes_api_error(aa_module: MagicMock, step) -> None:
-    aa_module.Login.return_value.getCompanyId.return_value = [{"globalCompanyId": "abc123"}]
+    answer_discovery(aa_module.Login.return_value, [{"globalCompanyId": "abc123"}])
     getattr(aa_module, step).side_effect = requests.ConnectionError("connection refused")
     with pytest.raises(ApiError) as excinfo:
         AaClient.from_credentials(_creds(), retry_policy=_NO_RETRIES)
@@ -118,7 +126,7 @@ def test_rejected_credentials_are_an_auth_error(aa_module: MagicMock) -> None:
 @patch("aa_auto_sdr.api.client.aanalytics2")
 @pytest.mark.parametrize("step", ["configure", "Login", "Analytics"], ids=["configure", "login", "analytics"])
 def test_control_flow_in_any_bootstrap_step_still_propagates(aa_module: MagicMock, step) -> None:
-    aa_module.Login.return_value.getCompanyId.return_value = [{"globalCompanyId": "abc123"}]
+    answer_discovery(aa_module.Login.return_value, [{"globalCompanyId": "abc123"}])
     getattr(aa_module, step).side_effect = KeyboardInterrupt()
     with pytest.raises(KeyboardInterrupt):
         AaClient.from_credentials(_creds(), retry_policy=_NO_RETRIES)
@@ -132,7 +140,7 @@ def test_both_token_exchanges_report_the_same_way(aa_module: MagicMock) -> None:
     that one answers without a token, the same string-indexing TypeError
     arises, and it has to read as a sign-in failure rather than as
     "api error: ... TypeError: string indices must be integers"."""
-    aa_module.Login.return_value.getCompanyId.return_value = [{"globalCompanyId": "abc123"}]
+    answer_discovery(aa_module.Login.return_value, [{"globalCompanyId": "abc123"}])
     aa_module.Analytics.side_effect = TypeError("string indices must be integers, not 'str'")
     with pytest.raises(AuthError) as excinfo:
         AaClient.from_credentials(_creds(), retry_policy=_NO_RETRIES)
@@ -147,12 +155,12 @@ def test_both_token_exchanges_report_the_same_way(aa_module: MagicMock) -> None:
     ids=["list_of_str", "list_of_none", "list_of_int", "bare_str", "bare_dict"],
 )
 def test_unexpected_company_shape_becomes_api_error(aa_module: MagicMock, companies) -> None:
-    """`getCompanyId` returns `json_res['imsOrgs'][0]['companies']` verbatim
-    under a bare `except`, so whatever Adobe puts there reaches us. Reading
+    """Whatever Adobe puts under `imsOrgs[0].companies` reaches the tool. Reading
     that shape sat outside the normalizer, so an `AttributeError` escaped
-    every handler and the run ended with a traceback and exit 1."""
-    aa_module.Login.return_value.getCompanyId.return_value = companies
-    with pytest.raises(ApiError):
+    every handler and the run ended with a traceback and exit 1. The company
+    check now reports it as an answer that the tool cannot read."""
+    answer_discovery(aa_module.Login.return_value, (200, companies_body(companies)))
+    with pytest.raises(ProductCheckFailedError, match="could not read the answer"):
         AaClient.from_credentials(_creds(), retry_policy=_NO_RETRIES)
 
 
@@ -160,15 +168,17 @@ def test_unexpected_company_shape_becomes_api_error(aa_module: MagicMock, compan
 def test_no_companies_is_still_an_auth_error(aa_module: MagicMock) -> None:
     """The typed AuthError raised while reading the shape has to survive the
     normalizer that now wraps that block."""
-    aa_module.Login.return_value.getCompanyId.return_value = []
+    answer_discovery(aa_module.Login.return_value, [])
     with pytest.raises(AuthError, match="Analytics product profile"):
         AaClient.from_credentials(_creds(), retry_policy=_NO_RETRIES)
 
 
 @patch("aa_auto_sdr.api.client.aanalytics2")
-def test_missing_global_company_id_is_still_an_auth_error(aa_module: MagicMock) -> None:
-    aa_module.Login.return_value.getCompanyId.return_value = [{"companyName": "Acme"}]
-    with pytest.raises(AuthError, match="globalCompanyId"):
+def test_missing_global_company_id_is_an_answer_the_tool_cannot_read(aa_module: MagicMock) -> None:
+    """A company with no ID shows neither access nor missing access, so it is
+    not an AuthError (exit 11) but a ProductCheckFailedError (exit 12)."""
+    answer_discovery(aa_module.Login.return_value, [{"companyName": "Acme"}])
+    with pytest.raises(ProductCheckFailedError, match="could not read the answer"):
         AaClient.from_credentials(_creds(), retry_policy=_NO_RETRIES)
 
 
@@ -177,7 +187,7 @@ def test_an_unrelated_type_error_is_not_blamed_on_the_credentials(aa_module: Mag
     """Only the SDK's string-indexing shape means "no access token". An
     unrelated TypeError, such as a signature change after an SDK upgrade,
     must not tell the user to rotate working credentials."""
-    aa_module.Login.return_value.getCompanyId.return_value = [{"globalCompanyId": "abc123"}]
+    answer_discovery(aa_module.Login.return_value, [{"globalCompanyId": "abc123"}])
     aa_module.Analytics.side_effect = TypeError("__init__() got an unexpected keyword argument 'company'")
     with pytest.raises(ApiError) as excinfo:
         AaClient.from_credentials(_creds(), retry_policy=_NO_RETRIES)

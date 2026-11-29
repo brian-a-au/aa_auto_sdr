@@ -13,7 +13,8 @@ import pytest
 
 from aa_auto_sdr.api.client import AaClient
 from aa_auto_sdr.core.credentials import Credentials
-from aa_auto_sdr.core.exceptions import AuthError
+from aa_auto_sdr.core.exceptions import AuthError, ProductCheckFailedError
+from tests._discovery_fakes import answer_discovery
 
 
 def _fake_credentials() -> Credentials:
@@ -33,7 +34,7 @@ def _records_containing(caplog, substr: str) -> list[logging.LogRecord]:
 def test_from_credentials_logs_debug_after_configure(caplog):
     caplog.set_level(logging.DEBUG, logger="aa_auto_sdr.api.client")
     fake_login = MagicMock()
-    fake_login.getCompanyId.return_value = [{"globalCompanyId": "co42"}]
+    answer_discovery(fake_login, [{"globalCompanyId": "co42"}])
     with (
         patch("aanalytics2.configure"),
         patch("aanalytics2.Login", return_value=fake_login),
@@ -41,7 +42,7 @@ def test_from_credentials_logs_debug_after_configure(caplog):
     ):
         AaClient.from_credentials(_fake_credentials())
     debug_recs = [r for r in caplog.records if r.levelno == logging.DEBUG]
-    # Two DEBUG records: post-configure, post-getCompanyId.
+    # Two DEBUG records: post-configure, post-discovery.
     assert len(debug_recs) >= 2
     # The first DEBUG carries the masked client ID (first 4 and last 4 characters).
     configure_rec = next(r for r in debug_recs if hasattr(r, "client_id_masked"))
@@ -52,7 +53,7 @@ def test_from_credentials_logs_debug_after_configure(caplog):
 def test_from_credentials_logs_info_on_bootstrap_success(caplog):
     caplog.set_level(logging.INFO, logger="aa_auto_sdr.api.client")
     fake_login = MagicMock()
-    fake_login.getCompanyId.return_value = [{"globalCompanyId": "co42"}]
+    answer_discovery(fake_login, [{"globalCompanyId": "co42"}])
     with (
         patch("aanalytics2.configure"),
         patch("aanalytics2.Login", return_value=fake_login),
@@ -70,10 +71,13 @@ def test_from_credentials_logs_info_on_bootstrap_success(caplog):
 def test_from_credentials_explicit_company_id_marks_source(caplog):
     caplog.set_level(logging.INFO, logger="aa_auto_sdr.api.client")
     fake_login = MagicMock()
-    fake_login.getCompanyId.return_value = [
-        {"globalCompanyId": "co1"},
-        {"globalCompanyId": "co2"},
-    ]
+    answer_discovery(
+        fake_login,
+        [
+            {"globalCompanyId": "co1"},
+            {"globalCompanyId": "co2"},
+        ],
+    )
     with (
         patch("aanalytics2.configure"),
         patch("aanalytics2.Login", return_value=fake_login),
@@ -89,7 +93,7 @@ def test_from_credentials_explicit_company_id_marks_source(caplog):
 def test_from_credentials_logs_auth_failure_on_no_companies(caplog):
     caplog.set_level(logging.ERROR, logger="aa_auto_sdr.api.client")
     fake_login = MagicMock()
-    fake_login.getCompanyId.return_value = []
+    answer_discovery(fake_login, [])
     with (
         patch("aanalytics2.configure"),
         patch("aanalytics2.Login", return_value=fake_login),
@@ -104,10 +108,29 @@ def test_from_credentials_logs_auth_failure_on_no_companies(caplog):
     assert rec.error_class == "AuthError"
 
 
-def test_from_credentials_logs_auth_failure_on_missing_global_company_id(caplog):
+def test_from_credentials_logs_company_check_failed_on_missing_global_company_id(caplog):
     caplog.set_level(logging.ERROR, logger="aa_auto_sdr.api.client")
     fake_login = MagicMock()
-    fake_login.getCompanyId.return_value = [{"name": "co42"}]  # no globalCompanyId
+    answer_discovery(fake_login, [{"name": "co42"}])  # no globalCompanyId
+    with (
+        patch("aanalytics2.configure"),
+        patch("aanalytics2.Login", return_value=fake_login),
+        pytest.raises(ProductCheckFailedError),
+    ):
+        AaClient.from_credentials(_fake_credentials())
+    assert _records_containing(caplog, "auth_failure") == []
+    failures = _records_containing(caplog, "company_check_failed")
+    assert len(failures) == 1
+    assert failures[0].levelno == logging.ERROR
+    assert failures[0].reason == "company_check_failed"
+    assert failures[0].error_class == "ProductCheckFailedError"
+
+
+@pytest.mark.parametrize("status", [401, 403])
+def test_from_credentials_logs_discovery_refused_on_401_and_403(caplog, status):
+    caplog.set_level(logging.ERROR, logger="aa_auto_sdr.api.client")
+    fake_login = MagicMock()
+    answer_discovery(fake_login, (status, {}))
     with (
         patch("aanalytics2.configure"),
         patch("aanalytics2.Login", return_value=fake_login),
@@ -115,5 +138,4 @@ def test_from_credentials_logs_auth_failure_on_missing_global_company_id(caplog)
     ):
         AaClient.from_credentials(_fake_credentials())
     failures = _records_containing(caplog, "auth_failure")
-    assert len(failures) == 1
-    assert failures[0].reason == "missing_global_company_id"
+    assert [r.reason for r in failures] == ["discovery_refused"]

@@ -352,8 +352,9 @@ def run(ns: argparse.Namespace, *, _injected: Any = None) -> int:
             print(f"auth error: {exc}", file=sys.stderr, flush=True)
             return int(ExitCode.AUTH)
         except ApiError as exc:
-            # getCompanyId is retried, so an exhausted budget arrives here as
-            # TransientApiError rather than AuthError.
+            # The company check failed without showing missing access: no answer
+            # after the retries, or ProductCheckFailedError for a lasting 429 or
+            # 5xx, another status, or an answer the tool cannot read.
             print(f"api error: {exc}", file=sys.stderr, flush=True)
             return int(ExitCode.API)
         snapshot_dir = resolve_snapshot_dir(ns)

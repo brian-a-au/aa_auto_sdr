@@ -110,7 +110,9 @@ Likely causes:
 - Bad client_id / secret combination.
 - SCOPES missing the verified-minimum set (Adobe rejects reads silently).
 - Integration not added to an Adobe Analytics Product Profile in Admin Console.
-- `--profile-test` failed at OAuth or `getCompanyId()` for the named profile.
+  The company check then answers HTTP 401 or 403, or lists no Analytics
+  company, and the message says "this credential sees no Analytics company".
+- `--profile-test` failed at sign-in or at the company check for the named profile.
 
 What to try:
 - Verify credentials in Adobe Developer Console (https://developer.adobe.com/console).
@@ -126,9 +128,13 @@ Likely causes:
 - Network failure or AA API outage.
 - Rate limit exceeded.
 - A query timed out server-side.
-- The sign-in bootstrap could not reach Adobe. `getCompanyId` is retried, so
-  a read timeout, a connection error, or an exhausted retry budget during
+- The sign-in bootstrap could not reach Adobe. The company check is retried,
+  so a read timeout, a connection error, or an exhausted retry budget during
   start-up surfaces here rather than as an auth failure (11).
+- The company check got an answer that shows neither access nor missing
+  access: HTTP 429 or a 5xx that is still there after the retries, another
+  4xx, or an answer the tool cannot read. The message names the HTTP status,
+  or says that the tool could not read the answer.
 
 What to try:
 - Re-run after a short delay (rate limits typically reset within a minute).

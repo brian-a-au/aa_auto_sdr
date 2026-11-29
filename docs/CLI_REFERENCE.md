@@ -59,6 +59,16 @@ Source of truth: `src/aa_auto_sdr/core/exit_codes.py`. Run `aa_auto_sdr --exit-c
 | 16 | Snapshot resolve / schema / git failure |
 | 17 | Quality gate breached: `--fail-on-quality` threshold exceeded |
 
+### The company check and exit codes 11 and 12
+
+Every command that talks to Adobe signs in and then asks Adobe Analytics which companies the credential sees. The tool reads the HTTP status of that answer:
+
+- HTTP 401 or 403, or an answer with no company, exits 11. The message is "Sign-in worked, but this credential sees no Analytics company. In the Adobe Admin Console, add the credential's technical account to an Analytics product profile."
+- HTTP 429 or a 5xx that is still there after the retries, another 4xx, or an answer that the tool cannot read exits 12. The message starts with `api error:` and names the HTTP status, or says that the tool could not read the answer. The tool retries a 429 or a 5xx as `--max-retries` says.
+- No answer, e.g., a failed connection, exits 12, like any other network failure.
+
+A single report run that writes its SDR JSON to stdout (`--output -`) prints the JSON error envelope on stderr in place of the `auth error:` or `api error:` line. The `type` in the envelope is `NoCompanyAccessError`, `ProductCheckFailedError` or `ApiError`. `--profile-test` reports the same answers with the codes `no_product_access`, `product_check_failed` and `unreachable`.
+
 ## Generation
 
 ### `aa_auto_sdr <RSID-or-name>`

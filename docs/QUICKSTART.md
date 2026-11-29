@@ -94,7 +94,7 @@ additional_info.projectedProductContext
 3. Open the **Product Profile** that contains the report suites you want to access
 4. Add the integration (the one you just created in Developer Console) to that profile
 
-> **Why this matters:** Your own user permissions do **not** carry over to API calls. The integration's service account is a separate identity that must be granted access explicitly. In the underlying SDK flow, `Login().getCompanyId()` returns no companies and report-suite calls come back empty until this is done. `--show-config` cannot detect the gap — the first `--list-reportsuites` run is what surfaces it.
+> **Why this matters:** Your own user permissions do **not** carry over to API calls. The integration's service account is a separate identity that must be granted access explicitly. Until this is done, the company check finds no Analytics company, and the tool stops with exit 11. `--show-config` cannot detect the gap — the first `--list-reportsuites` run is what surfaces it.
 
 ### 1.6 Collect Your Credentials
 

@@ -100,7 +100,37 @@ installed, two situations now give a different credential, because
     `FAIL [api]` and exit 12. The message names the HTTP status, or says
     that the tool could not read the answer. A 429 or a 5xx is retried as
     `--max-retries` says.
-  The other commands still find the company through the SDK, as before.
+- Every other command that talks to Adobe now makes the same company check
+  as `--profile-test` and reads the HTTP status of the answer. This covers a
+  report run, a batch run, `--watch`, `--format notion`, `--interactive`,
+  `--list-reportsuites` and the other `--list-*` commands,
+  `--describe-reportsuite`, `--stats` and `--inventory-summary`. Before,
+  these commands found the company through the SDK, which hid the status. So
+  every answer without a company list gave `auth error:` with the "no
+  Analytics company" message and exit 11. Now these answers act like this:
+  - HTTP 401 or 403, or an answer with no company, still gives `auth error:`
+    with the "no Analytics company" message and exit 11.
+  - HTTP 429 or a 5xx that is still there after the retries, another 4xx, or
+    HTTP 200 with an answer that the tool cannot read now gives exit 12. The
+    line on stderr starts with `api error:`. It names the HTTP status, or
+    says that the tool could not read the answer.
+  - The tool now retries a 429 or a 5xx as `--max-retries` says, after the
+    SDK's own retries. Before, it did not retry these answers.
+  - An answer whose first company has no `globalCompanyId` now gives exit 12
+    as an answer that the tool cannot read. Before, it gave exit 11 with
+    "getCompanyId() returned a record with no globalCompanyId field".
+  - No answer, e.g., a failed connection, still gives `api error:` and
+    exit 12.
+
+  A report run with `--output -` prints the JSON error envelope on stderr.
+  For the answers that now give exit 12, the envelope has `"code": 12` and
+  `"type": "ProductCheckFailedError"`. Before, it had `"code": 11` and
+  `"type": "NoCompanyAccessError"`. In the JSON log (`--log-format json`,
+  also set by `--agent-mode`), these answers now give one ERROR record
+  `company_check_failed`. HTTP 401 and 403 give the `auth_failure` record
+  with the reason `discovery_refused`, where they gave the reason
+  `no_companies` before. The reason `missing_global_company_id` is no
+  longer used.
 - When the credential sees no Analytics company, every command now prints
   the same message: "Sign-in worked, but this credential sees no Analytics
   company. In the Adobe Admin Console, add the credential's technical account

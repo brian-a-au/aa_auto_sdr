@@ -67,8 +67,9 @@ def run(
             exit_code = ExitCode.AUTH.value
             return exit_code
         except ApiError as exc:
-            # The bootstrap retries getCompanyId, so an exhausted budget
-            # arrives here as TransientApiError rather than AuthError.
+            # The company check failed without showing missing access: no answer
+            # after the retries, or ProductCheckFailedError for a lasting 429 or
+            # 5xx, another status, or an answer the tool cannot read.
             print(f"api error: {exc}", flush=True, file=sys.stderr)
             exit_code = ExitCode.API.value
             return exit_code

@@ -337,8 +337,9 @@ def _run_impl(
         _emit_timings_if_enabled(show_timings=show_timings)
         return ExitCode.AUTH.value
     except ApiError as e:
-        # The bootstrap retries getCompanyId, so an exhausted budget arrives
-        # here as TransientApiError rather than AuthError.
+        # The company check failed without showing missing access: no answer
+        # after the retries, or ProductCheckFailedError for a lasting 429 or
+        # 5xx, another status, or an answer the tool cannot read.
         print(f"api error: {e}", file=sys.stderr, flush=True)
         _emit_timings_if_enabled(show_timings=show_timings)
         return ExitCode.API.value

@@ -22,6 +22,7 @@ import pytest
 from aa_auto_sdr.cli.main import run
 from aa_auto_sdr.core.credentials import Credentials
 from aa_auto_sdr.core.exit_codes import ExitCode
+from tests._discovery_fakes import answer_discovery
 
 
 @pytest.fixture(autouse=True)
@@ -46,7 +47,7 @@ def mock_aa(monkeypatch: pytest.MonkeyPatch):
 
     handle = MagicMock()
     login_instance = MagicMock()
-    login_instance.getCompanyId.return_value = [{"globalCompanyId": "co"}]
+    answer_discovery(login_instance, [{"globalCompanyId": "co"}])
 
     # Patch the aanalytics2 entry points used by AaClient.from_credentials.
     # These are accessed as `aanalytics2.<name>` after `import aanalytics2`.

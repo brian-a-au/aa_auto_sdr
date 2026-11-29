@@ -21,6 +21,7 @@ from aa_auto_sdr.core import notices
 from aa_auto_sdr.core.credentials import Credentials
 from aa_auto_sdr.core.exceptions import ApiError, AuthError, NoCompanyAccessError, ProductCheckFailedError
 from aa_auto_sdr.core.exit_codes import ExitCode
+from tests._discovery_fakes import Answer, answer_discovery, companies_body
 
 A = {
     "org_id": "A1B2C3D4E5F6A7B8C9D0E1F2@AdobeOrg",
@@ -260,17 +261,6 @@ def test_profile_show_refuses_an_invalid_name(home: Path, capsys: pytest.Capture
 # --- --profile-test --------------------------------------------------------
 
 
-class _Answer:
-    def __init__(self, status: int, body: Any) -> None:
-        self.status_code = status
-        self._body = body
-
-    def json(self) -> Any:
-        if isinstance(self._body, Exception):
-            raise self._body
-        return self._body
-
-
 def _creds(secret: str = A["secret"]) -> Credentials:
     return Credentials(org_id=A["org_id"], client_id=A["client_id"], secret=secret, scopes=A["scopes"], source="x")
 
@@ -278,9 +268,9 @@ def _creds(secret: str = A["secret"]) -> Credentials:
 def _answer(monkeypatch: pytest.MonkeyPatch, status: int, body: Any) -> list[dict[str, str]]:
     sent: list[dict[str, str]] = []
 
-    def fake_post(url: str, data: dict[str, str]) -> _Answer:
+    def fake_post(url: str, data: dict[str, str]) -> Answer:
         sent.append({"url": url, **data})
-        return _Answer(status, body)
+        return Answer(status, body)
 
     monkeypatch.setattr(sign_in, "_post", fake_post)
     return sent
@@ -327,7 +317,7 @@ def test_token_answer_codes(monkeypatch: pytest.MonkeyPatch, status: int, body: 
 def test_network_error_is_unreachable_with_no_answer(monkeypatch: pytest.MonkeyPatch) -> None:
     import requests
 
-    def fail(url: str, data: dict[str, str]) -> _Answer:
+    def fail(url: str, data: dict[str, str]) -> Answer:
         raise requests.Timeout("timed out")
 
     monkeypatch.setattr(sign_in, "_post", fail)
@@ -340,11 +330,11 @@ def test_post_makes_one_form_request_with_a_timeout(monkeypatch: pytest.MonkeyPa
 
     seen: list[tuple[str, dict[str, str], Any]] = []
 
-    def fake(url: str, *, data: dict[str, str], timeout: Any, allow_redirects: bool) -> _Answer:
+    def fake(url: str, *, data: dict[str, str], timeout: Any, allow_redirects: bool) -> Answer:
         # A redirect must not be followed: a 307 or 308 would send the secret on.
         assert allow_redirects is False
         seen.append((url, data, timeout))
-        return _Answer(200, {"access_token": "stub-token"})
+        return Answer(200, {"access_token": "stub-token"})
 
     monkeypatch.setattr(requests, "post", fake)
     assert sign_in.request_token(_creds()).ok is True
@@ -387,10 +377,7 @@ def _company(monkeypatch: pytest.MonkeyPatch, outcome: Any) -> list[Any]:
 
     calls: list[Any] = []
 
-    def from_credentials(
-        cls: Any, creds: Any, *, company_id: Any = None, retry_policy: Any = None, read_discovery_status: bool = False
-    ) -> Any:
-        assert read_discovery_status, "the live test reads the HTTP status of discovery"
+    def from_credentials(cls: Any, creds: Any, *, company_id: Any = None, retry_policy: Any = None) -> Any:
         calls.append(creds)
         if isinstance(outcome, Exception):
             raise outcome
@@ -525,7 +512,7 @@ def test_no_company_message_is_the_same_in_every_command() -> None:
     from aa_auto_sdr.api.client import AaClient
 
     login = MagicMock()
-    login.getCompanyId.return_value = []
+    answer_discovery(login, [])
     with (
         patch("aanalytics2.configure"),
         patch("aanalytics2.Login", return_value=login),
@@ -814,7 +801,7 @@ def _busy(status: int) -> str:
     return f"Adobe Analytics answered the company check with HTTP {status} after the retries. Wait a few minutes and try again."
 
 
-_COMPANIES = {"imsOrgs": [{"companies": [{"globalCompanyId": "testco0"}]}]}
+_COMPANIES = companies_body([{"globalCompanyId": "testco0"}])
 
 
 def _discovery(monkeypatch: pytest.MonkeyPatch, *answers: Any) -> Any:
@@ -827,18 +814,7 @@ def _discovery(monkeypatch: pytest.MonkeyPatch, *answers: Any) -> Any:
 
     sdk = MagicMock()
     login = sdk.Login.return_value
-    login.getCompanyId.side_effect = AssertionError("the live test reads the status itself")
-    queue = list(answers)
-
-    def get_data(endpoint: str, params: Any = None, *args: Any, **kwargs: Any) -> Any:
-        assert endpoint == "https://analytics.adobe.io/discovery/me"
-        assert kwargs == {"headers": login.header, "format": "raw"}
-        answer = queue.pop(0) if len(queue) > 1 else queue[0]
-        if isinstance(answer, Exception):
-            raise answer
-        return _Answer(*answer)
-
-    login.connector.getData.side_effect = get_data
+    answer_discovery(login, *answers)
     monkeypatch.setattr(api_client, "aanalytics2", sdk)
     monkeypatch.setattr("aa_auto_sdr.api.resilience.time.sleep", lambda _s: None)
     return login
@@ -980,17 +956,14 @@ def test_profile_test_no_answer_from_discovery_is_unreachable(
     assert json.loads(out)["product_access"]["code"] == "unreachable"
 
 
-def test_other_commands_still_read_the_companies_through_the_sdk(monkeypatch: pytest.MonkeyPatch) -> None:
-    """Only the live test reads the status itself. A normal run keeps the SDK's getCompanyId."""
-    from unittest.mock import MagicMock
-
+def test_every_client_reads_the_status_of_discovery(monkeypatch: pytest.MonkeyPatch) -> None:
+    """There is one company check. Every command builds its client this way, and none calls the SDK's getCompanyId."""
+    login = _discovery(monkeypatch, (200, _COMPANIES))
     from aa_auto_sdr.api import client as api_client
 
-    sdk = MagicMock()
-    sdk.Login.return_value.getCompanyId.return_value = [{"globalCompanyId": "testco0"}]
-    monkeypatch.setattr(api_client, "aanalytics2", sdk)
     assert api_client.AaClient.from_credentials(_creds()).company_id == "testco0"
-    sdk.Login.return_value.connector.getData.assert_not_called()
+    login.connector.getData.assert_called_once()
+    login.getCompanyId.assert_not_called()
 
 
 def test_config_check_lists_the_dotenv_value_replaced_notice(
