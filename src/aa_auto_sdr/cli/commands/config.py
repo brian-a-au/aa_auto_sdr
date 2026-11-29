@@ -24,7 +24,7 @@ def profile_add(name: str, *, base: Path | None = None) -> int:
     exit_code = ExitCode.GENERIC.value
     try:
         try:
-            profiles.check_profile_name(name, base=base)
+            profiles.check_profile_name(name, base=base, write=True)
         except ConfigError as exc:
             print(f"error: {exc}", flush=True, file=sys.stderr)
             exit_code = ExitCode.CONFIG.value

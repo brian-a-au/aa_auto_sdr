@@ -27,8 +27,9 @@ _REQUIRED_FIELDS = ("org_id", "client_id", "secret", "scopes")
 # Keys a credential file may hold. `sandbox` is accepted and ignored.
 _KNOWN_FILE_KEYS = (*_REQUIRED_FIELDS, "sandbox")
 
-# The release that applies the Level 3 rules of the credentials standard. The
-# notices about those rules name it.
+# The release that applies the Level 3 rules of the credentials standard, and
+# that refuses to read a profile whose name breaks rule L1.4. The notices
+# about those rules name it.
 STRICT_LOOKUP_RELEASE = "1.27.0"
 
 MASK = "****"

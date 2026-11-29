@@ -33,7 +33,8 @@
     },
     {
       "rule": "L1.4",
-      "summary": "A name that breaks the rule is refused for a new profile. A profile or a snapshot folder that already exists under such a name is still read and written, with one warning, when the name is one plain folder name. A name that could point outside the profiles folder is always refused."
+      "summary": "A profile folder that already exists under a plain folder name that breaks the rule is still read, with one warning. The reads are the credential lookup, --profile-show, --profile-test, and the reads of snapshots and baselines. Every write into such a folder is refused, and so is every name for a new profile that breaks the rule. A name that could point outside the profiles folder is always refused.",
+      "planned": "1.27.0"
     }
   ]
 }

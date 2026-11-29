@@ -746,6 +746,21 @@ def run(argv: list[str]) -> int:
         credentials.set_config_path(None)
 
 
+def _writes_into_profile_folder(ns: argparse.Namespace) -> bool:
+    """True when the command writes into the folder of `--profile`.
+
+    These commands write snapshots into `<profile>/snapshots`, or delete them
+    there: `--snapshot`, `--auto-snapshot`, `--git-commit`, `--watch` and
+    `--prune-snapshots`. A dry run counts too, so that it ends the same way as
+    the run it previews. With `--snapshot-dir` the snapshots go to that folder
+    and not into the profile folder. A plain report run writes nothing there."""
+    if getattr(ns, "snapshot_dir", None):
+        return False
+    return any(
+        getattr(ns, flag, False) for flag in ("snapshot", "auto_snapshot", "git_commit", "watch", "prune_snapshots")
+    )
+
+
 def _early_error(ns: argparse.Namespace, message: str, exit_code: int) -> int:
     """Report an error found before any command runs. Returns `exit_code`.
 
@@ -814,11 +829,13 @@ def _run(argv: list[str]) -> int:
     # The profile name also selects the snapshot folder, so it is checked
     # before any command builds a path from it. The two config check commands
     # are left out: they report an invalid name themselves, also as JSON.
+    # A command that writes into the profile folder is checked for writing,
+    # so that it stops here, before sign-in, and not at the end of a long run.
     if ns.profile is not None and not (ns.show_config or ns.config_status):
         from aa_auto_sdr.core import profiles
 
         try:
-            profiles.check_profile_name(ns.profile)
+            profiles.check_profile_name(ns.profile, write=_writes_into_profile_folder(ns))
         except ConfigError as exc:
             return _early_error(ns, str(exc), ExitCode.CONFIG.value)
 

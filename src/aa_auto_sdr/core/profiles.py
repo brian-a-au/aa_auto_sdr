@@ -6,10 +6,12 @@ import json
 import logging
 import os
 import re
+import shlex
 from pathlib import Path
 from typing import Any
 
 from aa_auto_sdr.core import notices
+from aa_auto_sdr.core.credentials import STRICT_LOOKUP_RELEASE
 from aa_auto_sdr.core.exceptions import ConfigError
 from aa_auto_sdr.core.json_io import write_json
 
@@ -23,6 +25,39 @@ def default_base() -> Path:
 
 _NAME_MAX = 64
 _NAME_PATTERN = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]*\Z")
+_NAME_RULE = (
+    "letters, digits, dots, underscores and hyphens, starting with a letter or a digit, "
+    f"{_NAME_MAX} characters or fewer"
+)
+
+# The release that refuses to read a profile whose name breaks the name rule.
+# It is the release that makes the credential lookup strict. This release
+# reads such a profile with a warning and refuses to write into its folder.
+# known-differences.json names the same release for rule L1.4.
+STRICT_PROFILE_NAME_RELEASE = STRICT_LOOKUP_RELEASE
+
+
+def _name_problem(name: str) -> str | None:
+    """The reason a name breaks the profile name rule, or None when it keeps it."""
+    if name == "":
+        return "the name is empty"
+    if name in (".", ".."):
+        return "the name cannot be '.' or '..'"
+    if "/" in name or "\\" in name:
+        return "the name cannot contain '/' or '\\'"
+    if len(name) > _NAME_MAX:
+        return f"the name is longer than {_NAME_MAX} characters"
+    if not name[0].isascii() or not name[0].isalnum():
+        return "the name must start with a letter or a digit"
+    if not _NAME_PATTERN.match(name):
+        return "the name can hold letters, digits, dots, underscores and hyphens only"
+    return None
+
+
+def _name_error(message: str) -> ConfigError:
+    error = ConfigError(message)
+    error.code = "invalid_profile_name"
+    return error
 
 
 def validate_profile_name(name: str) -> None:
@@ -31,23 +66,9 @@ def validate_profile_name(name: str) -> None:
     A name holds letters, digits, dots, underscores and hyphens only. It
     starts with a letter or a digit, and it is 64 characters or fewer.
     Raises ConfigError (exit 10, code `invalid_profile_name`) with the reason."""
-    if name == "":
-        reason = "the name is empty"
-    elif name in (".", ".."):
-        reason = "the name cannot be '.' or '..'"
-    elif "/" in name or "\\" in name:
-        reason = "the name cannot contain '/' or '\\'"
-    elif len(name) > _NAME_MAX:
-        reason = f"the name is longer than {_NAME_MAX} characters"
-    elif not name[0].isascii() or not name[0].isalnum():
-        reason = "the name must start with a letter or a digit"
-    elif not _NAME_PATTERN.match(name):
-        reason = "the name can hold letters, digits, dots, underscores and hyphens only"
-    else:
-        return
-    error = ConfigError(f"invalid profile name '{name}': {reason}")
-    error.code = "invalid_profile_name"
-    raise error
+    reason = _name_problem(name)
+    if reason is not None:
+        raise _name_error(f"invalid profile name '{name}': {reason}")
 
 
 def _is_one_folder_under_orgs(name: str, base: Path | None) -> bool:
@@ -59,49 +80,114 @@ def _is_one_folder_under_orgs(name: str, base: Path | None) -> bool:
     return built.parent == orgs and built.name == name
 
 
-def check_profile_name(name: str, *, base: Path | None = None) -> None:
+def _old_folder(name: str, base: Path | None) -> bool:
+    """True for a profile folder that exists under a plain name that breaks the rule."""
+    return (
+        _name_problem(name) is not None
+        and _is_one_folder_under_orgs(name, base)
+        and os.path.isdir(_profile_dir(name, base))
+    )
+
+
+def check_profile_name(name: str, *, base: Path | None = None, write: bool = False) -> None:
     """Check a profile name before any path is built from it.
 
     Every command that reads or writes a profile, or its snapshot folder,
     calls this. A name that breaks the name rule raises ConfigError. One
-    exception keeps profiles working that were created before the rule: a
+    exception keeps profiles readable that were created before the rule: a
     name that is one plain folder name and already has a folder under orgs/
-    is accepted, with one warning. A name with a path separator, or `.` or
-    `..`, is always refused, so it never reaches a path."""
+    is accepted for reading, with one warning. Pass `write=True` when the
+    command writes into the profile folder. Such a folder is then refused,
+    and the error gives the command that renames it. A name with a path
+    separator, or `.` or `..`, is always refused, so it never reaches a path."""
+    if write:
+        reason = _name_problem(name)
+        if reason is not None and _old_folder(name, base):
+            raise _name_error(
+                f"invalid profile name '{name}': {reason}. The tool does not write into a profile folder "
+                f"with this name. It still reads the profile until release {STRICT_PROFILE_NAME_RELEASE}. "
+                + _how_to_rename(name, base)
+            )
     warning = profile_name_warning(name, base=base)
     if warning:
         notices.say("warning", warning)
 
 
 def profile_name_warning(name: str, *, base: Path | None = None) -> str | None:
-    """The check of `check_profile_name`, with the warning returned and not printed.
+    """The check of `check_profile_name` for reading, with the warning returned and not printed.
 
     The credential lookup uses it, so that the warning is also in the lookup
     result and in the config check JSON. Returns None for a name that keeps
     the rule."""
-    try:
-        validate_profile_name(name)
-    except ConfigError:
-        if not _is_one_folder_under_orgs(name, base) or not os.path.isdir(_profile_dir(name, base)):
-            raise
-        return (
-            f"profile name '{name}' breaks the profile name rule (letters, digits, dots, underscores and "
-            "hyphens, starting with a letter or a digit, 64 characters or fewer). The profile still works. "
-            "Import it again under a new name to remove this warning."
-        )
-    return None
+    if _name_problem(name) is None:
+        return None
+    if not _old_folder(name, base):
+        validate_profile_name(name)  # raises
+    return (
+        f"profile name '{name}' breaks the profile name rule ({_NAME_RULE}). This release still reads "
+        "the profile, but it does not write into the profile folder. "
+        f"Release {STRICT_PROFILE_NAME_RELEASE} will refuse to read it too. " + _how_to_rename(name, base)
+    )
+
+
+def suggest_profile_name(name: str, *, base: Path | None = None) -> str:
+    """A name that keeps the rule, made from `name`, with no folder under orgs/ yet.
+
+    Each run of characters that a name cannot hold becomes one hyphen. The
+    characters before the first letter or digit are dropped, and the name is
+    cut to 64 characters. When a folder of that name exists, `-2`, `-3` and so
+    on is added."""
+    stem = re.sub(r"[^A-Za-z0-9._-]+", "-", name)
+    stem = re.sub(r"^[^A-Za-z0-9]+", "", stem)
+    stem = re.sub(r"-+\Z", "", stem[:_NAME_MAX]) or "profile"
+    orgs = (base or default_base()) / "orgs"
+    candidate, number = stem, 1
+    while os.path.lexists(orgs / candidate):
+        number += 1
+        suffix = f"-{number}"
+        candidate = stem[: _NAME_MAX - len(suffix)] + suffix
+    return candidate
+
+
+def _windows_shell() -> bool:
+    return os.name == "nt"
+
+
+def _how_to_rename(name: str, base: Path | None) -> str:
+    """The sentences that tell how to rename an old profile folder, with the command."""
+    orgs = (base or default_base()) / "orgs"
+    new = suggest_profile_name(name, base=base)
+    old_path, new_path = str(orgs / name), str(orgs / new)
+    if _windows_shell():
+
+        def quote(text: str) -> str:
+            return "'" + text.replace("'", "''") + "'"
+
+        command = f"Move-Item -LiteralPath {quote(old_path)} -Destination {quote(new_path)}"
+    else:
+        # Double quotes read best. A path with a character that the shell
+        # reads inside double quotes gets shell quoting, and so do both paths.
+        if any(char in old_path + new_path for char in '"$`\\!'):
+            command = f"mv {shlex.quote(old_path)} {shlex.quote(new_path)}"
+        else:
+            command = f'mv "{old_path}" "{new_path}"'
+    return (
+        "Renaming the folder keeps the credential and the snapshots, and you then use the profile name "
+        f"'{new}'. To rename it, run: {command}"
+    )
 
 
 def _profile_dir(name: str, base: Path | None) -> Path:
     return (base or default_base()) / "orgs" / name
 
 
-def snapshot_dir(name: str, *, base: Path | None = None) -> Path:
+def snapshot_dir(name: str, *, base: Path | None = None, write: bool = False) -> Path:
     """The snapshot folder of a profile: `<base>/orgs/<name>/snapshots`.
 
     Checks the name first, so a name cannot point outside the profiles folder.
-    Raises ConfigError (exit 10) for an invalid name."""
-    check_profile_name(name, base=base)
+    Pass `write=True` when the caller writes into the folder. Raises
+    ConfigError (exit 10) for an invalid name."""
+    check_profile_name(name, base=base, write=write)
     return _profile_dir(name, base) / "snapshots"
 
 
@@ -154,7 +240,7 @@ def write_profile(name: str, data: dict[str, Any], *, base: Path | None = None) 
     """Write a profile's config.json (overwrites). Returns the file path.
 
     New folders are created with mode 0700 and the file is written with mode 0600."""
-    check_profile_name(name, base=base)
+    check_profile_name(name, base=base, write=True)
     path = _profile_dir(name, base) / "config.json"
     _make_private_dirs(path.parent)
     write_json(path, data)
