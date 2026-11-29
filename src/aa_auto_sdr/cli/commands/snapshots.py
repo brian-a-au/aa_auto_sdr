@@ -126,7 +126,12 @@ def prune_run(
             )
             exit_code = ExitCode.CONFIG.value
             return exit_code
-        snap_dir = snapshot_dir or profiles.snapshot_dir(profile)
+        try:
+            snap_dir = snapshot_dir or profiles.snapshot_dir(profile, write=True)
+        except ConfigError as exc:
+            print(f"error: {exc}", flush=True, file=sys.stderr)
+            exit_code = ExitCode.CONFIG.value
+            return exit_code
 
         if not dry_run:
             from aa_auto_sdr.core._confirm import confirm

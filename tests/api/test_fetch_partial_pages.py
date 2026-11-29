@@ -25,6 +25,7 @@ from aa_auto_sdr.api.resilience import RetryPolicy
 from aa_auto_sdr.api.vrs_source import VrsSource
 from aa_auto_sdr.core.credentials import Credentials
 from aa_auto_sdr.core.exceptions import ApiError
+from tests._discovery_fakes import answer_discovery
 
 _RS_PATH = "/collections/suites"
 _VRS_PATH = "/reportsuites/virtualreportsuites"
@@ -272,7 +273,7 @@ def _creds() -> Credentials:
 def test_from_credentials_installs_the_guard(aa_module: MagicMock) -> None:
     handle = MagicMock()
     inner = handle.connector
-    aa_module.Login.return_value.getCompanyId.return_value = [{"globalCompanyId": "abc123"}]
+    answer_discovery(aa_module.Login.return_value, [{"globalCompanyId": "abc123"}])
     aa_module.Analytics.return_value = handle
 
     client = AaClient.from_credentials(_creds())

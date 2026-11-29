@@ -7,6 +7,7 @@ import pytest
 from aa_auto_sdr.api.client import AaClient
 from aa_auto_sdr.api.resilience import DEFAULT_RETRY_POLICY, RetryPolicy
 from aa_auto_sdr.core.credentials import Credentials
+from tests._discovery_fakes import answer_discovery
 
 
 def _creds() -> Credentials:
@@ -21,11 +22,14 @@ def _creds() -> Credentials:
 
 @patch("aa_auto_sdr.api.client.aanalytics2")
 def test_client_resolves_company_id_then_constructs_analytics(aa_module: MagicMock) -> None:
-    """Real flow: configure → Login().getCompanyId() → Analytics(globalCompanyId)."""
+    """Real flow: configure → Login() → discovery → Analytics(globalCompanyId)."""
     login_obj = MagicMock()
-    login_obj.getCompanyId.return_value = [
-        {"globalCompanyId": "abc123", "companyName": "Acme"},
-    ]
+    answer_discovery(
+        login_obj,
+        [
+            {"globalCompanyId": "abc123", "companyName": "Acme"},
+        ],
+    )
     aa_module.Login.return_value = login_obj
     aa_module.Analytics.return_value = MagicMock()
 
@@ -33,14 +37,14 @@ def test_client_resolves_company_id_then_constructs_analytics(aa_module: MagicMo
 
     aa_module.configure.assert_called_once()
     aa_module.Login.assert_called_once()
-    login_obj.getCompanyId.assert_called_once()
+    login_obj.connector.getData.assert_called_once()
     aa_module.Analytics.assert_called_once_with("abc123")
 
 
 @patch("aa_auto_sdr.api.client.aanalytics2")
 def test_client_exposes_underlying_handle(aa_module: MagicMock) -> None:
     handle = MagicMock()
-    aa_module.Login.return_value.getCompanyId.return_value = [{"globalCompanyId": "abc123"}]
+    answer_discovery(aa_module.Login.return_value, [{"globalCompanyId": "abc123"}])
     aa_module.Analytics.return_value = handle
     client = AaClient.from_credentials(_creds())
     assert client.handle is handle
@@ -48,7 +52,7 @@ def test_client_exposes_underlying_handle(aa_module: MagicMock) -> None:
 
 @patch("aa_auto_sdr.api.client.aanalytics2")
 def test_client_records_company_id(aa_module: MagicMock) -> None:
-    aa_module.Login.return_value.getCompanyId.return_value = [{"globalCompanyId": "abc123"}]
+    answer_discovery(aa_module.Login.return_value, [{"globalCompanyId": "abc123"}])
     aa_module.Analytics.return_value = MagicMock()
     client = AaClient.from_credentials(_creds())
     assert client.company_id == "abc123"
@@ -57,10 +61,13 @@ def test_client_records_company_id(aa_module: MagicMock) -> None:
 @patch("aa_auto_sdr.api.client.aanalytics2")
 def test_client_uses_explicit_company_id_when_provided(aa_module: MagicMock) -> None:
     """If creds carry SPIKE_COMPANY_ID-style override, use it instead of [0]."""
-    aa_module.Login.return_value.getCompanyId.return_value = [
-        {"globalCompanyId": "first"},
-        {"globalCompanyId": "second"},
-    ]
+    answer_discovery(
+        aa_module.Login.return_value,
+        [
+            {"globalCompanyId": "first"},
+            {"globalCompanyId": "second"},
+        ],
+    )
     aa_module.Analytics.return_value = MagicMock()
     client = AaClient.from_credentials(_creds(), company_id="second")
     assert client.company_id == "second"
@@ -71,7 +78,7 @@ def test_client_uses_explicit_company_id_when_provided(aa_module: MagicMock) -> 
 def test_client_raises_when_no_companies_visible(aa_module: MagicMock) -> None:
     from aa_auto_sdr.core.exceptions import AuthError
 
-    aa_module.Login.return_value.getCompanyId.return_value = []
+    answer_discovery(aa_module.Login.return_value, [])
     with pytest.raises(AuthError):
         AaClient.from_credentials(_creds())
 
@@ -95,7 +102,7 @@ class TestRetryPolicyThreading:
             patch("aa_auto_sdr.api.client.aanalytics2.Login") as login_cls,
             patch("aa_auto_sdr.api.client.aanalytics2.Analytics") as analytics_cls,
         ):
-            login_cls.return_value.getCompanyId.return_value = [{"globalCompanyId": "co"}]
+            answer_discovery(login_cls.return_value, [{"globalCompanyId": "co"}])
             analytics_cls.return_value = MagicMock()
             client = AaClient.from_credentials(creds)
         assert client.retry_policy == DEFAULT_RETRY_POLICY
@@ -108,71 +115,50 @@ class TestRetryPolicyThreading:
             patch("aa_auto_sdr.api.client.aanalytics2.Login") as login_cls,
             patch("aa_auto_sdr.api.client.aanalytics2.Analytics") as analytics_cls,
         ):
-            login_cls.return_value.getCompanyId.return_value = [{"globalCompanyId": "co"}]
+            answer_discovery(login_cls.return_value, [{"globalCompanyId": "co"}])
             analytics_cls.return_value = MagicMock()
             client = AaClient.from_credentials(creds, retry_policy=policy)
         assert client.retry_policy == policy
 
-    def test_get_company_id_is_retried_on_transient_failure(self, monkeypatch: pytest.MonkeyPatch) -> None:
-        """getCompanyId bootstrap retries on TransientApiError."""
-        from aa_auto_sdr.core.exceptions import TransientApiError
-
+    def test_discovery_is_retried_on_a_busy_answer(self, monkeypatch: pytest.MonkeyPatch) -> None:
+        """Discovery retries a 429 or a 5xx under the retry policy."""
         monkeypatch.setattr("aa_auto_sdr.api.resilience.time.sleep", lambda _s: None)
         creds = _build_creds()
-        # Login.getCompanyId fails twice with TransientApiError, then succeeds.
-        get_company_id = MagicMock(
-            side_effect=[
-                TransientApiError("transient bootstrap fail"),
-                TransientApiError("transient bootstrap fail"),
-                [{"globalCompanyId": "co"}],
-            ]
-        )
         with (
             patch("aa_auto_sdr.api.client.aanalytics2.configure"),
             patch("aa_auto_sdr.api.client.aanalytics2.Login") as login_cls,
             patch("aa_auto_sdr.api.client.aanalytics2.Analytics") as analytics_cls,
         ):
-            login_cls.return_value.getCompanyId = get_company_id
+            # Discovery answers 429, then 503, then lists the company.
+            get_data = answer_discovery(login_cls.return_value, (429, {}), (503, {}), [{"globalCompanyId": "co"}])
             analytics_cls.return_value = MagicMock()
             client = AaClient.from_credentials(creds)
         assert client.company_id == "co"
-        assert get_company_id.call_count == 3
+        assert get_data.call_count == 3
 
-    def test_get_company_id_is_retried_on_raw_keyerror(self, monkeypatch: pytest.MonkeyPatch) -> None:
-        """Bootstrap retries on the production-shape SDK failure (raw KeyError
-        from urllib3-stub indexing — the v1.6.1 customer's failure mode).
+    def test_discovery_is_retried_on_a_failed_connection(self, monkeypatch: pytest.MonkeyPatch) -> None:
+        """A failed connection is retried, and the full budget is used.
 
-        Without the `classify_transient_sdk_call` wrapper around `getCompanyId`,
-        a raw KeyError would NOT match `is_retryable`'s typed signal and the
-        outer retry budget would be a no-op on the bootstrap path — making
-        `--max-retries N` silently broken for the spike-confirmed production
-        shape. This test pins the wrapping in place.
-
-        Note: with default `max_retries=3`, total attempts cap at 4 (1 initial
-        + 3 retries). 3 KeyErrors then success exercises the full retry budget.
+        With default `max_retries=3`, total attempts cap at 4 (1 initial
+        + 3 retries). 3 failures then success exercises the full retry budget.
         """
+        import requests
+
         monkeypatch.setattr("aa_auto_sdr.api.resilience.time.sleep", lambda _s: None)
         creds = _build_creds()
-        get_company_id = MagicMock(
-            side_effect=[
-                KeyError("content"),
-                KeyError("content"),
-                KeyError("content"),
-                [{"globalCompanyId": "co"}],
-            ]
-        )
+        down = requests.ConnectionError("connection reset")
         with (
             patch("aa_auto_sdr.api.client.aanalytics2.configure"),
             patch("aa_auto_sdr.api.client.aanalytics2.Login") as login_cls,
             patch("aa_auto_sdr.api.client.aanalytics2.Analytics") as analytics_cls,
         ):
-            login_cls.return_value.getCompanyId = get_company_id
+            get_data = answer_discovery(login_cls.return_value, down, down, down, [{"globalCompanyId": "co"}])
             analytics_cls.return_value = MagicMock()
             client = AaClient.from_credentials(creds)
         assert client.company_id == "co"
-        assert get_company_id.call_count == 4
+        assert get_data.call_count == 4
 
-    def test_get_company_id_emits_retry_attempt_debug_records(
+    def test_discovery_emits_retry_attempt_debug_records(
         self, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
     ) -> None:
         """Bootstrap retries emit `retry_attempt` DEBUG records via `log_retry_attempt`,
@@ -185,24 +171,17 @@ class TestRetryPolicyThreading:
 
         monkeypatch.setattr("aa_auto_sdr.api.resilience.time.sleep", lambda _s: None)
         creds = _build_creds()
-        get_company_id = MagicMock(
-            side_effect=[
-                KeyError("content"),
-                KeyError("content"),
-                [{"globalCompanyId": "co"}],
-            ]
-        )
         with (
             caplog.at_level(_logging.DEBUG, logger="aa_auto_sdr.api.resilience"),
             patch("aa_auto_sdr.api.client.aanalytics2.configure"),
             patch("aa_auto_sdr.api.client.aanalytics2.Login") as login_cls,
             patch("aa_auto_sdr.api.client.aanalytics2.Analytics") as analytics_cls,
         ):
-            login_cls.return_value.getCompanyId = get_company_id
+            answer_discovery(login_cls.return_value, (503, {}), (503, {}), [{"globalCompanyId": "co"}])
             analytics_cls.return_value = MagicMock()
             AaClient.from_credentials(creds)
         retry_records = [r for r in caplog.records if "retry_attempt" in r.message]
         # Two retries fired (initial + 2 retries = 3 attempts), so two DEBUG records.
         assert len(retry_records) == 2
         assert all(r.levelname == "DEBUG" for r in retry_records)
-        assert all(getattr(r, "error_class", None) == "TransientApiError" for r in retry_records)
+        assert all(getattr(r, "error_class", None) == "_BusyAnswer" for r in retry_records)

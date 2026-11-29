@@ -419,7 +419,7 @@ def _ns(**overrides) -> argparse.Namespace:
 def test_run_real_branch_installs_signal_handlers(monkeypatch, tmp_path: Path) -> None:
     """With no injection, run() builds real collaborators and installs SIGINT/SIGTERM."""
     monkeypatch.setattr(watch_mod, "_build_real_fetcher", lambda _ns: object())
-    monkeypatch.setattr(watch_mod, "resolve_snapshot_dir", lambda _ns: tmp_path)
+    monkeypatch.setattr(watch_mod, "resolve_snapshot_dir", lambda _ns, **_kw: tmp_path)
     monkeypatch.setattr(watch_mod, "run_watch_loop", lambda **_kw: (int(ExitCode.OK), 1))
 
     installed: list[Any] = []
@@ -434,7 +434,7 @@ def test_run_real_branch_installs_signal_handlers(monkeypatch, tmp_path: Path) -
 def test_run_real_branch_notion_format_builds_publisher(monkeypatch, tmp_path: Path) -> None:
     """format='notion' in the non-injected branch builds a real Notion publisher."""
     monkeypatch.setattr(watch_mod, "_build_real_fetcher", lambda _ns: object())
-    monkeypatch.setattr(watch_mod, "resolve_snapshot_dir", lambda _ns: tmp_path)
+    monkeypatch.setattr(watch_mod, "resolve_snapshot_dir", lambda _ns, **_kw: tmp_path)
     monkeypatch.setattr(watch_mod.signal, "signal", lambda _sig, _handler: None)
 
     built: list[Any] = []

@@ -27,6 +27,7 @@ from aa_auto_sdr.core.exit_codes import ExitCode
 from aa_auto_sdr.pipeline.watch import run_watch_loop
 from aa_auto_sdr.snapshot.git import GitOpResult
 from aa_auto_sdr.snapshot.store import list_snapshots, load_snapshot
+from tests._discovery_fakes import Answer, answer_discovery, companies_body
 
 
 @pytest.fixture
@@ -36,7 +37,7 @@ def sdk(monkeypatch, tmp_path):
     monkeypatch.setattr(socket.socket, "connect", MagicMock(side_effect=AssertionError("network forbidden")))
     handle = MagicMock()
     login = MagicMock()
-    login.getCompanyId.return_value = [{"globalCompanyId": "offline"}]
+    answer_discovery(login, [{"globalCompanyId": "offline"}])
     handle.getReportSuites.side_effect = lambda **kw: [{"rsid": kw["rsid_list"], "name": "Offline"}]
     for method in (
         "getMetrics",
@@ -78,6 +79,16 @@ def sdk(monkeypatch, tmp_path):
         handler.close()
 
 
+def _target(sdk, stage):
+    """The call that fails: the discovery request of the bootstrap, or a fetcher."""
+    return sdk.login.connector.getData if stage == "bootstrap" else sdk.handle.getMetrics
+
+
+def _busy() -> Answer:
+    """What a 5xx from Analytics discovery looks like to the bootstrap."""
+    return Answer(503, {})
+
+
 def invoke(sdk, flags=(), rsids=("demo",)):
     return run([*rsids, "--watch", "--interval", "1h", "--snapshot-dir", str(sdk.root), *flags])
 
@@ -100,8 +111,12 @@ def events(capsys):
     ],
 )
 def test_watch_honors_retry_exhaustion(sdk, capsys, stage, error, flags, attempts, delays):
-    target = sdk.login.getCompanyId if stage == "bootstrap" else sdk.handle.getMetrics
+    target = _target(sdk, stage)
     target.side_effect = error
+    if stage == "bootstrap" and isinstance(error, (KeyError, ValueError)):
+        # The fetchers see a 5xx as a KeyError or a ValueError from the SDK.
+        # The bootstrap reads the status of discovery, so it sees the 5xx itself.
+        target.side_effect = lambda *_a, **_kw: _busy()
     if stage == "bootstrap":
         # Every one of these shapes is normalized to ApiError at the bootstrap
         # boundary, so an exhausted budget during startup is api error 12
@@ -124,9 +139,11 @@ def test_watch_honors_retry_exhaustion(sdk, capsys, stage, error, flags, attempt
 @pytest.mark.parametrize("stage", ["bootstrap", "metrics"])
 @pytest.mark.parametrize("failures", [0, 4])
 def test_watch_high_budget_recovers_before_exhaustion(sdk, capsys, stage, failures):
-    target = sdk.login.getCompanyId if stage == "bootstrap" else sdk.handle.getMetrics
-    good = [{"globalCompanyId": "offline"}] if stage == "bootstrap" else []
-    target.side_effect = [KeyError("stub")] * failures + [good]
+    target = _target(sdk, stage)
+    if stage == "bootstrap":
+        target.side_effect = [_busy()] * failures + [Answer(200, companies_body([{"globalCompanyId": "offline"}]))]
+    else:
+        target.side_effect = [KeyError("stub")] * failures + [[]]
     flags = ["--agent-mode", "--max-retries", "6", "--retry-base-delay", "2", "--retry-max-delay", "3"]
     assert invoke(sdk, flags) == 0
     assert [p["event"] for p in events(capsys)] == ["baseline"]
@@ -149,7 +166,7 @@ def test_watch_high_budget_recovers_before_exhaustion(sdk, capsys, stage, failur
     ids=["auth", "attribute", "permanent_shape"],
 )
 def test_watch_permanent_failure_bypasses_retries(sdk, capsys, stage, error, bootstrap_code):
-    target = sdk.login.getCompanyId if stage == "bootstrap" else sdk.handle.getMetrics
+    target = _target(sdk, stage)
     target.side_effect = error
     if stage == "bootstrap":
         assert invoke(sdk, ["--max-retries", "6"]) == bootstrap_code
@@ -165,7 +182,7 @@ def test_watch_permanent_failure_bypasses_retries(sdk, capsys, stage, error, boo
 @pytest.mark.parametrize("stage", ["bootstrap", "metrics"])
 @pytest.mark.parametrize("error", [KeyboardInterrupt(), SystemExit(9)])
 def test_watch_control_flow_stops_without_retry(sdk, capsys, stage, error):
-    target = sdk.login.getCompanyId if stage == "bootstrap" else sdk.handle.getMetrics
+    target = _target(sdk, stage)
     target.side_effect = error
     with pytest.raises(type(error)):
         invoke(sdk, ["--max-retries", "6"])

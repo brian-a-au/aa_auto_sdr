@@ -24,6 +24,7 @@ from unittest.mock import MagicMock, patch
 import pytest
 
 from aa_auto_sdr.cli.main import run
+from tests._discovery_fakes import answer_discovery
 
 
 @pytest.fixture(autouse=True)
@@ -128,7 +129,7 @@ def test_single_rsid_excel_info_budget(tmp_path, monkeypatch):
             patch("aa_auto_sdr.api.fetch.resolve_rsid", return_value=(["RS1"], False)),
         )
 
-        login.return_value.getCompanyId.return_value = [{"globalCompanyId": "co"}]
+        answer_discovery(login.return_value, [{"globalCompanyId": "co"}])
         rs_patch.return_value = _make_report_suite_mock("RS1")
 
         exit_code = run(
@@ -168,7 +169,7 @@ def test_batch_n2_excel_info_budget(tmp_path, monkeypatch):
             ),
         )
 
-        login.return_value.getCompanyId.return_value = [{"globalCompanyId": "co"}]
+        answer_discovery(login.return_value, [{"globalCompanyId": "co"}])
         # **_kwargs: batch hands each build the resolve listing as preloaded_suites.
         rs_patch.side_effect = lambda _client, rsid, **_kwargs: _make_report_suite_mock(rsid)
 
@@ -217,7 +218,7 @@ def test_info_budget_unchanged_on_vrs_degrade(tmp_path, monkeypatch, caplog):
             patch("aa_auto_sdr.api.fetch.resolve_rsid", return_value=(["RS1"], False)),
         )
 
-        login.return_value.getCompanyId.return_value = [{"globalCompanyId": "co"}]
+        answer_discovery(login.return_value, [{"globalCompanyId": "co"}])
         rs_patch.return_value = _make_report_suite_mock("RS1")
 
         # Drive the VRS degrade: the single full-expansion rung fast-fails on

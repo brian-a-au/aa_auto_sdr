@@ -27,8 +27,9 @@ _REQUIRED_FIELDS = ("org_id", "client_id", "secret", "scopes")
 # Keys a credential file may hold. `sandbox` is accepted and ignored.
 _KNOWN_FILE_KEYS = (*_REQUIRED_FIELDS, "sandbox")
 
-# The release that applies the Level 3 rules of the credentials standard. The
-# notices about those rules name it.
+# The release that applies the Level 3 rules of the credentials standard, and
+# that refuses to read a profile whose name breaks rule L1.4. The notices
+# about those rules name it.
 STRICT_LOOKUP_RELEASE = "1.27.0"
 
 MASK = "****"
@@ -271,7 +272,7 @@ def _error(message: str, code: str, missing: list[str] | None = None) -> ConfigE
 
 def _fail(out: Lookup, error: ConfigError) -> Lookup:
     out.error = error
-    # A file that is damaged has no code of its own in the standard.
+    # An error without a code of the standard is reported as no_credential.
     out.problems.append(Message(error.code or "no_credential", str(error), error.missing))
     return out
 
@@ -399,7 +400,7 @@ def _list_profile_variable(out: Lookup, name: str, profiles_base: Path | None) -
 def _lookup_config_flag(out: Lookup, path: Path) -> None:
     logger.debug("resolve attempt source=config")
     if not os.path.isfile(path):
-        _fail(out, _error(f"--config: no file at {path}", "no_credential"))
+        _fail(out, _error(f"--config: no file at {path}", "file_unreadable"))
         return
     _lookup_explicit_file(out, "flag_config", "config file", path, "--config", f"config:{path}")
 

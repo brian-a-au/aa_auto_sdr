@@ -173,7 +173,8 @@ def test_profile_test_bootstrap_api_failure_reports_fail(exc, authed_env, tmp_pa
         assert profiles.test_run("prod", base=tmp_path) == ExitCode.API.value
     out = capsys.readouterr().out
     assert "sign-in: ok" in out
-    assert "company check: FAIL [unreachable]" in out
+    # Neither error says that no answer came, so the company check failed with an answer.
+    assert "company check: FAIL [product_check_failed]" in out
     assert "FAIL [api]" in out
 
 

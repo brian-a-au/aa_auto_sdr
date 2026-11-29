@@ -185,7 +185,7 @@ If your org's IMS rules require either of the recommended scopes for the endpoin
 
 #### c. Add the integration to a Product Profile
 
-In the **Adobe Admin Console**, add the integration to an Adobe Analytics **Product Profile**. Without this, authentication can succeed while no Analytics companies or report suites are visible. In the underlying SDK flow, `Login().getCompanyId()` may return no companies and subsequent `Analytics()` calls may return empty data. `aa_auto_sdr --show-config` cannot detect this — the first generation attempt is what surfaces the problem.
+In the **Adobe Admin Console**, add the integration to an Adobe Analytics **Product Profile**. Without this, authentication can succeed while no Analytics companies or report suites are visible. The company check then finds no Analytics company, and every command that talks to Adobe stops with exit 11 and the message "Sign-in worked, but this credential sees no Analytics company." `aa_auto_sdr --show-config` cannot detect this — the first generation attempt is what surfaces the problem.
 
 > RSID is not the same as the Analytics global company ID. The CLI is RSID-first for the user, but Adobe Analytics 2.0 API requests are made in the context of an Analytics **global company ID** (sent as `x-proxy-global-company-id`); the tool resolves it from your Product Profile context internally. See [`docs/CONFIGURATION.md`](https://github.com/brian-a-au/aa_auto_sdr/blob/main/docs/CONFIGURATION.md#analytics-company-context-rsid-vs-global-company-id) for the full explanation.
 

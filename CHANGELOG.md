@@ -55,12 +55,42 @@ installed, two situations now give a different credential, because
   a name with a space, and now refuse them for a new profile. `--profile`,
   `AA_PROFILE`, `--profile-test` and `--profile-show` used to accept a name
   with a path in it, e.g., `../other`, and now exit 10. A profile that
-  already exists under a name that breaks the rule still works, and the tool
-  prints one warning.
+  already exists under a name that breaks the rule is still read, and the
+  tool prints one warning. The next item says what the tool no longer
+  writes into such a profile.
   The name is also checked before the tool builds a snapshot folder path from
   `--profile`, so `--profile ../other --list-snapshots` now exits 10. A run
   that writes its result to stdout (`--output -` or `--agent-mode`) gets this
   error as the JSON error envelope on stderr, like its other errors.
+- The tool no longer writes into a profile folder that already exists under
+  a name that breaks the profile name rule, e.g., `my prod`, `_x`, or a name
+  of 65 characters. Before, it wrote into such a folder with one warning.
+  These commands now exit 10 with `invalid profile name`, and they write
+  and delete nothing:
+  - `--profile-import NAME FILE --profile-overwrite`, which rewrote
+    `config.json`, and `--profile-add NAME`.
+  - A run with `--profile NAME` and `--snapshot`, `--auto-snapshot`,
+    `--git-commit`, `--watch` or `--prune-snapshots`. A dry run of one of
+    these is refused too, so that it ends the same way as the real run.
+    These runs stop before the tool signs in or fetches anything.
+  These still work, with one warning: the credential lookup, `--profile-show`,
+  `--profile-test`, and the reads of snapshots and baselines, e.g.,
+  `--list-snapshots`, `--diff` and `--compare-with-prev`. A plain report run
+  with `--profile NAME` or `AA_PROFILE` still works, because it writes
+  nothing into the profile folder. A snapshot run with `--snapshot-dir`
+  still works too, because its snapshots go to that folder.
+  The warning says that release 1.27.0 will refuse to read such a profile as
+  well. The warning and the error both give the command that renames the
+  folder to a name that keeps the rule. Renaming the folder keeps the
+  credential and the snapshots. Then use the new name with `--profile` or
+  `AA_PROFILE`. On macOS and Linux the command looks like this:
+  ```bash
+  mv "$HOME/.aa/orgs/my prod" "$HOME/.aa/orgs/my-prod"
+  ```
+  On Windows the tool prints a PowerShell command of this form:
+  ```powershell
+  Move-Item -LiteralPath 'C:\Users\me\.aa\orgs\my prod' -Destination 'C:\Users\me\.aa\orgs\my-prod'
+  ```
 - `--profile-test ""` and `--profile-show ""` used to print the usage text and
   exit 2, and `--profile-test "" <RSID>` used to skip the test and generate
   the SDR. An empty name now exits 10 with `invalid profile name`, and an
@@ -100,7 +130,75 @@ installed, two situations now give a different credential, because
     `FAIL [api]` and exit 12. The message names the HTTP status, or says
     that the tool could not read the answer. A 429 or a 5xx is retried as
     `--max-retries` says.
-  The other commands still find the company through the SDK, as before.
+- Every other command that talks to Adobe now makes the same company check
+  as `--profile-test` and reads the HTTP status of the answer. This covers a
+  report run, a batch run, `--watch`, `--format notion`, `--interactive`,
+  `--list-reportsuites` and the other `--list-*` commands,
+  `--describe-reportsuite`, `--stats` and `--inventory-summary`. Before,
+  these commands found the company through the SDK, which hid the status. So
+  every answer without a company list gave `auth error:` with the "no
+  Analytics company" message and exit 11. Now these answers act like this:
+  - HTTP 401 or 403, or an answer with no company, still gives `auth error:`
+    with the "no Analytics company" message and exit 11.
+  - HTTP 429 or a 5xx that is still there after the retries, another 4xx, or
+    HTTP 200 with an answer that the tool cannot read now gives exit 12. The
+    line on stderr starts with `api error:`. It names the HTTP status, or
+    says that the tool could not read the answer.
+  - The tool now retries a 429 or a 5xx as `--max-retries` says, after the
+    SDK's own retries. Before, it did not retry these answers.
+  - An answer whose first company has no `globalCompanyId` now gives exit 12
+    as an answer that the tool cannot read. Before, it gave exit 11 with
+    "getCompanyId() returned a record with no globalCompanyId field".
+  - No answer, e.g., a failed connection, still gives `api error:` and
+    exit 12.
+
+  A report run with `--output -` prints the JSON error envelope on stderr.
+  For the answers that now give exit 12, the envelope has `"code": 12` and
+  `"type": "ProductCheckFailedError"`. Before, it had `"code": 11` and
+  `"type": "NoCompanyAccessError"`. In the JSON log (`--log-format json`,
+  also set by `--agent-mode`), these answers now give one ERROR record
+  `company_check_failed`. HTTP 401 and 403 give the `auth_failure` record
+  with the reason `discovery_refused`, where they gave the reason
+  `no_companies` before. The reason `missing_global_company_id` is no
+  longer used.
+- In the company check of `--profile-test`, the SDK asks Adobe's sign-in
+  service for a token again. When that fails, the result is now reported
+  like this:
+  - When Adobe answered but gave no token, the code is now
+    `product_check_failed` with exit 12. Before, it was `unreachable` with
+    exit 11.
+  - When an answer came that the SDK could not read, or the company check
+    failed for a reason that is not a failed connection, the code is now
+    `product_check_failed`. Before, it was `unreachable`. The exit code is
+    still 12.
+  - When no answer came, the code is still `unreachable` with exit 12.
+
+  When the sign-in again failed, the message now starts with "The tool
+  could not sign in again for the company check." The other commands still
+  give `auth error:` with exit 11, or `api error:` with exit 12, as before.
+- At sign-in, `--profile-test` now treats HTTP 429 and every 5xx answer by
+  the status alone. The code is `sign_in_failed`, with exit 11 as before. The
+  message now says "Adobe's sign-in service answered HTTP 503. The cause can
+  be at Adobe, e.g., a rate limit or a fault. Wait a few minutes and try
+  again." and then gives Adobe's own text after "Adobe said:". Before, the
+  message was "Adobe answered HTTP 503: " with Adobe's text, and a 429 or
+  5xx whose body named `invalid_client` or `invalid_scope` gave
+  `bad_client_id`, `bad_secret` or `scopes_rejected`.
+- Text that a message takes from Adobe or from the SDK is now cut to 200
+  characters after any secret is removed, and the tool's own words around
+  it no longer count toward the limit. At sign-in, the whole message was
+  cut to 200 characters before, so a message can now be a little longer
+  than 200 characters and show more of Adobe's text. The "auth bootstrap failed
+  at ..." message of every command now cuts the text of the SDK or network
+  error to 200 characters. Before, it was not cut.
+- The config check now reports a credential file that it cannot use with
+  the problem code `file_unreadable`. This covers a `--config` file that
+  does not exist, and a profile, a `--config` file or a `config.json` that is
+  not valid JSON or does not hold one JSON object. Before, the code was
+  `no_credential`. You see the code in the JSON of `--config-status`,
+  `--show-config` and `--profile-test`. The text output, the message and
+  exit code 10 are the same as before, in these commands and in every other
+  command.
 - When the credential sees no Analytics company, every command now prints
   the same message: "Sign-in worked, but this credential sees no Analytics
   company. In the Adobe Admin Console, add the credential's technical account
@@ -120,7 +218,8 @@ installed, two situations now give a different credential, because
 - `--format json` on `--show-config` and `--config-status` prints the config
   check as JSON, with `"schema": "adobe-credentials/v1/config-check"`. It
   lists every source that held a value, the masked client ID, `secret_set`,
-  the scopes, the problems, the notices and the warnings. There is no
+  the scopes, the problems, the notices and the warnings. A problem has a
+  code, e.g., `file_unreadable` or `no_credential`. There is no
   `secret` key. With `--profile` or `--config`, the list also holds the
   profile of `AA_PROFILE` as a source that was not used. These commands had no JSON output before. They print JSON
   only when `--format json` is on the command line, so `--agent-mode` alone
@@ -170,7 +269,7 @@ installed, two situations now give a different credential, because
 - The shared cases of the Adobe credentials standard are copied into
   `tests/standard_cases/` and run by `tests/test_standard_cases.py`. The
   cases listed in `known-differences.json` must fail, and every other case
-  must pass. The copy is of commit 3f52c12 of the standard, which has 82
+  must pass. The copy is of commit 7198243 of the standard, which has 89
   cases. The check for the secret in the output now looks for every run of
   4 characters of the secret, because the made-up secrets no longer share
   text with the labels that the tool prints.

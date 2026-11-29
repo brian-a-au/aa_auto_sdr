@@ -234,7 +234,7 @@ def build_parser() -> argparse.ArgumentParser:
         metavar="NAME",
         default=None,
         help=(
-            "Test the named profile against Adobe: sign-in, then the company check (getCompanyId). "
+            "Test the named profile against Adobe: sign-in, then the company check (Analytics discovery). "
             "Prints both results and PASS/FAIL (--format json for JSON)"
         ),
     )

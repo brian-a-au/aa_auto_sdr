@@ -420,6 +420,8 @@ aa_auto_sdr --completion zsh > ~/.zsh/completions/_aa_auto_sdr
 
 Run `aa_auto_sdr --exit-codes` for the one-line table, or `aa_auto_sdr --explain-exit-code <CODE>` for full remediation. Source of truth: `src/aa_auto_sdr/core/exit_codes.py`.
 
+Exit 11 or 12 at the start of a run comes from the company check. HTTP 401 or 403 from Adobe Analytics, or an answer with no company, exits 11 with the "no Analytics company" message. HTTP 429 or a 5xx after the retries, another 4xx, or an answer the tool cannot read exits 12, and the message names the HTTP status. See [`CLI_REFERENCE.md`](CLI_REFERENCE.md#the-company-check-and-exit-codes-11-and-12).
+
 ## More information
 
 - [Installation](INSTALLATION.md) — platform setup, install methods, optional extras

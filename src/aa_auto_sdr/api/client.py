@@ -8,7 +8,7 @@ API 2.0 only. No 1.4 fallback paths exist or will be added here.
 Bootstrap order (validated by spike — see docs/superpowers/spikes/...):
   1. aanalytics2.configure(**creds)
   2. login = aanalytics2.Login()                  # read-only helper
-  3. companies = login.getCompanyId()             # returns [{globalCompanyId, ...}]
+  3. companies = _discover_companies(login)       # discovery, status read here
   4. handle = aanalytics2.Analytics(globalCompanyId)
 """
 
@@ -26,7 +26,6 @@ from aa_auto_sdr.api.auth import credentials_to_aanalytics2_config
 from aa_auto_sdr.api.resilience import (
     DEFAULT_RETRY_POLICY,
     RetryPolicy,
-    classify_transient_sdk_call,
     log_retry_attempt,
     with_retries,
 )
@@ -34,7 +33,7 @@ from aa_auto_sdr.core.credentials import Credentials, mask_client_id, scrub
 from aa_auto_sdr.core.exceptions import (
     AaAutoSdrError,
     ApiError,
-    AuthError,
+    NoAccessTokenError,
     NoCompanyAccessError,
     ProductCheckFailedError,
     TransientApiError,
@@ -45,6 +44,10 @@ logger = logging.getLogger(__name__)
 # The SDK indexes a str when the sign-in endpoint answers without an
 # access grant, so this is the one TypeError shape that means it did.
 _STRING_INDEXING_MESSAGE = "string indices must be integers"
+
+# Text that is not the tool's own, e.g., the text of an SDK or network error,
+# is cut to this many characters after secrets are removed.
+FOREIGN_TEXT_LIMIT = 200
 
 # The two listings the SDK pages in threads (`getReportSuites`,
 # `getVirtualReportSuites`). Above one page of rows it fetches pages 1..n in a
@@ -63,7 +66,11 @@ NO_COMPANY_MESSAGE = (
 
 
 class _BusyAnswer(ProductCheckFailedError, TransientApiError):
-    """HTTP 429 or a 5xx from discovery. `with_retries` retries it, and the last one reaches the caller."""
+    """HTTP 429 or a 5xx from discovery. `with_retries` retries it.
+
+    `from_credentials` turns the last one into a plain `ProductCheckFailedError`,
+    so the JSON error envelope shows a public class name. The DEBUG
+    `retry_attempt` records name this class."""
 
 
 def _discover_companies(login: Any) -> list[Any]:
@@ -197,7 +204,18 @@ def _normalized(step: str, *, creds: Credentials | None = None, token_exchange: 
     """
 
     def detail(exc: Exception) -> str:
-        return scrub(str(exc), creds) if creds is not None else str(exc)
+        text = scrub(str(exc), creds) if creds is not None else str(exc)
+        return text[:FOREIGN_TEXT_LIMIT]
+
+    def failed(exc: Exception) -> ApiError:
+        import requests
+
+        error = ApiError(f"auth bootstrap failed at {step}: {type(exc).__name__}: {detail(exc)}")
+        # Only a failed connection or a timeout means that no answer came. A
+        # body that is not JSON, e.g., is a requests error too, but an answer came.
+        error.no_answer = isinstance(exc, (requests.ConnectionError, requests.Timeout))
+        error.in_sign_in = token_exchange
+        return error
 
     try:
         yield
@@ -208,7 +226,7 @@ def _normalized(step: str, *, creds: Credentials | None = None, token_exchange: 
             # Any other TypeError is an unexpected shape, not a sign-in
             # problem. An SDK signature change raises one, and telling the
             # user to rotate working credentials would send them the wrong way.
-            raise ApiError(f"auth bootstrap failed at {step}: {type(exc).__name__}: {detail(exc)}") from exc
+            raise failed(exc) from exc
         logger.error(
             "auth_failure reason=no_access_token",
             extra={"error_class": "AuthError", "reason": "no_access_token"},
@@ -222,13 +240,13 @@ def _normalized(step: str, *, creds: Credentials | None = None, token_exchange: 
             exc,
             extra={"error_class": type(exc).__name__, "reason": "no_access_token"},
         )
-        raise AuthError(
+        raise NoAccessTokenError(
             "Sign-in failed: Adobe did not return an access token. Verify client_id, secret, "
             "and scopes in Adobe Developer Console. A rate limit or a transient Adobe IMS "
             "error can also cause it, in which case a re-run succeeds.",
         ) from exc
     except Exception as exc:
-        raise ApiError(f"auth bootstrap failed at {step}: {type(exc).__name__}: {detail(exc)}") from exc
+        raise failed(exc) from exc
 
 
 @dataclass(slots=True)
@@ -246,23 +264,29 @@ class AaClient:
         *,
         company_id: str | None = None,
         retry_policy: RetryPolicy | None = None,
-        read_discovery_status: bool = False,
     ) -> AaClient:
         """Build an authenticated client.
 
         If `company_id` is None and the user has access to multiple companies,
         the first is picked deterministically. Pass an explicit `company_id`
-        to override (e.g. when the user has multiple AA orgs).
+        to override (e.g. when the user has multiple AA orgs). Discovery runs
+        in both cases, so the company check is the same.
 
-        ``retry_policy`` controls retry-with-jitter for the ``getCompanyId``
+        ``retry_policy`` controls retry-with-jitter for the discovery
         bootstrap call AND is stored on the returned client so downstream
         fetch helpers (api/fetch.py) share the same budget. When ``None``,
         ``DEFAULT_RETRY_POLICY`` is used (max_retries=3, base_delay=0.5s,
         max_delay=10s).
 
-        ``read_discovery_status`` is for the live test. The company list then
-        comes from ``_discover_companies``, which reads the HTTP status of
-        discovery, instead of from the SDK's ``getCompanyId``."""
+        The company list comes from ``_discover_companies``, which reads the
+        HTTP status of discovery. Every command uses this one path:
+
+        - HTTP 401 or 403, or an answer with no company, raises
+          ``NoCompanyAccessError`` (exit 11).
+        - HTTP 429 or a 5xx after the retries, another status, or an answer
+          that cannot be read raises ``ProductCheckFailedError`` (an
+          ``ApiError``, exit 12).
+        - No answer raises ``ApiError`` (exit 12)."""
         creds.validate()
         config = credentials_to_aanalytics2_config(creds)
         with _normalized("configure", creds=creds):
@@ -282,55 +306,46 @@ class AaClient:
         with _normalized("sign-in", creds=creds, token_exchange=True):
             login = aanalytics2.Login()
 
-        # Wrap getCompanyId in the same retry pattern as fetchers (per spike
-        # D1, aanalytics2 0.5.1's swallowed-stub behavior surfaces transient
-        # 5xx as KeyError/ValueError on indexing — `classify_transient_sdk_call`
-        # translates those to TransientApiError so `is_retryable` recognizes
-        # them and `with_retries` honors --max-retries on the bootstrap path).
-        # Auth failures (401/403) bypass urllib3 retry and surface as
-        # ConnectionError or AttributeError-style shapes — non-retryable.
-        # `log_retry_attempt` threads bootstrap retries into the same
-        # `retry_attempt` DEBUG record stream as fetcher retries so operators
-        # can grep them under `--log-format json`.
-        def discover() -> Any:
-            if read_discovery_status:
-                return _discover_companies(login)
-            return classify_transient_sdk_call(login.getCompanyId)
-
+        # Discovery runs under the same retry pattern as the fetchers. A 429
+        # or a 5xx raises `_BusyAnswer`, a `TransientApiError`, so
+        # `with_retries` honors --max-retries. A failed connection raises the
+        # `requests` error, which is retried too. 401, 403 and the other
+        # answers are not retried. `log_retry_attempt` threads bootstrap
+        # retries into the same `retry_attempt` DEBUG record stream as
+        # fetcher retries so operators can grep them under `--log-format json`.
+        # The step keeps the name "getCompanyId", so the message for no answer
+        # ("auth bootstrap failed at getCompanyId: ...") stays as it was.
         with _normalized("getCompanyId", creds=creds):
-            companies = (
-                with_retries(
-                    discover,
+            try:
+                companies = with_retries(
+                    lambda: _discover_companies(login),
                     policy=policy,
                     on_attempt=log_retry_attempt,
                 )
-                or []
-            )
-        # Reading the response shape is normalized too. `Login.getCompanyId`
-        # returns `json_res['imsOrgs'][0]['companies']` verbatim under a bare
-        # `except`, so whatever Adobe puts there arrives here: indexing or
-        # calling `.get` on it can raise, and the typed AuthErrors below have
-        # to keep their class while anything else becomes an ApiError.
-        with _normalized("getCompanyId response", creds=creds):
-            logger.debug(
-                "getCompanyId returned count=%s",
-                len(companies),
-                extra={"count": len(companies)},
-            )
-            if not companies:
+            except ProductCheckFailedError as exc:
                 logger.error(
-                    "auth_failure reason=no_companies",
-                    extra={"error_class": "AuthError", "reason": "no_companies"},
+                    "company_check_failed %s",
+                    exc,
+                    extra={"error_class": "ProductCheckFailedError", "reason": "company_check_failed"},
                 )
-                raise NoCompanyAccessError(NO_COMPANY_MESSAGE)
-
-            chosen = company_id or companies[0].get("globalCompanyId")
-            if not chosen:
-                logger.error(
-                    "auth_failure reason=missing_global_company_id",
-                    extra={"error_class": "AuthError", "reason": "missing_global_company_id"},
-                )
-                raise AuthError("getCompanyId() returned a record with no globalCompanyId field")
+                if isinstance(exc, _BusyAnswer):
+                    # The retries are over. Callers see the public class only.
+                    raise ProductCheckFailedError(str(exc)) from exc
+                raise
+        logger.debug(
+            "discovery returned count=%s",
+            len(companies),
+            extra={"count": len(companies)},
+        )
+        if not companies:
+            logger.error(
+                "auth_failure reason=no_companies",
+                extra={"error_class": "AuthError", "reason": "no_companies"},
+            )
+            raise NoCompanyAccessError(NO_COMPANY_MESSAGE)
+        # `_discover_companies` refuses a first company with no
+        # `globalCompanyId`, so the fallback always has one.
+        chosen = company_id or companies[0]["globalCompanyId"]
 
         with _normalized("Analytics", creds=creds, token_exchange=True):
             handle = aanalytics2.Analytics(chosen)

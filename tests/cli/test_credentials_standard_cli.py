@@ -11,6 +11,7 @@ from pathlib import Path
 from typing import Any
 
 import pytest
+import requests
 
 from aa_auto_sdr.api import sign_in
 from aa_auto_sdr.api.sign_in import StepResult
@@ -21,6 +22,7 @@ from aa_auto_sdr.core import notices
 from aa_auto_sdr.core.credentials import Credentials
 from aa_auto_sdr.core.exceptions import ApiError, AuthError, NoCompanyAccessError, ProductCheckFailedError
 from aa_auto_sdr.core.exit_codes import ExitCode
+from tests._discovery_fakes import Answer, answer_discovery, companies_body
 
 A = {
     "org_id": "A1B2C3D4E5F6A7B8C9D0E1F2@AdobeOrg",
@@ -260,17 +262,6 @@ def test_profile_show_refuses_an_invalid_name(home: Path, capsys: pytest.Capture
 # --- --profile-test --------------------------------------------------------
 
 
-class _Answer:
-    def __init__(self, status: int, body: Any) -> None:
-        self.status_code = status
-        self._body = body
-
-    def json(self) -> Any:
-        if isinstance(self._body, Exception):
-            raise self._body
-        return self._body
-
-
 def _creds(secret: str = A["secret"]) -> Credentials:
     return Credentials(org_id=A["org_id"], client_id=A["client_id"], secret=secret, scopes=A["scopes"], source="x")
 
@@ -278,9 +269,9 @@ def _creds(secret: str = A["secret"]) -> Credentials:
 def _answer(monkeypatch: pytest.MonkeyPatch, status: int, body: Any) -> list[dict[str, str]]:
     sent: list[dict[str, str]] = []
 
-    def fake_post(url: str, data: dict[str, str]) -> _Answer:
+    def fake_post(url: str, data: dict[str, str]) -> Answer:
         sent.append({"url": url, **data})
-        return _Answer(status, body)
+        return Answer(status, body)
 
     monkeypatch.setattr(sign_in, "_post", fake_post)
     return sent
@@ -327,7 +318,7 @@ def test_token_answer_codes(monkeypatch: pytest.MonkeyPatch, status: int, body: 
 def test_network_error_is_unreachable_with_no_answer(monkeypatch: pytest.MonkeyPatch) -> None:
     import requests
 
-    def fail(url: str, data: dict[str, str]) -> _Answer:
+    def fail(url: str, data: dict[str, str]) -> Answer:
         raise requests.Timeout("timed out")
 
     monkeypatch.setattr(sign_in, "_post", fail)
@@ -340,11 +331,11 @@ def test_post_makes_one_form_request_with_a_timeout(monkeypatch: pytest.MonkeyPa
 
     seen: list[tuple[str, dict[str, str], Any]] = []
 
-    def fake(url: str, *, data: dict[str, str], timeout: Any, allow_redirects: bool) -> _Answer:
+    def fake(url: str, *, data: dict[str, str], timeout: Any, allow_redirects: bool) -> Answer:
         # A redirect must not be followed: a 307 or 308 would send the secret on.
         assert allow_redirects is False
         seen.append((url, data, timeout))
-        return _Answer(200, {"access_token": "stub-token"})
+        return Answer(200, {"access_token": "stub-token"})
 
     monkeypatch.setattr(requests, "post", fake)
     assert sign_in.request_token(_creds()).ok is True
@@ -360,9 +351,12 @@ def test_adobe_message_is_cut_and_holds_no_secret(monkeypatch: pytest.MonkeyPatc
     result = sign_in.request_token(_creds())
     assert result.code == "sign_in_failed"
     assert result.message is not None
-    assert len(result.message) == 200
     assert secret not in result.message
-    assert result.message.startswith("Adobe answered HTTP 400: client_secret=[REDACTED] was refused for ****.")
+    # The text from Adobe is cut to 200 characters after the secret is removed.
+    # The tool's own words before it do not count.
+    prefix = "Adobe answered HTTP 400: "
+    assert result.message.startswith(f"{prefix}client_secret=[REDACTED] was refused for ****.")
+    assert len(result.message) == len(prefix) + 200
 
 
 def test_adobe_message_shows_the_client_id_masked(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -382,15 +376,18 @@ class _Client:
     company_id = "testco0"
 
 
+def _no_answer(error: ApiError) -> ApiError:
+    """An ApiError of the bootstrap for a request that got no answer."""
+    error.no_answer = True
+    return error
+
+
 def _company(monkeypatch: pytest.MonkeyPatch, outcome: Any) -> list[Any]:
     from aa_auto_sdr.api import client as api_client
 
     calls: list[Any] = []
 
-    def from_credentials(
-        cls: Any, creds: Any, *, company_id: Any = None, retry_policy: Any = None, read_discovery_status: bool = False
-    ) -> Any:
-        assert read_discovery_status, "the live test reads the HTTP status of discovery"
+    def from_credentials(cls: Any, creds: Any, *, company_id: Any = None, retry_policy: Any = None) -> Any:
         calls.append(creds)
         if isinstance(outcome, Exception):
             raise outcome
@@ -461,7 +458,8 @@ def test_profile_test_network_failure_at_sign_in_exits_with_the_api_code(
     [
         (NoCompanyAccessError("this credential sees no Analytics company"), "no_product_access", ExitCode.AUTH, "auth"),
         (AuthError("no globalCompanyId"), "unreachable", ExitCode.AUTH, "auth"),
-        (ApiError("auth bootstrap failed"), "unreachable", ExitCode.API, "api"),
+        (_no_answer(ApiError("auth bootstrap failed")), "unreachable", ExitCode.API, "api"),
+        (ApiError("auth bootstrap failed"), "product_check_failed", ExitCode.API, "api"),
         (
             ProductCheckFailedError("Adobe Analytics answered with HTTP 404."),
             "product_check_failed",
@@ -525,7 +523,7 @@ def test_no_company_message_is_the_same_in_every_command() -> None:
     from aa_auto_sdr.api.client import AaClient
 
     login = MagicMock()
-    login.getCompanyId.return_value = []
+    answer_discovery(login, [])
     with (
         patch("aanalytics2.configure"),
         patch("aanalytics2.Login", return_value=login),
@@ -814,7 +812,7 @@ def _busy(status: int) -> str:
     return f"Adobe Analytics answered the company check with HTTP {status} after the retries. Wait a few minutes and try again."
 
 
-_COMPANIES = {"imsOrgs": [{"companies": [{"globalCompanyId": "testco0"}]}]}
+_COMPANIES = companies_body([{"globalCompanyId": "testco0"}])
 
 
 def _discovery(monkeypatch: pytest.MonkeyPatch, *answers: Any) -> Any:
@@ -827,18 +825,7 @@ def _discovery(monkeypatch: pytest.MonkeyPatch, *answers: Any) -> Any:
 
     sdk = MagicMock()
     login = sdk.Login.return_value
-    login.getCompanyId.side_effect = AssertionError("the live test reads the status itself")
-    queue = list(answers)
-
-    def get_data(endpoint: str, params: Any = None, *args: Any, **kwargs: Any) -> Any:
-        assert endpoint == "https://analytics.adobe.io/discovery/me"
-        assert kwargs == {"headers": login.header, "format": "raw"}
-        answer = queue.pop(0) if len(queue) > 1 else queue[0]
-        if isinstance(answer, Exception):
-            raise answer
-        return _Answer(*answer)
-
-    login.connector.getData.side_effect = get_data
+    answer_discovery(login, *answers)
     monkeypatch.setattr(api_client, "aanalytics2", sdk)
     monkeypatch.setattr("aa_auto_sdr.api.resilience.time.sleep", lambda _s: None)
     return login
@@ -980,17 +967,14 @@ def test_profile_test_no_answer_from_discovery_is_unreachable(
     assert json.loads(out)["product_access"]["code"] == "unreachable"
 
 
-def test_other_commands_still_read_the_companies_through_the_sdk(monkeypatch: pytest.MonkeyPatch) -> None:
-    """Only the live test reads the status itself. A normal run keeps the SDK's getCompanyId."""
-    from unittest.mock import MagicMock
-
+def test_every_client_reads_the_status_of_discovery(monkeypatch: pytest.MonkeyPatch) -> None:
+    """There is one company check. Every command builds its client this way, and none calls the SDK's getCompanyId."""
+    login = _discovery(monkeypatch, (200, _COMPANIES))
     from aa_auto_sdr.api import client as api_client
 
-    sdk = MagicMock()
-    sdk.Login.return_value.getCompanyId.return_value = [{"globalCompanyId": "testco0"}]
-    monkeypatch.setattr(api_client, "aanalytics2", sdk)
     assert api_client.AaClient.from_credentials(_creds()).company_id == "testco0"
-    sdk.Login.return_value.connector.getData.assert_not_called()
+    login.connector.getData.assert_called_once()
+    login.getCompanyId.assert_not_called()
 
 
 def test_config_check_lists_the_dotenv_value_replaced_notice(
@@ -1012,3 +996,235 @@ def test_config_check_lists_the_dotenv_value_replaced_notice(
     code, out, err = _cli(["--config-status"], capsys)
     assert code == ExitCode.OK.value
     assert "notice: The .env file sets SCOPES with ${NAME}" in err
+
+
+# --- a credential file that the lookup cannot use (code file_unreadable) ----
+
+_UNUSABLE = {"not_json": '{"org_id": ', "not_an_object": "[]"}
+
+
+def _unusable_file(path: Path, kind: str) -> Path:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    if kind != "missing":
+        path.write_text(_UNUSABLE[kind], encoding="utf-8")
+        path.chmod(0o600)
+    return path
+
+
+@pytest.mark.parametrize("kind", ["missing", "not_json", "not_an_object"])
+@pytest.mark.parametrize("command", ["--config-status", "--show-config"])
+def test_config_check_reports_an_unusable_config_file_as_file_unreadable(
+    home: Path,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+    command: str,
+    kind: str,
+) -> None:
+    for name, value in B.items():
+        monkeypatch.setenv(name.upper(), value)  # a lower source does not take over
+    path = _unusable_file(tmp_path / "cred.json", kind)
+    code, out, _ = _cli([command, "--format", "json", "--config", str(path)], capsys)
+    report = json.loads(out)
+    assert code == ExitCode.CONFIG.value
+    assert report["ok"] is False
+    assert [p["code"] for p in report["problems"]] == ["file_unreadable"]
+    assert str(path) in report["problems"][0]["message"]
+    assert report["credential"]["client_id"] is None
+    # The text form is the same as before: it names the file, with exit 10.
+    code, out, err = _cli([command, "--config", str(path)], capsys)
+    assert code == ExitCode.CONFIG.value
+    assert f"--config: {'no file at ' if kind == 'missing' else ''}{path}" in out + err
+
+
+@pytest.mark.parametrize("kind", ["not_json", "not_an_object"])
+def test_config_check_reports_an_unusable_profile_as_file_unreadable(
+    home: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str], kind: str
+) -> None:
+    for name, value in B.items():
+        monkeypatch.setenv(name.upper(), value)
+    _unusable_file(tmp_path / "home" / ".aa" / "orgs" / "prod" / "config.json", kind)
+    code, out, _ = _cli(["--config-status", "--format", "json", "--profile", "prod"], capsys)
+    report = json.loads(out)
+    assert code == ExitCode.CONFIG.value
+    assert [p["code"] for p in report["problems"]] == ["file_unreadable"]
+    assert [s["kind"] for s in report["sources"] if s["used"]] == []
+
+
+@pytest.mark.parametrize("kind", ["not_json", "not_an_object"])
+def test_config_check_reports_an_unusable_config_json_as_file_unreadable(
+    home: Path, capsys: pytest.CaptureFixture[str], kind: str
+) -> None:
+    _unusable_file(home / "config.json", kind)
+    code, out, _ = _cli(["--config-status", "--format", "json"], capsys)
+    assert code == ExitCode.CONFIG.value
+    assert [p["code"] for p in json.loads(out)["problems"]] == ["file_unreadable"]
+
+
+def test_profile_test_reports_an_unusable_profile_as_file_unreadable(
+    home: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    _unusable_file(tmp_path / "home" / ".aa" / "orgs" / "prod" / "config.json", "not_json")
+    calls = _company(monkeypatch, _Client())
+    monkeypatch.setattr(profiles_cmd, "request_token", lambda _c: pytest.fail("no sign-in for an unusable file"))
+    code, out, _ = _cli(["--profile-test", "prod", "--format", "json"], capsys)
+    report = json.loads(out)
+    assert code == ExitCode.CONFIG.value
+    assert [p["code"] for p in report["problems"]] == ["file_unreadable"]
+    assert calls == []
+
+
+@pytest.mark.parametrize("kind", ["missing", "not_json", "not_an_object"])
+def test_a_run_with_an_unusable_config_file_stops_with_exit_10(
+    home: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str], kind: str
+) -> None:
+    for name, value in B.items():
+        monkeypatch.setenv(name.upper(), value)
+    calls = _company(monkeypatch, _Client())
+    path = _unusable_file(tmp_path / "cred.json", kind)
+    code, out, err = _cli(["RS1", "--config", str(path)], capsys)
+    assert code == ExitCode.CONFIG.value
+    assert out == ""
+    assert f"error: --config: {'no file at ' if kind == 'missing' else ''}{path}" in err
+    assert calls == []  # the run never signs in
+    code, out, err = _cli(["RS1", "--config", str(path), "--format", "json", "--output", "-"], capsys)
+    assert code == ExitCode.CONFIG.value
+    assert out == ""
+    assert json.loads(err.splitlines()[-1])["error"]["code"] == ExitCode.CONFIG.value
+
+
+# --- the second round of the standard: rules about sign-in and the company check ---
+
+
+@pytest.mark.parametrize("status", [429, 500, 502, 503, 504])
+@pytest.mark.parametrize(
+    "body",
+    [
+        {},
+        {"message": "Too many requests"},
+        # The status names the cause even when the body has a sign-in error.
+        {"error": "invalid_client", "error_description": "invalid client_secret parameter"},
+    ],
+    ids=["empty", "message", "error-fields"],
+)
+def test_sign_in_429_or_5xx_is_sign_in_failed_and_says_the_cause_can_be_at_adobe(
+    monkeypatch: pytest.MonkeyPatch, status: int, body: dict[str, str]
+) -> None:
+    _answer(monkeypatch, status, body)
+    result = sign_in.request_token(_creds())
+    assert result.code == "sign_in_failed"
+    assert result.no_answer is False
+    assert result.message is not None
+    assert result.message.startswith(
+        f"Adobe's sign-in service answered HTTP {status}. The cause can be at Adobe, "
+        "e.g., a rate limit or a fault. Wait a few minutes and try again."
+    )
+
+
+def test_sign_in_429_cuts_adobe_text_after_removing_the_secret(monkeypatch: pytest.MonkeyPatch) -> None:
+    said = f"slow down {A['secret']} " + "y" * 400
+    _answer(monkeypatch, 429, {"message": said})
+    result = sign_in.request_token(_creds())
+    assert result.message is not None
+    head, adobe = result.message.split(" Adobe said: ")
+    assert head.startswith("Adobe's sign-in service answered HTTP 429.")
+    assert adobe.startswith("slow down **** ")
+    assert len(adobe) == 200
+    assert not any(A["secret"][i : i + 4] in result.message for i in range(len(A["secret"]) - 3))
+
+
+def test_profile_test_sign_in_503_exits_with_the_auth_code(
+    home: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    _profile(tmp_path, "prod", A)
+    _answer(monkeypatch, 503, {"message": "Service unavailable"})
+    calls = _company(monkeypatch, _Client())
+    code, out, _ = _cli(["--profile-test", "prod", "--format", "json"], capsys)
+    report = json.loads(out)
+    assert code == ExitCode.AUTH.value
+    assert report["sign_in"]["code"] == "sign_in_failed"
+    assert "HTTP 503" in report["sign_in"]["message"]
+    assert report["product_access"] == {"ok": None, "code": None, "message": None}
+    assert calls == []
+
+
+def _sdk_sign_in_fails(monkeypatch: pytest.MonkeyPatch, step: str, error: BaseException) -> None:
+    """The SDK's own token request in the product step fails, in `Login()` or in `Analytics()`."""
+    from unittest.mock import MagicMock
+
+    from aa_auto_sdr.api import client as api_client
+
+    sdk = MagicMock()
+    answer_discovery(sdk.Login.return_value, (200, _COMPANIES))
+    getattr(sdk, step).side_effect = error
+    monkeypatch.setattr(api_client, "aanalytics2", sdk)
+    monkeypatch.setattr("aa_auto_sdr.api.resilience.time.sleep", lambda _s: None)
+
+
+@pytest.mark.parametrize("step", ["Login", "Analytics"])
+@pytest.mark.parametrize(
+    ("error", "code", "detail"),
+    [
+        # Adobe answered with JSON but no token, so the SDK indexes a str.
+        (
+            TypeError("string indices must be integers, not 'str'"),
+            "product_check_failed",
+            "Sign-in failed: Adobe did not return an access token.",
+        ),
+        # Adobe answered with a body that is not JSON.
+        (
+            requests.exceptions.JSONDecodeError("Expecting value", "<html>", 0),
+            "product_check_failed",
+            "JSONDecodeError",
+        ),
+        # No answer came.
+        (requests.ConnectionError("the network is down"), "unreachable", "ConnectionError: the network is down"),
+        (requests.Timeout("read timed out"), "unreachable", "Timeout: read timed out"),
+    ],
+    ids=["no-token", "not-json", "connection", "timeout"],
+)
+def test_profile_test_failed_sign_in_again_in_the_company_check(
+    home: Path,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+    step: str,
+    error: BaseException,
+    code: str,
+    detail: str,
+) -> None:
+    """Rule L2.5: the SDK signs in again in the company check. When that fails,
+    the code is `unreachable` only when no answer came, and the message says
+    that the tool could not sign in again."""
+    _profile(tmp_path, "prod", A)
+    _answer(monkeypatch, 200, {"access_token": "stub-token"})
+    _sdk_sign_in_fails(monkeypatch, step, error)
+    rc, out, _ = _cli(["--profile-test", "prod", "--format", "json", "--max-retries", "0"], capsys)
+    report = json.loads(out)
+    assert rc == ExitCode.API.value
+    assert report["sign_in"]["ok"] is True
+    assert report["product_access"]["code"] == code
+    message = report["product_access"]["message"]
+    assert message.startswith("The tool could not sign in again for the company check. ")
+    assert detail in message
+    rc, out, _ = _cli(["--profile-test", "prod", "--max-retries", "0"], capsys)
+    assert rc == ExitCode.API.value
+    assert f"company check: FAIL [{code}] The tool could not sign in again" in out
+    assert "FAIL [api]: " in out
+
+
+def test_company_check_cuts_sdk_text_to_200_characters_after_removing_the_secret(
+    home: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """Rule L2.5: text that the tool takes from Adobe or the SDK in the product step is cut to 200 characters."""
+    _profile(tmp_path, "prod", A)
+    _answer(monkeypatch, 200, {"access_token": "stub-token"})
+    long_text = f"refused {A['secret']} " + "z" * 500
+    _discovery(monkeypatch, requests.ConnectionError(long_text))
+    rc, out, _ = _cli(["--profile-test", "prod", "--format", "json", "--max-retries", "0"], capsys)
+    message = json.loads(out)["product_access"]["message"]
+    assert rc == ExitCode.API.value
+    prefix = "auth bootstrap failed at getCompanyId: ConnectionError: "
+    assert message.startswith(f"{prefix}refused **** ")
+    assert len(message) == len(prefix) + 200
+    assert A["secret"] not in out

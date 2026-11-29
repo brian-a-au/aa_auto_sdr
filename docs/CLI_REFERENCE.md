@@ -59,6 +59,16 @@ Source of truth: `src/aa_auto_sdr/core/exit_codes.py`. Run `aa_auto_sdr --exit-c
 | 16 | Snapshot resolve / schema / git failure |
 | 17 | Quality gate breached: `--fail-on-quality` threshold exceeded |
 
+### The company check and exit codes 11 and 12
+
+Every command that talks to Adobe signs in and then asks Adobe Analytics which companies the credential sees. The tool reads the HTTP status of that answer:
+
+- HTTP 401 or 403, or an answer with no company, exits 11. The message is "Sign-in worked, but this credential sees no Analytics company. In the Adobe Admin Console, add the credential's technical account to an Analytics product profile."
+- HTTP 429 or a 5xx that is still there after the retries, another 4xx, or an answer that the tool cannot read exits 12. The message starts with `api error:` and names the HTTP status, or says that the tool could not read the answer. The tool retries a 429 or a 5xx as `--max-retries` says.
+- No answer, e.g., a failed connection, exits 12, like any other network failure.
+
+A single report run that writes its SDR JSON to stdout (`--output -`) prints the JSON error envelope on stderr in place of the `auth error:` or `api error:` line. The `type` in the envelope is `NoCompanyAccessError`, `ProductCheckFailedError` or `ApiError`. `--profile-test` reports the same answers with the codes `no_product_access`, `product_check_failed` and `unreachable`.
+
 ## Generation
 
 ### `aa_auto_sdr <RSID-or-name>`
@@ -496,12 +506,12 @@ Retries fire only on transient failures; permanent errors (auth, validation, unk
 
 | Command | Purpose |
 |---|---|
-| `aa_auto_sdr --profile-add <name>` | Interactive prompt; writes `~/.aa/orgs/<name>/config.json` with mode 0600, in a folder created with mode 0700. Exit 10 if the name breaks the profile name rule (letters, digits, dots, underscores and hyphens, starting with a letter or a digit, 64 characters or fewer), or if an answer is empty. Exit 130 on Ctrl+C. In these cases nothing is written. |
+| `aa_auto_sdr --profile-add <name>` | Interactive prompt; writes `~/.aa/orgs/<name>/config.json` with mode 0600, in a folder created with mode 0700. Exit 10 if the name breaks the profile name rule (letters, digits, dots, underscores and hyphens, starting with a letter or a digit, 64 characters or fewer), or if an answer is empty. Exit 10 before the first question if a folder already exists under a name that breaks the rule. Exit 130 on Ctrl+C. In these cases nothing is written. |
 | `aa_auto_sdr --profile <name> …` | Use a named profile for credentials. |
 | `aa_auto_sdr --profile-list` | List profile names in `~/.aa/orgs/`. `--format json` for scripts. |
 | `aa_auto_sdr --profile-show <NAME>` | Print profile fields with `client_id` masked (first 4 characters, `****`, last 4) and `secret` shown as `****`. Includes snapshot count for the profile. Exit 10 if not found or if the name is invalid. |
 | `aa_auto_sdr --profile-test <NAME> [--format json]` | Live test with two results: sign-in (one token request), then the company check (Analytics discovery, with its HTTP status), which runs only when sign-in worked. Prints one line per result and then PASS/FAIL. A failed result has a code, e.g., `bad_secret`. `--format json` prints the `adobe-credentials/v1/live-test` JSON. Exit 0 on PASS, 10 on config error, 11 on auth failure, 12 on an API or network failure (for example, an exhausted retry budget, or `product_check_failed`). See [`CONFIGURATION.md`](CONFIGURATION.md#test-a-profile-against-adobe) for the codes. |
-| `aa_auto_sdr --profile-import <NAME> <FILE>` | Import a JSON config as a profile. Exit 10 on an invalid profile name (the same rule as `--profile-add`), missing file, bad JSON, missing required fields, or if profile already exists (use `--profile-overwrite`). |
+| `aa_auto_sdr --profile-import <NAME> <FILE>` | Import a JSON config as a profile. Exit 10 on an invalid profile name (the same rule as `--profile-add`), missing file, bad JSON, missing required fields, or if profile already exists (use `--profile-overwrite`). `--profile-overwrite` does not rewrite a profile whose folder name breaks the name rule. It exits 10 and prints the command that renames the folder. |
 | `aa_auto_sdr --profile-overwrite` | Allow `--profile-import` to overwrite an existing profile. |
 
 ### Credential resolution diagnostics

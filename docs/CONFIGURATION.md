@@ -53,7 +53,7 @@ In the **Adobe Admin Console** (https://adminconsole.adobe.com/):
 2. Open the **Product Profile** that contains the report suites you want to access
 3. Add the integration (the one you just created in Developer Console) to the profile
 
-Without this step, authentication can succeed while no Analytics companies or report suites are visible. In the underlying SDK flow, `Login().getCompanyId()` may return no companies and subsequent `Analytics()` calls may return empty data. `aa_auto_sdr --show-config` cannot detect this — the first generation attempt is what surfaces the problem.
+Without this step, authentication can succeed while no Analytics companies or report suites are visible. The company check then finds no Analytics company, and every command that talks to Adobe stops with exit 11 and the message "Sign-in worked, but this credential sees no Analytics company." `aa_auto_sdr --show-config` cannot detect this — the first generation attempt is what surfaces the problem.
 
 ## Analytics company context: RSID vs Global Company ID
 
@@ -113,6 +113,8 @@ When the tool reads a credential file that the group or other users can read, it
 
 Add `--format json` to `--config-status` or `--show-config` for JSON on stdout. The JSON has `"schema": "adobe-credentials/v1/config-check"` and reports the secret as `secret_set: true` or `false`. It lists the sources, the problems, the notices and the warnings. The exit code is 0 when a credential was found and 10 when not.
 
+A problem has a code. `file_unreadable` means that a file the lookup reads cannot be used: a `--config` file that does not exist, or a profile, a `--config` file or a `config.json` that is not valid JSON or does not hold one JSON object. The message names the file. The lookup stops there and does not go on to a lower source. `--profile-test --format json` reports the same code under `problems`.
+
 ### Test a profile against Adobe
 
 `aa_auto_sdr --profile-test <name>` reports two results, because one can pass while the other fails:
@@ -127,10 +129,12 @@ A failed result has a code:
 | `bad_client_id` | sign-in | Adobe does not know the client ID. |
 | `bad_secret` | sign-in | Adobe knows the client ID and rejected the secret. |
 | `scopes_rejected` | sign-in | Adobe rejected one or more scopes. |
-| `sign_in_failed` | sign-in | Sign-in failed for another reason. The message holds Adobe's own text, cut to 200 characters. |
+| `sign_in_failed` | sign-in | Sign-in failed for another reason. For HTTP 429 or a 5xx, the message names the status and says that the cause can be at Adobe, so wait a few minutes and try again. The tool does not try the sign-in again by itself. The text that the message takes from Adobe is cut to 200 characters after any secret is removed. |
 | `no_product_access` | company check | Sign-in worked and Analytics answered that the credential has no access. This is an answer with no Analytics company, or HTTP 401 or 403. Add the credential's technical account to an Analytics product profile in the Admin Console. |
-| `product_check_failed` | company check | Sign-in worked and Analytics answered, but the answer shows neither access nor missing access. This is HTTP 429 or a 5xx that is still there after the retries, another 4xx, or HTTP 200 with an answer that the tool cannot read. The message names the HTTP status. Wait a few minutes and try again. The exit code is 12. |
-| `unreachable` | either | No answer came, e.g., the connection failed or timed out. At sign-in, it also means that the answer did not come from Adobe, e.g., HTTP 200 with no token. A redirect answer to the token request counts as this, and the tool does not follow it. |
+| `product_check_failed` | company check | Sign-in worked and Analytics answered, but the answer shows neither access nor missing access. This is HTTP 429 or a 5xx that is still there after the retries, another 4xx, or HTTP 200 with an answer that the tool cannot read. The message names the HTTP status. Wait a few minutes and try again. The exit code is 12. The SDK signs in again during the company check. When Adobe answers that sign-in without a token, the code is also `product_check_failed`, and the message starts with "The tool could not sign in again for the company check." |
+| `unreachable` | either | No answer came, e.g., the connection failed or timed out. This includes the sign-in that the SDK makes again during the company check. At sign-in, it also means that the answer did not come from Adobe, e.g., HTTP 200 with no token. A redirect answer to the token request counts as this, and the tool does not follow it. |
+
+Every other command that talks to Adobe makes the same company check and reads the answer the same way. An answer that would give `no_product_access` exits 11 and prints the "no Analytics company" message after `auth error:`. An answer that would give `product_check_failed` or `unreachable` exits 12 and prints the message after `api error:`.
 
 Add `--format json` for JSON on stdout with `"schema": "adobe-credentials/v1/live-test"`.
 
@@ -154,7 +158,26 @@ Every answer must have a value; an empty answer stops the command with exit 10. 
 
 A profile name is one folder under `~/.aa/orgs/`. A name holds letters, digits, dots, underscores and hyphens only. It starts with a letter or a digit, and it is 64 characters or fewer. Every command that reads or writes a profile checks the name first and exits 10 with `error: invalid profile name '<name>'` when the name breaks the rule.
 
-A profile that already exists under a name that breaks the rule, e.g., a name with a space, still works. The tool prints one warning. A name that could point outside `~/.aa/orgs/`, e.g., `../other`, is always refused.
+A profile that already exists under a name that breaks the rule, e.g., a name with a space, is still read, with one warning. The reads are the credential lookup, `--profile-show`, `--profile-test`, and the reads of its snapshots, e.g., `--list-snapshots`, `--diff` and `--compare-with-prev`. A plain report run with such a profile works too, because it writes nothing into the profile folder. The warning names the release that will refuse to read such a profile as well.
+
+The tool does not write into such a folder. These commands exit 10 with `error: invalid profile name '<name>'` and write nothing:
+
+- `--profile-import NAME FILE --profile-overwrite` and `--profile-add NAME`.
+- A run with `--profile NAME` and `--snapshot`, `--auto-snapshot`, `--git-commit`, `--watch` or `--prune-snapshots`, also with `--dry-run`. The run stops before the tool signs in. With `--snapshot-dir` the snapshots go to that folder, so such a run works.
+
+The warning and the error give the command that renames the folder to a name that keeps the rule. Renaming the folder keeps the credential and the snapshots. Then use the new name with `--profile` or `AA_PROFILE`. On macOS and Linux:
+
+```bash
+mv "$HOME/.aa/orgs/my prod" "$HOME/.aa/orgs/my-prod"
+```
+
+On Windows, in PowerShell:
+
+```powershell
+Move-Item -LiteralPath "$HOME\.aa\orgs\my prod" -Destination "$HOME\.aa\orgs\my-prod"
+```
+
+A name that could point outside `~/.aa/orgs/`, e.g., `../other`, is always refused.
 
 ### A credential file at any path
 

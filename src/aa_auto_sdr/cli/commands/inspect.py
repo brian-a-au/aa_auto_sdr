@@ -126,8 +126,9 @@ def _bootstrap(
         print(f"auth error: {e}", flush=True, file=sys.stderr)
         return None, ExitCode.AUTH.value
     except ApiError as e:
-        # The bootstrap retries getCompanyId, so an exhausted budget arrives
-        # here as TransientApiError rather than AuthError.
+        # The company check failed without showing missing access: no answer
+        # after the retries, or ProductCheckFailedError for a lasting 429 or
+        # 5xx, another status, or an answer the tool cannot read.
         print(f"api error: {e}", flush=True, file=sys.stderr)
         return None, ExitCode.API.value
     return client, ExitCode.OK.value

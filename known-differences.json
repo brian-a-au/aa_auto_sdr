@@ -32,16 +32,9 @@
       "planned": "1.27.0"
     },
     {
-      "rule": "L3.1",
-      "summary": "The credential lookup reads only the .env file in the working folder, as a source of its own. The Notion commands are different: they load a .env file into the environment with python-dotenv, which also searches parent folders, to read the Notion variables. This happens after the credential lookup has run, so it does not change the credential of the run."
-    },
-    {
       "rule": "L1.4",
-      "summary": "A name that breaks the rule is refused for a new profile. A profile or a snapshot folder that already exists under such a name is still read and written, with one warning, when the name is one plain folder name. A name that could point outside the profiles folder is always refused."
-    },
-    {
-      "rule": "L2.5",
-      "summary": "The live test is --profile-test NAME, so it tests a named profile only. It cannot test a credential from the environment variables, a .env file or a config file."
+      "summary": "A profile folder that already exists under a plain folder name that breaks the rule is still read, with one warning. The reads are the credential lookup, --profile-show, --profile-test, and the reads of snapshots and baselines. Every write into such a folder is refused, and so is every name for a new profile that breaks the rule. A name that could point outside the profiles folder is always refused.",
+      "planned": "1.27.0"
     }
   ]
 }

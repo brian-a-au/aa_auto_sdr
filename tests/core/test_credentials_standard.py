@@ -288,7 +288,7 @@ def test_damaged_config_file_is_an_error(tmp_path: Path) -> None:
     path.write_text("{not json", encoding="utf-8")
     found = _lookup(tmp_path, config=path)
     assert found.creds is None
-    assert [p.code for p in found.problems] == ["no_credential"]
+    assert [p.code for p in found.problems] == ["file_unreadable"]
     assert "--config" in found.problems[0].message
 
 
@@ -371,14 +371,17 @@ def test_name_outside_the_profiles_folder_is_refused_even_when_a_file_is_there(t
 
 
 @pytest.mark.parametrize("name", ["my profile", ".hidden", "-x", "kunde-münchen"])
-def test_existing_profile_with_an_old_style_name_still_works_with_one_warning(
+def test_existing_profile_with_an_old_style_name_is_read_with_one_warning_and_not_written(
     tmp_path: Path, capsys: pytest.CaptureFixture[str], name: str
 ) -> None:
     _write(tmp_path / ".aa" / "orgs" / name / "config.json", A)
     creds = _resolve(tmp_path, profile=name)
     assert creds.source == f"profile:{name}"
     assert profiles.read_profile(name, base=tmp_path / ".aa")["client_id"] == A["client_id"]
-    profiles.write_profile(name, B, base=tmp_path / ".aa")
+    with pytest.raises(ConfigError) as caught:
+        profiles.write_profile(name, B, base=tmp_path / ".aa")
+    assert caught.value.code == "invalid_profile_name"
+    assert profiles.read_profile(name, base=tmp_path / ".aa")["client_id"] == A["client_id"]
     err = capsys.readouterr().err
     assert err.count("\n") == 1
     assert err.startswith(f"warning: profile name '{name}' breaks the profile name rule")
