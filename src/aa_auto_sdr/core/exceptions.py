@@ -31,8 +31,19 @@ class NoCompanyAccessError(AuthError):
     """Sign-in worked and the credential sees no Analytics company."""
 
 
+class NoAccessTokenError(AuthError):
+    """The SDK's token request got an answer, but the answer held no access token."""
+
+
 class ApiError(AaAutoSdrError):
-    """Network or API-level error."""
+    """Network or API-level error.
+
+    `no_answer` is true when no answer came, e.g., the connection failed or
+    timed out. `in_sign_in` is true when the error came from a step of the
+    bootstrap in which the SDK asks Adobe for a token."""
+
+    no_answer: bool = False
+    in_sign_in: bool = False
 
 
 class ProductCheckFailedError(ApiError):

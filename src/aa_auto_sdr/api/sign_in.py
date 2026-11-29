@@ -111,12 +111,27 @@ def request_token(creds: Credentials) -> StepResult:
         return _failed("unreachable")
     error = str(body.get("error") or "")
     description = str(body.get("error_description") or "")
+    if resp.status_code == 429 or resp.status_code >= 500:
+        # The tool does not try again. The status names the cause, whatever the body says.
+        said = description or error or str(body.get("message") or "")
+        message = (
+            f"Adobe's sign-in service answered HTTP {resp.status_code}. The cause can be at Adobe, "
+            "e.g., a rate limit or a fault. Wait a few minutes and try again."
+        )
+        if said:
+            message += f" Adobe said: {_without_secret(said, creds)}"
+        return StepResult(ok=False, code="sign_in_failed", message=message)
     if error == "invalid_client" and "secret" in description.lower():
         return _failed("bad_secret")
     if error == "invalid_client":
         return _failed("bad_client_id")
     if error == "invalid_scope":
         return _failed("scopes_rejected")
-    detail = description or (f"error {error}" if error else "no message")
-    message = _without_secret(f"Adobe answered HTTP {resp.status_code}: {detail}", creds)
-    return StepResult(ok=False, code="sign_in_failed", message=message)
+    if description:
+        detail = _without_secret(description, creds)
+    elif error:
+        detail = f"error {_without_secret(error, creds)}"
+    else:
+        detail = "no message"
+    # Only Adobe's own text is cut. The tool's words around it do not count.
+    return StepResult(ok=False, code="sign_in_failed", message=f"Adobe answered HTTP {resp.status_code}: {detail}")

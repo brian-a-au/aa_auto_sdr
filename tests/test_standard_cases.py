@@ -433,8 +433,9 @@ def _check_live_test(
         if "message_contains" in wanted:
             assert wanted["message_contains"] in got["message"]
         if "message_excludes" in wanted:
+            # The text from Adobe is cut to 200 characters. The tool's own words
+            # around it do not count, so the whole message can be longer.
             assert wanted["message_excludes"] not in got["message"]
-            assert len(got["message"]) <= 200
         if "message_contains_by_product" in wanted:
             assert wanted["message_contains_by_product"][PRODUCT] in got["message"]
         if got["ok"] is False:

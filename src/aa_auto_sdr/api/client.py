@@ -33,7 +33,7 @@ from aa_auto_sdr.core.credentials import Credentials, mask_client_id, scrub
 from aa_auto_sdr.core.exceptions import (
     AaAutoSdrError,
     ApiError,
-    AuthError,
+    NoAccessTokenError,
     NoCompanyAccessError,
     ProductCheckFailedError,
     TransientApiError,
@@ -44,6 +44,10 @@ logger = logging.getLogger(__name__)
 # The SDK indexes a str when the sign-in endpoint answers without an
 # access grant, so this is the one TypeError shape that means it did.
 _STRING_INDEXING_MESSAGE = "string indices must be integers"
+
+# Text that is not the tool's own, e.g., the text of an SDK or network error,
+# is cut to this many characters after secrets are removed.
+FOREIGN_TEXT_LIMIT = 200
 
 # The two listings the SDK pages in threads (`getReportSuites`,
 # `getVirtualReportSuites`). Above one page of rows it fetches pages 1..n in a
@@ -200,7 +204,18 @@ def _normalized(step: str, *, creds: Credentials | None = None, token_exchange: 
     """
 
     def detail(exc: Exception) -> str:
-        return scrub(str(exc), creds) if creds is not None else str(exc)
+        text = scrub(str(exc), creds) if creds is not None else str(exc)
+        return text[:FOREIGN_TEXT_LIMIT]
+
+    def failed(exc: Exception) -> ApiError:
+        import requests
+
+        error = ApiError(f"auth bootstrap failed at {step}: {type(exc).__name__}: {detail(exc)}")
+        # Only a failed connection or a timeout means that no answer came. A
+        # body that is not JSON, e.g., is a requests error too, but an answer came.
+        error.no_answer = isinstance(exc, (requests.ConnectionError, requests.Timeout))
+        error.in_sign_in = token_exchange
+        return error
 
     try:
         yield
@@ -211,7 +226,7 @@ def _normalized(step: str, *, creds: Credentials | None = None, token_exchange: 
             # Any other TypeError is an unexpected shape, not a sign-in
             # problem. An SDK signature change raises one, and telling the
             # user to rotate working credentials would send them the wrong way.
-            raise ApiError(f"auth bootstrap failed at {step}: {type(exc).__name__}: {detail(exc)}") from exc
+            raise failed(exc) from exc
         logger.error(
             "auth_failure reason=no_access_token",
             extra={"error_class": "AuthError", "reason": "no_access_token"},
@@ -225,13 +240,13 @@ def _normalized(step: str, *, creds: Credentials | None = None, token_exchange: 
             exc,
             extra={"error_class": type(exc).__name__, "reason": "no_access_token"},
         )
-        raise AuthError(
+        raise NoAccessTokenError(
             "Sign-in failed: Adobe did not return an access token. Verify client_id, secret, "
             "and scopes in Adobe Developer Console. A rate limit or a transient Adobe IMS "
             "error can also cause it, in which case a re-run succeeds.",
         ) from exc
     except Exception as exc:
-        raise ApiError(f"auth bootstrap failed at {step}: {type(exc).__name__}: {detail(exc)}") from exc
+        raise failed(exc) from exc
 
 
 @dataclass(slots=True)

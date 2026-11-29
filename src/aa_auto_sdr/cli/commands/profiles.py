@@ -17,6 +17,7 @@ from aa_auto_sdr.core.exceptions import (
     ApiError,
     AuthError,
     ConfigError,
+    NoAccessTokenError,
     NoCompanyAccessError,
     ProductCheckFailedError,
 )
@@ -75,6 +76,9 @@ def list_run(
 LIVE_TEST_SCHEMA = "adobe-credentials/v1/live-test"
 
 
+SIGN_IN_AGAIN_FAILED = "The tool could not sign in again for the company check."
+
+
 def _company_check(
     creds: credentials.Credentials, retry_policy: RetryPolicy | None
 ) -> tuple[StepResult, str | None, int, str]:
@@ -85,13 +89,23 @@ def _company_check(
     or 5xx, another status and an answer that cannot be read are
     `product_check_failed`. No answer is `unreachable`.
 
+    The SDK asks Adobe's sign-in service for a token again during this step.
+    When that fails, the result is `unreachable` if no answer came, and
+    `product_check_failed` otherwise, with a message that says the tool could
+    not sign in again. Any other failure with an answer, or with no known
+    cause, is `product_check_failed` too.
+
     Returns the result, the company ID, the exit code and the label of the
     old `FAIL [...]` line."""
 
     def shown(exc: Exception) -> str:
         # The SDK can repeat the request in its error, so the message goes to
-        # stdout with the secret removed and the client ID masked.
+        # stdout with the secret removed and the client ID masked. The text
+        # from the SDK in it is already cut to 200 characters.
         return credentials.scrub(str(exc), creds)
+
+    def again(exc: Exception) -> str:
+        return f"{SIGN_IN_AGAIN_FAILED} {shown(exc)}"
 
     try:
         from aa_auto_sdr.api.client import AaClient
@@ -99,15 +113,20 @@ def _company_check(
         client = AaClient.from_credentials(creds, retry_policy=retry_policy)
     except NoCompanyAccessError as exc:
         return StepResult(False, "no_product_access", shown(exc)), None, ExitCode.AUTH.value, "auth"
+    except NoAccessTokenError as exc:
+        # Adobe answered the second sign-in, but with no token.
+        return StepResult(False, "product_check_failed", again(exc)), None, ExitCode.API.value, "api"
     except AuthError as exc:
         return StepResult(False, "unreachable", shown(exc)), None, ExitCode.AUTH.value, "auth"
     except ProductCheckFailedError as exc:
         # Analytics answered, but the answer shows neither access nor missing access.
         return StepResult(False, "product_check_failed", shown(exc)), None, ExitCode.API.value, "api"
     except ApiError as exc:
-        # No answer came, e.g., the connection failed after the bootstrap's
-        # retries, so the error arrives here rather than as AuthError.
-        return StepResult(False, "unreachable", shown(exc)), None, ExitCode.API.value, "api"
+        message = again(exc) if exc.in_sign_in else shown(exc)
+        # `unreachable` only when no answer came, e.g., the connection failed
+        # after the bootstrap's retries.
+        code = "unreachable" if exc.no_answer else "product_check_failed"
+        return StepResult(False, code, message), None, ExitCode.API.value, "api"
     return StepResult(True), client.company_id, ExitCode.OK.value, ""
 
 
