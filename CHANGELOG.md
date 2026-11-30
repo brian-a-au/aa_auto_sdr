@@ -2,6 +2,53 @@
 
 All notable changes to this project will be documented in this file. Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
+## [Unreleased]
+
+### Correction to 1.26.0
+- The 1.26.0 entry says that the tool meets Levels 1 and 2 of the Adobe
+  credentials standard. Two Level 1 and 2 rules are still open:
+  - Rule L1.4. A profile folder that already exists under a name that breaks
+    the profile name rule is still read, with a warning. Release 1.27.0 will
+    refuse to read it. `known-differences.json` lists this rule.
+  - Rule L2.2. The tool reads the credential names in `.env` in any case. The
+    next item says more. `known-differences.json` now lists this rule too.
+
+### Behavior changes
+None of these changes which credential the tool uses or any exit code.
+- The tool reads the four credential names in `.env` in any case, e.g.,
+  `secret` for `SECRET`. A later line such as `secret=...` replaces the value
+  of `SECRET`, and a `.env` with only lower-case names wins over a different
+  `config.json`. This release keeps that result. It now prints the notice
+  `variable_name_case` when a name that is not upper case gave a credential
+  field a value that the upper-case name would not give. The notice names the
+  names as written in the file and never a value. Release 1.27.0 will read
+  only `ORG_ID`, `CLIENT_ID`, `SECRET` and `SCOPES` in `.env`, so in this case
+  it will use a different credential or none. Names in the environment are
+  not affected. On Linux and macOS the tool reads only the upper-case names
+  there, and on Windows the system treats them in any case.
+- `--config ""` is still ignored, and the lookup goes on as if `--config` was
+  not given. The tool now prints a warning with the code
+  `empty_config_ignored` that says so.
+- `--config-status --format json` and `--show-config --format json` with both
+  `--profile` and `--config` now print the config check JSON on stdout, with
+  the problem `profile_and_config_both_given`. The error line on stderr and
+  exit code 2 stay as they were.
+- The text form of `--config-status` shows the scopes as given. Before, it
+  removed spaces and empty items from the list it showed. The JSON form
+  already showed the scopes as given, and the tool always sent them to Adobe
+  as given.
+
+### Fixed
+- Every warning in the config check JSON now has a text `code`, as the shared
+  shape of the config check needs. Two warnings had `"code": null`. These are
+  the codes of the warnings. The last three are codes of this tool, because
+  the standard has no code for them:
+  - `file_readable_by_others`, as before.
+  - `dotenv_unreadable` for a `.env` file that cannot be read or is not UTF-8.
+  - `profile_name_breaks_rule` for a profile that is read under a name that
+    breaks the profile name rule.
+  - `empty_config_ignored` for `--config ""`.
+
 ## [1.26.0] — 2026-11-29
 
 This minor release brings the tool to Levels 1 and 2 of the Adobe credentials
