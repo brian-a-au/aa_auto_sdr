@@ -90,6 +90,8 @@ Run `aa_auto_sdr --show-config` to see which source resolved for a given invocat
 - **`.env` beats `config.json`.** When both files in the working directory hold a complete credential and the two differ, the tool uses `.env` and prints a notice that says so.
 - **`${NAME}` in a `.env` value** is filled in with the value of the variable `NAME`, from the environment or from another line of the file. A name that is not set becomes empty text. When the tool fills in one of the four credential fields this way, it prints a notice that names the field. Release 1.27.0 will read the value as written.
 - **A `.env` file that cannot be read**, e.g., because of its permissions or because it is not UTF-8, is skipped with a warning on stderr.
+- **Names in `.env` are read in any case.** The tool reads `secret` as `SECRET`, and the same for the other three names. A later line such as `secret=...` replaces the value of `SECRET`, and a `.env` with only lower-case names is a complete source that wins over `config.json`. When a name that is not upper case gives a credential field a value that the upper-case name would not give, the tool prints a notice that names the names as written in the file. Release 1.27.0 will read only `ORG_ID`, `CLIENT_ID`, `SECRET` and `SCOPES` in `.env`. Write the names in upper case. In the environment, the tool reads only the upper-case names on Linux and macOS. On Windows the system treats environment names in any case.
+- **`--config ""`**, e.g., from a shell variable that is not set, is ignored with a warning. The lookup goes on as if `--config` was not given.
 - **Unknown keys** in a JSON credential file are ignored. With `--log-level DEBUG` the log names each one. `sandbox` is accepted and ignored.
 
 A notice or a warning is one line on stderr that starts with `notice:` or `warning:`. It is printed once per run. It never goes to stdout and never changes the exit code.
@@ -112,6 +114,15 @@ When the tool reads a credential file that the group or other users can read, it
 - The scopes.
 
 Add `--format json` to `--config-status` or `--show-config` for JSON on stdout. The JSON has `"schema": "adobe-credentials/v1/config-check"` and reports the secret as `secret_set: true` or `false`. It lists the sources, the problems, the notices and the warnings. The exit code is 0 when a credential was found and 10 when not.
+
+When both `--profile` and `--config` are given, the JSON has the problem `profile_and_config_both_given` and the exit code is 2.
+
+A warning has a code too:
+
+- `file_readable_by_others`. Other users of the computer can read a credential file.
+- `dotenv_unreadable`. The `.env` file cannot be read or is not UTF-8, so it was skipped.
+- `profile_name_breaks_rule`. The profile is read under a name that breaks the profile name rule.
+- `empty_config_ignored`. `--config` was given an empty value, so it was ignored.
 
 A problem has a code. `file_unreadable` means that a file the lookup reads cannot be used: a `--config` file that does not exist, or a profile, a `--config` file or a `config.json` that is not valid JSON or does not hold one JSON object. The message names the file. The lookup stops there and does not go on to a lower source. `--profile-test --format json` reports the same code under `problems`.
 
@@ -251,7 +262,7 @@ SECRET=...
 SCOPES=openid,AdobeID,additional_info.projectedProductContext
 ```
 
-Same fields, same gitignore.
+Same fields, same gitignore. Write the four names in upper case, as above.
 
 ## Multi-org setups
 

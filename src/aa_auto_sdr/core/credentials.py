@@ -113,17 +113,17 @@ def _missing_fields(c: Credentials) -> list[str]:
     return [f for f in _REQUIRED_FIELDS if not getattr(c, f).strip()]
 
 
-def _from_dict(d: dict, source: str) -> Credentials:
-    def text(key: str) -> str:
-        # JSON null, or a bare `KEY` line in .env, is missing, not the text "None".
-        value = d.get(key)
-        return "" if value is None else str(value).strip()
+def _text(value: Any) -> str:
+    # JSON null, or a bare `KEY` line in .env, is missing, not the text "None".
+    return "" if value is None else str(value).strip()
 
+
+def _from_dict(d: dict, source: str) -> Credentials:
     return Credentials(
-        org_id=text("org_id"),
-        client_id=text("client_id"),
-        secret=text("secret"),
-        scopes=text("scopes"),
+        org_id=_text(d.get("org_id")),
+        client_id=_text(d.get("client_id")),
+        secret=_text(d.get("secret")),
+        scopes=_text(d.get("scopes")),
         source=source,
     )
 
@@ -144,7 +144,7 @@ def _from_env() -> Credentials:
     )
 
 
-def _from_dotenv(working_dir: Path) -> tuple[Credentials, list[str]] | None:
+def _from_dotenv(working_dir: Path) -> tuple[Credentials, list[str], list[str]] | None:
     """Read `.env` in the working folder as a source of its own.
 
     The file is not loaded into the environment, and parent folders are not
@@ -153,7 +153,14 @@ def _from_dotenv(working_dir: Path) -> tuple[Credentials, list[str]] | None:
 
     python-dotenv fills in `${NAME}` in a value. This release keeps doing so,
     and also returns the credential fields whose value was filled in, for the
-    notice `dotenv_value_replaced` (rule L3.4 of the credentials standard)."""
+    notice `dotenv_value_replaced` (rule L3.4 of the credentials standard).
+
+    The credential names are read in any case, e.g. `secret` for `SECRET`.
+    This release keeps doing so. The third item is the names, as written in
+    the file, that are not upper case and that gave a field a value other than
+    the upper-case name gives. Release 1.27.0 reads only the upper-case names
+    (rule L2.2), so these names are the ones that change the result. They are
+    for the notice `variable_name_case`."""
     from dotenv import dotenv_values
 
     path = working_dir / ".env"
@@ -162,14 +169,17 @@ def _from_dotenv(working_dir: Path) -> tuple[Credentials, list[str]] | None:
     # .env files use the UPPERCASE env-var contract (ORG_ID, ...) per .env.example;
     # normalize to the lowercase keys `_from_dict` expects, mirroring `_from_env`.
     try:
-        values = {k.lower(): v for k, v in dotenv_values(path).items()}
+        raw = dotenv_values(path)
+        values = {k.lower(): v for k, v in raw.items()}
         as_written = {k.lower(): v for k, v in dotenv_values(path, interpolate=False).items()}
     except OSError as exc:
         raise ConfigError(f".env: could not read {path}: {exc.strerror or exc}") from exc
     except UnicodeDecodeError as exc:
         raise ConfigError(f".env: {path} is not valid UTF-8: {exc}") from exc
     replaced = [f for f in _REQUIRED_FIELDS if values.get(f) != as_written.get(f)]
-    return _from_dict(values, source=".env"), replaced
+    changed = [f for f in _REQUIRED_FIELDS if _text(values.get(f)) != _text(raw.get(f.upper()))]
+    other_case = [k for k in raw if k.lower() in changed and k != k.lower().upper()]
+    return _from_dict(values, source=".env"), replaced, other_case
 
 
 def _read_json_source(path: Path, label: str, source: str) -> tuple[Credentials, bool]:
@@ -188,9 +198,14 @@ def _read_json_source(path: Path, label: str, source: str) -> tuple[Credentials,
 
 @dataclass(frozen=True, slots=True)
 class Message:
-    """One problem, notice or warning. `code` is from the Adobe credentials standard."""
+    """One problem, notice or warning.
 
-    code: str | None
+    `code` is always set, because the shared config check shape needs a text
+    code in each entry. It is a code of the Adobe credentials standard, or for
+    a warning or notice that the standard has no code for, a code of this
+    tool that is not a name in the standard."""
+
+    code: str
     message: str
     missing: tuple[str, ...] = ()
 
@@ -253,14 +268,19 @@ class Lookup:
 
 
 _config_path: Path | None = None
+# True when this run gave `--config ""`. The empty value is ignored, as it
+# always was, and each lookup adds a warning that says so.
+_config_was_empty = False
 
 
 def set_config_path(path: str | Path | None) -> None:
     """Set the `--config <path>` of this run. The CLI calls it once, before any lookup.
 
-    Every lookup that is not given a `config` argument uses this path."""
-    global _config_path  # noqa: PLW0603 - one run has one --config value
+    Every lookup that is not given a `config` argument uses this path. An
+    empty text means no path, and the lookup warns that it ignored it."""
+    global _config_path, _config_was_empty  # noqa: PLW0603 - one run has one --config value
     _config_path = Path(path).expanduser() if path else None
+    _config_was_empty = path == ""
 
 
 def _error(message: str, code: str, missing: list[str] | None = None) -> ConfigError:
@@ -374,7 +394,7 @@ def _lookup_profile(out: Lookup, name: str, kind: str, profiles_base: Path | Non
         _fail(out, exc)
         return
     if warning:
-        out.warnings.append(Message(None, warning))
+        out.warnings.append(Message("profile_name_breaks_rule", warning))
     path = profiles.profile_config_path(name, base=profiles_base)
     if not os.path.exists(path):
         _fail(out, _error(f"Profile '{name}' not found at {path}", "profile_not_found"))
@@ -414,12 +434,24 @@ def _read_dotenv(out: Lookup, working_dir: Path, *, quiet: bool = False) -> tupl
         read = _from_dotenv(working_dir)
     except ConfigError as exc:
         if not quiet:
-            out.warnings.append(Message(None, f"{exc}. The file was skipped."))
+            out.warnings.append(Message("dotenv_unreadable", f"{exc}. The file was skipped."))
         return None
     if read is None:
         return None
-    creds, replaced = read
+    creds, replaced, other_case = read
     report = _report(out, "dotenv", ".env", path, creds)
+    if other_case and not quiet:
+        # The notice names the names as written. It never holds a value.
+        names = ", ".join(other_case)
+        what, it = ("a name that is", "it") if len(other_case) == 1 else ("names that are", "them")
+        out.notices.append(
+            Message(
+                "variable_name_case",
+                f"The .env file sets a credential field with {names}, {what} not upper case, and this release "
+                f"reads {it}. Release {STRICT_LOOKUP_RELEASE} will read only the names ORG_ID, CLIENT_ID, SECRET "
+                "and SCOPES in .env, so the result can change. Write the names in upper case.",
+            )
+        )
     if replaced and not quiet:
         # The notice names the fields only. A value can hold the secret.
         out.notices.append(
@@ -552,6 +584,14 @@ def lookup(
     config_path = Path(config).expanduser() if config else _config_path
     out = Lookup()
     logger.debug("resolve start chosen_profile_set=%s", bool(profile or os.environ.get("AA_PROFILE")))
+    if _config_was_empty and config is None:
+        out.warnings.append(
+            Message(
+                "empty_config_ignored",
+                "--config was given an empty value, so it was ignored. The credential is looked up "
+                "as if --config was not given.",
+            )
+        )
 
     if profile and config_path:
         out.profile = profile

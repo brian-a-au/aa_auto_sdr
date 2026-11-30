@@ -133,11 +133,10 @@ def test_show_config_prints_source(monkeypatch: pytest.MonkeyPatch, tmp_path: Pa
     assert "env" in captured.out
 
 
-def test_config_status_renders_canonical_scopes(
+def test_config_status_renders_the_scopes_as_given(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path, capsys: pytest.CaptureFixture[str]
 ) -> None:
-    """--config-status renders resolved scopes in the canonical no-space
-    comma form, regardless of how they were entered."""
+    """--config-status shows the scopes exactly as given (rule L2.1 of the credentials standard)."""
     monkeypatch.setenv("ORG_ID", "O")
     monkeypatch.setenv("CLIENT_ID", "Cid12345")
     monkeypatch.setenv("SECRET", "S")
@@ -146,15 +145,13 @@ def test_config_status_renders_canonical_scopes(
     rc = cmd.config_status(profile=None)
     assert rc == 0
     out = capsys.readouterr().out
-    assert "openid,AdobeID,additional_info.projectedProductContext" in out
-    assert "openid, AdobeID" not in out
+    assert "  scopes:    openid, AdobeID, additional_info.projectedProductContext\n" in out
 
 
 def test_config_status_does_not_mutate_auth_scopes(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path, capsys: pytest.CaptureFixture[str]
 ) -> None:
-    """The canonical render is display-only: the resolved Credentials.scopes
-    used for auth keeps the value as entered (spaces included)."""
+    """The display shows the value used for auth: the scopes as entered (spaces included)."""
     from aa_auto_sdr.core import credentials
 
     monkeypatch.setenv("ORG_ID", "O")
@@ -165,9 +162,8 @@ def test_config_status_does_not_mutate_auth_scopes(
     rc = cmd.config_status(profile=None)
     assert rc == 0
     out = capsys.readouterr().out
-    # Display normalized to canonical no-space form ...
-    assert "openid,AdobeID,additional_info.projectedProductContext" in out
-    # ... but the value used for auth is unchanged (spaces preserved).
+    assert "openid, AdobeID, additional_info.projectedProductContext" in out
+    # The value used for auth is unchanged (spaces preserved).
     creds = credentials.resolve(profile=None)
     assert creds.scopes == "openid, AdobeID, additional_info.projectedProductContext"
 

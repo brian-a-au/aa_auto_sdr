@@ -816,6 +816,11 @@ def _run(argv: list[str]) -> int:
     # error. Checked before any command so that no lookup runs with both set.
     if ns.config and ns.profile:
         message = "--profile and --config cannot be used together. Give one of them."
+        if (ns.show_config or ns.config_status) and _explicit_format(ns, argv) == "json":
+            # The config check reports this problem in its JSON too, as it does every other one.
+            from aa_auto_sdr.cli.commands import config as config_cmd
+
+            config_cmd.print_config_check_json(profile=ns.profile, config=ns.config)
         return _early_error(ns, message, ExitCode.USAGE.value)
     # --profile-test names a profile too, so the message names the option the person typed.
     # An empty name still counts as the option being given.

@@ -35,6 +35,11 @@
       "rule": "L1.4",
       "summary": "A profile folder that already exists under a plain folder name that breaks the rule is still read, with one warning. The reads are the credential lookup, --profile-show, --profile-test, and the reads of snapshots and baselines. Every write into such a folder is refused, and so is every name for a new profile that breaks the rule. A name that could point outside the profiles folder is always refused.",
       "planned": "1.27.0"
+    },
+    {
+      "rule": "L2.2",
+      "summary": "The tool reads the four credential names in .env in any case, e.g., secret for SECRET. A later line with a name that is not upper case replaces the value of the upper-case name, and a .env with only lower-case names is a complete source. The tool prints the notice variable_name_case when such a name gives a credential field a value that the upper-case name would not give. The notice names the names and never a value. Names in the process environment are read in upper case only, except on Windows, where the system treats environment names in any case.",
+      "planned": "1.27.0"
     }
   ]
 }
