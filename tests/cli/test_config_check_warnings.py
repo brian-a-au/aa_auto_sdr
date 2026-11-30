@@ -142,7 +142,11 @@ def _warning_codes_in_source() -> set[str]:
 
 
 def test_every_message_is_built_with_a_code() -> None:
-    calls = [(path, call) for path in _SRC.rglob("*.py") for call in _message_calls(ast.parse(path.read_text()))]
+    calls = [
+        (path, call)
+        for path in _SRC.rglob("*.py")
+        for call in _message_calls(ast.parse(path.read_text(encoding="utf-8")))
+    ]
     assert calls
     for path, call in calls:
         first = call.args[0] if call.args else None
