@@ -114,6 +114,14 @@ def _print_config_check_json(found: credentials.Lookup) -> None:
     sys.stdout.write(json.dumps(config_check_payload(found), indent=2) + "\n")
 
 
+def print_config_check_json(*, profile: str, config: str) -> None:
+    """The config check JSON for a run that gave both --profile and --config.
+
+    The lookup stops at once with the problem `profile_and_config_both_given`
+    and reads no source. The caller prints the error and sets the exit code."""
+    _print_config_check_json(credentials.lookup(profile=profile, config=config))
+
+
 def _source_label(used: credentials.SourceReport | None, source: str) -> str:
     """The winning source with its file path, e.g. `config.json (/work/config.json)`."""
     if used is None or not used.path or used.kind == "flag_config":  # a --config label already holds the path
@@ -138,10 +146,8 @@ def _print_resolved_values(shown: credentials.ShownCredential, source_label: str
     print(f"  org_id:    {shown.org_id}")
     print(f"  client_id: {shown.client_id}")
     print(f"  secret:    {credentials.MASK}")
-    # Render scopes in the canonical no-space comma form (see docs/CONFIGURATION.md),
-    # regardless of how they were entered.
-    canonical_scopes = ",".join(s.strip() for s in shown.scopes.split(",") if s.strip())
-    print(f"  scopes:    {canonical_scopes}")
+    # The scopes as given, as the tool sends them to Adobe (rule L2.1 of the credentials standard).
+    print(f"  scopes:    {shown.scopes}")
 
 
 def show_config(

@@ -91,11 +91,31 @@ def test_config_flag_with_profile_is_a_usage_error(
 ) -> None:
     path = _write(tmp_path / "cred.json", A)
     _profile(tmp_path, "prod", B)
-    for command in (["--show-config"], ["--config-status", "--format", "json"], ["--list-reportsuites"]):
+    for command in (["--show-config"], ["--config-status"], ["--list-reportsuites"]):
         code, out, err = _cli([*command, "--profile", "prod", "--config", str(path)], capsys)
         assert code == ExitCode.USAGE.value
         assert out == ""
         assert err == "error: --profile and --config cannot be used together. Give one of them.\n"
+
+
+@pytest.mark.parametrize("command", ["--config-status", "--show-config"])
+def test_config_flag_with_profile_is_a_json_problem_in_the_config_check(
+    home: Path, tmp_path: Path, capsys: pytest.CaptureFixture[str], command: str
+) -> None:
+    """The config check prints its JSON for this problem too, and the exit code stays 2."""
+    path = _write(tmp_path / "cred.json", A)
+    _profile(tmp_path, "prod", B)
+    code, out, err = _cli([command, "--format", "json", "--profile", "prod", "--config", str(path)], capsys)
+    assert code == ExitCode.USAGE.value
+    report = json.loads(out)
+    assert report["schema"] == "adobe-credentials/v1/config-check"
+    assert report["ok"] is False
+    assert report["profile"] == "prod"
+    assert report["sources"] == []
+    assert [problem["code"] for problem in report["problems"]] == ["profile_and_config_both_given"]
+    assert err == "error: --profile and --config cannot be used together. Give one of them.\n"
+    assert A["secret"] not in out + err
+    assert B["secret"] not in out + err
 
 
 def test_config_flag_with_profile_test_is_a_usage_error_that_names_profile_test(
@@ -1228,3 +1248,45 @@ def test_company_check_cuts_sdk_text_to_200_characters_after_removing_the_secret
     assert message.startswith(f"{prefix}refused **** ")
     assert len(message) == len(prefix) + 200
     assert A["secret"] not in out
+
+
+def test_empty_config_flag_is_ignored_with_a_warning(home: Path, capsys: pytest.CaptureFixture[str]) -> None:
+    """`--config ""` keeps its lookup result, and a warning says that the empty value was ignored."""
+    _write(home / "config.json", A)
+    code, out, err = _cli(["--show-config", "--config", ""], capsys)
+    assert code == ExitCode.OK.value
+    assert "source:    config.json" in out
+    warnings = [line for line in err.splitlines() if line.startswith("warning: ")]
+    assert len(warnings) == 1
+    assert "--config" in warnings[0]
+    assert "empty" in warnings[0]
+
+
+def test_empty_config_flag_gives_no_warning_when_not_given(home: Path, capsys: pytest.CaptureFixture[str]) -> None:
+    _write(home / "config.json", A)
+    code, _, err = _cli(["--show-config"], capsys)
+    assert code == ExitCode.OK.value
+    assert "warning: " not in err
+
+
+def test_config_status_text_shows_the_scopes_as_given(home: Path, capsys: pytest.CaptureFixture[str]) -> None:
+    """Rule L2.1: the scopes are shown exactly as given, in the text form too."""
+    as_given = "openid, AdobeID,,additional_info.projectedProductContext"
+    _write(home / "config.json", {**A, "scopes": as_given})
+    code, out, _ = _cli(["--config-status"], capsys)
+    assert code == ExitCode.OK.value
+    assert f"  scopes:    {as_given}\n" in out
+    code, out, _ = _cli(["--config-status", "--format", "json"], capsys)
+    assert json.loads(out)["credential"]["scopes"] == as_given
+
+
+def test_the_scopes_sent_to_adobe_are_the_scopes_as_given(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Showing the scopes as given changes nothing in what the tool sends."""
+    from aa_auto_sdr.api.auth import credentials_to_aanalytics2_config
+
+    as_given = "openid, AdobeID,,additional_info.projectedProductContext"
+    creds = Credentials(**{**A, "scopes": as_given}, source="config.json")
+    sent = _answer(monkeypatch, 200, {"access_token": "stub-token"})
+    assert sign_in.request_token(creds) == StepResult(ok=True)
+    assert sent[0]["scope"] == as_given
+    assert credentials_to_aanalytics2_config(creds)["scopes"] == as_given
