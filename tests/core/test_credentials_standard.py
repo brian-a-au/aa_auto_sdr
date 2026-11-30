@@ -513,7 +513,7 @@ def test_old_style_profile_name_warning_is_in_the_lookup_result(
     _write(tmp_path / ".aa" / "orgs" / "my profile" / "config.json", A)
     found = _lookup(tmp_path, profile="my profile")
     assert capsys.readouterr().err == ""
-    assert [w.code for w in found.warnings] == [None]
+    assert [w.code for w in found.warnings] == ["profile_name_breaks_rule"]
     assert found.warnings[0].message.startswith("profile name 'my profile' breaks the profile name rule")
     found.announce()
     assert capsys.readouterr().err.count("\n") == 1
