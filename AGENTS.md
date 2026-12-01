@@ -856,7 +856,7 @@ Releasing starts only when a person asks for it; agent-mode and unattended runs 
 5. Watch the release workflow run. There is no approval step.
 6. Check PyPI and the GitHub Release.
 
-The tag push starts [`.github/workflows/release.yml`](.github/workflows/release.yml). It builds and tests the package, checks that the tag matches the version and that the tagged commit is on `main`, uploads it to PyPI over OIDC with no token, creates the GitHub Release, and then checks that PyPI and the release hold the built files. The `pypi` environment has no required reviewer, so the tag push is the step that publishes, and a PyPI version can never be reused. An agent may carry out every step, including the tag push, but only when a person asks it to publish that version.
+The tag push starts [`.github/workflows/release.yml`](.github/workflows/release.yml). It builds and tests the package, checks that the tag matches the version, that the tagged commit is on `main`, and that the tag is a signed, annotated tag whose signature GitHub shows as verified, uploads it to PyPI over OIDC with no token, creates the GitHub Release, and then checks that PyPI and the release hold the built files. The `pypi` environment has no required reviewer, so the tag push is the step that publishes, and a PyPI version can never be reused. An agent may carry out every step, including the tag push, but only when a person asks it to publish that version.
 
 ## See Also
 

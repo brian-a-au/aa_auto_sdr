@@ -22,6 +22,10 @@ The workflow has four jobs.
    - For a tag push, checks that the tag is `v` plus the version in
      `src/aa_auto_sdr/core/version.py`, and that the tagged commit is on
      `main`.
+   - For a tag push, checks that the tag is a signed, annotated tag on this
+     commit, and that GitHub shows its signature as verified. A plain
+     `git tag` without `-s` stops the release here. A failed call to the
+     GitHub API is tried again up to five times.
    - Takes the release notes from the version's section in `CHANGELOG.md`. The
      job fails if that section is missing or empty.
    - Builds the wheel and the source package with `uv build`.
@@ -126,7 +130,9 @@ or moving it with a force push.
   the packages again and run `publish` again. The upload step does not skip
   files that PyPI already has, so PyPI refuses the upload because the files
   already exist, `publish` fails, and the run stops before the GitHub Release.
-  The rerun must happen while the run's artifacts are still kept.
+  The rerun must happen while the run's artifacts are still kept. No real
+  release of this repository has used a rerun of failed jobs after the upload
+  yet.
 - **A run where `verify-release` fails has put the files on PyPI and on the
   GitHub Release.** Read the job log first. If the cause is outside the code,
   e.g., PyPI was slow to list the files or a download timed out, use "Re-run
