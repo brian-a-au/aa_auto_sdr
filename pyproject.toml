@@ -89,6 +89,9 @@ dev = [
     "ruff>=0.9.0",
     "notion-client>=3.0.0",
     "pytest-xdist>=3.6",
+    # scripts/check_distribution_readme_links.py parses the packaged README
+    # as CommonMark, as PyPI does.
+    "markdown-it-py>=4.0",
 ]
 
 [tool.ruff]
