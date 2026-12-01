@@ -852,11 +852,11 @@ Releasing starts only when a person asks for it; agent-mode and unattended runs 
 1. Open a PR with the version bump in `src/aa_auto_sdr/core/version.py` and `tests/test_version.py`, and a `CHANGELOG.md` section.
 2. Merge it with a merge commit. `main` is protected. RELEASING.md has the command.
 3. Optional dry run with "Run workflow" on the `release` workflow. It uploads nothing.
-4. `git tag vX.Y.Z && git push origin vX.Y.Z`. This publishes the release.
+4. Get the owner's go for the merge commit. Then make a signed, annotated tag on it with `git tag -s vX.Y.Z <merge commit> -m "Release vX.Y.Z"` and push it with `git push origin vX.Y.Z`. This publishes the release.
 5. Watch the release workflow run. There is no approval step.
 6. Check PyPI and the GitHub Release.
 
-The tag push starts [`.github/workflows/release.yml`](.github/workflows/release.yml). It builds and tests the package, uploads it to PyPI over OIDC with no token, and then creates the GitHub Release. The `pypi` environment has no required reviewer, so the tag push is the step that publishes, and a PyPI version can never be reused. An agent may carry out every step, including the tag push, but only when a person asks it to publish that version.
+The tag push starts [`.github/workflows/release.yml`](.github/workflows/release.yml). It builds and tests the package, checks that the tag matches the version, that the tagged commit is on `main`, and that the tag is a signed, annotated tag whose signature GitHub shows as verified, uploads it to PyPI over OIDC with no token, creates the GitHub Release, and then checks that PyPI and the release hold the built files. The `pypi` environment has no required reviewer, so the tag push is the step that publishes, and a PyPI version can never be reused. An agent may carry out every step, including the tag push, but only when a person asks it to publish that version.
 
 ## See Also
 

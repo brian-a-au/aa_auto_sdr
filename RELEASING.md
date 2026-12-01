@@ -3,7 +3,9 @@
 How to cut a release of `aa_auto_sdr` and publish it to PyPI.
 
 A pushed `vX.Y.Z` tag starts
-[`.github/workflows/release.yml`](.github/workflows/release.yml). The workflow
+[`.github/workflows/release.yml`](.github/workflows/release.yml). The tag is
+the release decision. The tag push publishes to PyPI with no further approval,
+so the owner's go for the exact commit comes before the tag. The workflow
 uploads to PyPI over OIDC [trusted publishing](https://docs.pypi.org/trusted-publishers/),
 so no API token is stored anywhere. The PyPI project `aa-auto-sdr` trusts this
 repository, the `release.yml` workflow, and the `pypi` GitHub environment. Keep
@@ -11,14 +13,19 @@ both names exactly as they are, or PyPI rejects the upload.
 
 ## What the workflow does
 
-The workflow has three jobs.
+The workflow has four jobs.
 
 1. `build` runs for a tag push and for a manual run. It does the following:
    - Runs `ruff check`, `ruff format --check`, `uv lock --check`, and
      `scripts/check_version_sync.py`.
    - Runs the full test suite on Python 3.14.
    - For a tag push, checks that the tag is `v` plus the version in
-     `src/aa_auto_sdr/core/version.py`.
+     `src/aa_auto_sdr/core/version.py`, and that the tagged commit is on
+     `main`.
+   - For a tag push, checks that the tag is a signed, annotated tag on this
+     commit, and that GitHub shows its signature as verified. A plain
+     `git tag` without `-s` stops the release here. A failed call to the
+     GitHub API is tried again up to five times.
    - Takes the release notes from the version's section in `CHANGELOG.md`. The
      job fails if that section is missing or empty.
    - Builds the wheel and the source package with `uv build`.
@@ -29,18 +36,28 @@ The workflow has three jobs.
      version.
    - Writes `SHA256SUMS` and stores the packages, the sums, and the release
      notes as the `dist` artifact.
-2. `publish` runs only for a tag push, as soon as `build` passes. It runs in
-   the `pypi` environment, which has no required reviewer. It checks the sums
-   and uploads the packages to PyPI.
+2. `publish` runs only for a tag push, and only when `build` passed. It runs
+   in the `pypi` environment, which has no required reviewer. It checks the
+   sums and uploads the same packages that `build` made to PyPI.
 3. `github-release` runs after `publish`. It checks the sums and creates the
    GitHub Release. The release body is the `CHANGELOG.md` section, and the
    wheel, the source package, and `SHA256SUMS` are attached.
+4. `verify-release` runs after `github-release`. It checks what was published:
+   - The SHA-256 digests on PyPI equal the built files.
+   - The GitHub Release holds the built files and `SHA256SUMS`, and the
+     digests match.
+   - PyPI holds a publish attestation for each file that names this
+     repository and `release.yml`.
+
+   A failure here uploads and deletes nothing. It means the published files
+   need a look.
 
 The `pypi` environment allows deployments only from tags that match `v*.*.*`.
-Because there is no approval step, pushing the tag is the step that publishes.
-Check the version, the changelog, and CI on `main` before you push it.
-A ruleset named "Protect release tags" stops anyone from deleting or moving a
-`v*` tag.
+No job waits for a person, so pushing the tag is the step that publishes.
+Check the version, the changelog, and CI on `main`, and get the owner's go for
+the merge commit, before you push it.
+A ruleset named "Protect release tags" stops anyone from deleting a `v*` tag
+or moving it with a force push.
 
 ## Steps
 
@@ -67,14 +84,18 @@ A ruleset named "Protect release tags" stops anyone from deleting or moving a
    ```
 
 4. **Tag the merge commit and push the tag.** This publishes the release.
+   Make a signed, annotated tag on the merge commit of the release PR:
    ```bash
    git checkout main && git pull
-   git tag vX.Y.Z && git push origin vX.Y.Z
+   git tag -s vX.Y.Z <merge commit> -m "Release vX.Y.Z"
+   git tag -v vX.Y.Z
+   git push origin vX.Y.Z
    ```
-   The tag must be exactly `v` plus the version in `version.py`.
+   The tag must be exactly `v` plus the version in `version.py`, on a commit
+   that is on `main`.
 
-5. **Watch the workflow run.** `build`, `publish`, and `github-release` run
-   one after another with no pause. To follow the run from the terminal:
+5. **Watch the workflow run.** `build`, `publish`, `github-release`, and
+   `verify-release` run one after another with no pause. To follow the run from the terminal:
    ```bash
    gh run list --workflow release.yml --limit 1
    gh run watch <RUN_ID>
@@ -100,6 +121,26 @@ A ruleset named "Protect release tags" stops anyone from deleting or moving a
   Actions tab. If the code must change, fix it on `main` with a new PR, bump to
   the next patch version, and push a new tag. The tag ruleset blocks moving an
   existing tag.
+- **A run where `github-release` fails has put the files on PyPI, with no
+  GitHub Release or one without all its assets.** Read the job log first. Then
+  use "Re-run failed jobs", not "Re-run all jobs". A rerun of the failed jobs
+  runs `github-release` and then `verify-release` again. They take the `dist`
+  artifact of the same run, so the GitHub Release gets the same files that
+  went to PyPI. `publish` does not run again. A rerun of all jobs would build
+  the packages again and run `publish` again. The upload step does not skip
+  files that PyPI already has, so PyPI refuses the upload because the files
+  already exist, `publish` fails, and the run stops before the GitHub Release.
+  The rerun must happen while the run's artifacts are still kept. No real
+  release of this repository has used a rerun of failed jobs after the upload
+  yet.
+- **A run where `verify-release` fails has put the files on PyPI and on the
+  GitHub Release.** Read the job log first. If the cause is outside the code,
+  e.g., PyPI was slow to list the files or a download timed out, use "Re-run
+  failed jobs". It runs only `verify-release` again and uploads nothing. Do
+  not use "Re-run all jobs", for the reason in the item above. If the check
+  found a real difference, e.g., a digest on PyPI that is not the built one,
+  do not rerun. The files on PyPI cannot be replaced. Find the cause, and
+  release the next patch version.
 - **PyPI versions cannot change.** You can never reuse a version number, even
   after a yank. If a publish is wrong, bump to the next patch and release again.
 - **Docs-only and CI-only changes do not need a release.** Changes to
