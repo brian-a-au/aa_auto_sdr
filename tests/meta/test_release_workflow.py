@@ -115,7 +115,13 @@ def test_tagged_commit_must_be_on_main() -> None:
     assert "if: github.event_name == 'push'" in step
     assert 'compare/$GITHUB_SHA...main" --jq .status' in step
     assert '"$status" != "identical" ] && [ "$status" != "ahead"' in step
-    assert "exit 1" in step
+    # A failed call is tried again with a bound; a commit not on main fails at once.
+    assert "for attempt in 1 2 3 4 5; do" in step
+    assert 'timeout 30 gh api "repos/$GITHUB_REPOSITORY/compare/$GITHUB_SHA...main" --jq .status' in step
+    assert "sleep 10" in step
+    assert step.count("exit 1") == 2
+    on_main_check = step.index('"$status" != "identical"')
+    assert step.index("done") < on_main_check
 
 
 def test_tag_must_be_signed_and_annotated() -> None:
@@ -207,9 +213,13 @@ def test_verify_release_checks_what_was_published() -> None:
     assert "seq 1 5" in assets
     assert "echo SHA256SUMS" in assets
     assert "sha256sum -c SHA256SUMS" in assets
+    assert "diff -u want.txt got.txt" in assets
+    assert "cmp dist/SHA256SUMS published/SHA256SUMS" in assets
     provenance = _step("verify-release", "Verify PyPI provenance")
     assert "https://pypi.org/integrity/$PACKAGE/$version/$name/provenance" in provenance
     assert '.workflow == "release.yml"' in provenance
+    assert '.kind == "GitHub"' in provenance
+    assert ".repository == $repo" in provenance
     assert "seq 1 8" in provenance
     for step in (digests, provenance):
         assert "curl -fsS --connect-timeout 10 --max-time 30 " in step
@@ -217,7 +227,7 @@ def test_verify_release_checks_what_was_published() -> None:
 
 def test_release_docs_name_no_approval_step() -> None:
     """The tag push publishes. No doc tells a person to approve an environment or a deployment."""
-    for name in ("RELEASING.md", "AGENTS.md", "CONTRIBUTING.md"):
+    for name in ("RELEASING.md", "AGENTS.md", "CONTRIBUTING.md", "CLAUDE.md"):
         text = (ROOT / name).read_text(encoding="utf-8")
         assert not re.search(r"\bapprove (the|a|this) (deployment|environment|run)", text, re.IGNORECASE), name
         assert "required reviewer" not in text.replace("no required reviewer", ""), name

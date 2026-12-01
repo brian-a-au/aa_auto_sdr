@@ -92,14 +92,27 @@ jobs:
           echo "tag matches package version: $GITHUB_REF_NAME"
 
       # Only a commit that is on main can be released. The compare status is
-      # "identical" or "ahead" when main holds the tagged commit.
+      # "identical" or "ahead" when main holds the tagged commit. A failed API
+      # call is tried again (5 tries, 30 s each, 10 s apart). A commit that is
+      # not on main fails at once.
       - name: Verify tagged commit is on main
         if: github.event_name == 'push'
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
-          status="$(gh api "repos/$GITHUB_REPOSITORY/compare/$GITHUB_SHA...main" --jq .status)"
+          status=""
+          for attempt in 1 2 3 4 5; do
+            if status="$(timeout 30 gh api "repos/$GITHUB_REPOSITORY/compare/$GITHUB_SHA...main" --jq .status)"; then
+              break
+            fi
+            echo "GitHub API call failed (try $attempt): compare $GITHUB_SHA...main" >&2
+            if [ "$attempt" = 5 ]; then
+              echo "::error::Could not read the compare status after 5 tries"
+              exit 1
+            fi
+            sleep 10
+          done
           if [ "$status" != "identical" ] && [ "$status" != "ahead" ]; then
             echo "::error::Tagged commit $GITHUB_SHA is not on main (compare status '$status')"
             exit 1
