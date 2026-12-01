@@ -200,8 +200,9 @@ def test_non_ascii_targets_are_reported_as_written(tmp_path: Path) -> None:
 
     assert result.returncode == 1
     stderr = result.stderr.decode("utf-8")
-    assert "  - docs/GUIDÉ.md\n" in stderr
-    assert "  - docs/HTMLÉ.md\n" in stderr
+    lines = stderr.splitlines()
+    assert "  - docs/GUIDÉ.md" in lines
+    assert "  - docs/HTMLÉ.md" in lines
     assert "%C3" not in stderr
     assert "descriptions differ" not in stderr
 
