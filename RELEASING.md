@@ -117,6 +117,24 @@ or moving it with a force push.
   Actions tab. If the code must change, fix it on `main` with a new PR, bump to
   the next patch version, and push a new tag. The tag ruleset blocks moving an
   existing tag.
+- **A run where `github-release` fails has put the files on PyPI, with no
+  GitHub Release or one without all its assets.** Read the job log first. Then
+  use "Re-run failed jobs", not "Re-run all jobs". A rerun of the failed jobs
+  runs `github-release` and then `verify-release` again. They take the `dist`
+  artifact of the same run, so the GitHub Release gets the same files that
+  went to PyPI. `publish` does not run again. A rerun of all jobs would build
+  the packages again and run `publish` again. The upload step does not skip
+  files that PyPI already has, so PyPI refuses the upload because the files
+  already exist, `publish` fails, and the run stops before the GitHub Release.
+  The rerun must happen while the run's artifacts are still kept.
+- **A run where `verify-release` fails has put the files on PyPI and on the
+  GitHub Release.** Read the job log first. If the cause is outside the code,
+  e.g., PyPI was slow to list the files or a download timed out, use "Re-run
+  failed jobs". It runs only `verify-release` again and uploads nothing. Do
+  not use "Re-run all jobs", for the reason in the item above. If the check
+  found a real difference, e.g., a digest on PyPI that is not the built one,
+  do not rerun. The files on PyPI cannot be replaced. Find the cause, and
+  release the next patch version.
 - **PyPI versions cannot change.** You can never reuse a version number, even
   after a yank. If a publish is wrong, bump to the next patch and release again.
 - **Docs-only and CI-only changes do not need a release.** Changes to
