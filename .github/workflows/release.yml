@@ -173,9 +173,10 @@ jobs:
         run: uv build --out-dir dist/packages
 
       # PyPI shows the long description outside the repository, so relative
-      # README links would point at pypi.org instead of GitHub.
+      # README links would point at pypi.org instead of GitHub. The check
+      # parses the README with markdown-it-py from the locked dev group.
       - name: Verify packaged README links
-        run: uv run --no-project python scripts/check_distribution_readme_links.py dist/packages/*.whl dist/packages/*.tar.gz
+        run: uv run --locked python scripts/check_distribution_readme_links.py dist/packages/*.whl dist/packages/*.tar.gz
 
       # Install the wheel into a new environment on every supported Python.
       # --seed puts pip in the venv so pip resolves the dependencies, as it

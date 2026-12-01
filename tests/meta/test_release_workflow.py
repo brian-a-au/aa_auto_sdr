@@ -302,3 +302,14 @@ def test_current_version_has_release_notes() -> None:
     match = re.search(r'^__version__\s*=\s*"([^"]+)"', text, re.MULTILINE)
     assert match
     assert notes.extract((ROOT / "CHANGELOG.md").read_text(encoding="utf-8"), match.group(1)).strip()
+
+
+def test_readme_link_check_runs_with_the_locked_dev_group() -> None:
+    """The link check imports markdown-it-py, which only the dev group installs.
+
+    `--no-project` with no synced environment would run it without that
+    package, so both workflows must run it from the lockfile."""
+    step = _step("build", "Verify packaged README links")
+    assert "uv run --locked python scripts/check_distribution_readme_links.py" in step
+    gate = (ROOT / ".github" / "workflows" / "release-gate.yml").read_text(encoding="utf-8")
+    assert "uv run --locked --only-group dev python scripts/check_distribution_readme_links.py" in gate

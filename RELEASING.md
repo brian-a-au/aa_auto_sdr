@@ -56,8 +56,11 @@ The `pypi` environment allows deployments only from tags that match `v*.*.*`.
 No job waits for a person, so pushing the tag is the step that publishes.
 Check the version, the changelog, and CI on `main`, and get the owner's go for
 the merge commit, before you push it.
-A ruleset named "Protect release tags" stops anyone from deleting a `v*` tag
-or moving it with a force push.
+Two tag rulesets on GitHub guard the `v*` tags. "Restrict release tag
+creation to owner" lets only the owner's account create a `v*` tag, so a tag
+push from any other account is refused and publishes nothing. "Protect release
+tags" stops anyone from deleting a `v*` tag, updating it, or moving it with a
+force push, and it has no bypass.
 
 ## Steps
 
@@ -119,8 +122,8 @@ or moving it with a force push.
 - **A run that fails before the upload has published nothing.** If the cause
   is outside the code, e.g., a network error, re-run the failed jobs from the
   Actions tab. If the code must change, fix it on `main` with a new PR, bump to
-  the next patch version, and push a new tag. The tag ruleset blocks moving an
-  existing tag.
+  the next patch version, and push a new tag. The "Protect release tags"
+  ruleset blocks moving or deleting an existing tag.
 - **A run where `github-release` fails has put the files on PyPI, with no
   GitHub Release or one without all its assets.** Read the job log first. Then
   use "Re-run failed jobs", not "Re-run all jobs". A rerun of the failed jobs

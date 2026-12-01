@@ -1,9 +1,13 @@
-"""Reject repository-relative links in built distribution descriptions."""
+"""Reject repository-relative links in built distribution descriptions.
+
+The description is parsed as CommonMark with markdown-it-py, as PyPI renders
+it, so code blocks, code spans and escaped brackets hold no link. Raw HTML is
+read for ``href`` and ``src``. The script reads local files only.
+"""
 
 from __future__ import annotations
 
 import argparse
-import re
 import sys
 import tarfile
 import zipfile
@@ -13,11 +17,7 @@ from html.parser import HTMLParser
 from pathlib import Path
 from urllib.parse import urlsplit
 
-INLINE_TARGET_RE = re.compile(r"]\(\s*(?:<([^>]+)>|([^\s)]+))")
-REFERENCE_TARGET_RE = re.compile(
-    r"^\s{0,3}\[[^]]+]:\s*(?:<([^>]+)>|([^\s]+))",
-    re.MULTILINE,
-)
+from markdown_it import MarkdownIt
 
 
 class _HTMLLinkParser(HTMLParser):
@@ -77,15 +77,36 @@ def read_description(path: Path) -> str:
     return _description_from_metadata(metadata, path)
 
 
-def _markdown_targets(description: str) -> list[str]:
-    matches = [*INLINE_TARGET_RE.finditer(description), *REFERENCE_TARGET_RE.finditer(description)]
-    return [next(group for group in match.groups() if group is not None) for match in matches]
-
-
-def _html_targets(description: str) -> list[str]:
+def _html_targets(html: str) -> list[str]:
     parser = _HTMLLinkParser()
-    parser.feed(description)
+    parser.feed(html)
+    parser.close()
     return parser.targets
+
+
+def _targets(description: str) -> list[str]:
+    """Return every link, image and raw HTML target that PyPI would render."""
+    targets: list[str] = []
+
+    def walk(tokens) -> None:
+        for token in tokens:
+            if token.type == "link_open":
+                targets.append(str(token.attrGet("href") or ""))
+            elif token.type == "image":
+                targets.append(str(token.attrGet("src") or ""))
+            elif token.type in {"html_block", "html_inline"}:
+                targets.extend(_html_targets(token.content))
+            if token.children:
+                walk(token.children)
+
+    parser = MarkdownIt("commonmark").enable("table").enable("strikethrough")
+    # Keep every target as written. By default markdown-it drops a link with
+    # a scheme such as `file:` and percent-encodes the rest, which would hide
+    # a target from the rule below or change how it is reported.
+    parser.validateLink = lambda _url: True
+    parser.normalizeLink = lambda url: url
+    walk(parser.parse(description))
+    return targets
 
 
 def _is_pypi_safe_target(target: str) -> bool:
@@ -101,8 +122,7 @@ def _is_pypi_safe_target(target: str) -> bool:
 
 
 def relative_targets(description: str) -> list[str]:
-    targets = _markdown_targets(description) + _html_targets(description)
-    return sorted({target for target in targets if not _is_pypi_safe_target(target)})
+    return sorted({target for target in _targets(description) if not _is_pypi_safe_target(target)})
 
 
 def main(argv: list[str] | None = None) -> int:

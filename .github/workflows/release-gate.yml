@@ -32,8 +32,10 @@ jobs:
           python-version: "3.14"
       - name: Build wheel + sdist
         run: uv build
+      # The link check parses the README with markdown-it-py from the locked
+      # dev group. `--only-group dev` installs that group and not the project.
       - name: Verify packaged README links
-        run: uv run --no-project python scripts/check_distribution_readme_links.py dist/*.whl dist/*.tar.gz
+        run: uv run --locked --only-group dev python scripts/check_distribution_readme_links.py dist/*.whl dist/*.tar.gz
       - name: Smoke-install the wheel
         run: |
           set -euo pipefail
