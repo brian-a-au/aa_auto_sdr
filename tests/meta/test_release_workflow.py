@@ -28,7 +28,12 @@ _spec.loader.exec_module(notes)
 
 
 def _text() -> str:
-    return WORKFLOW.read_text(encoding="utf-8")
+    """The workflow without its full-line comments.
+
+    A step or a key that is commented out is then not found, so a disabled
+    gate fails the tests below. Comments at the end of a line stay."""
+    lines = WORKFLOW.read_text(encoding="utf-8").splitlines(keepends=True)
+    return "".join(line for line in lines if not line.lstrip().startswith("#"))
 
 
 def _top_level_block(name: str) -> str:
@@ -90,14 +95,16 @@ def test_build_keeps_every_release_check() -> None:
 
 def test_tag_check_runs_only_for_a_tag_push() -> None:
     build = _jobs()["build"]
-    match = re.search(r"- name: Verify tag matches package version\n(.*?)(?=\n      - |\Z)", build, re.DOTALL)
-    assert match, "build job has no tag check step"
-    assert "if: github.event_name == 'push'" in match.group(1)
-    assert '"$GITHUB_REF_NAME" != "v$VERSION"' in match.group(1)
+    assert "Verify tag matches package version" in build
+    step = _step("build", "Verify tag matches package version")
+    assert "if: github.event_name == 'push'" in step
+    assert '"$GITHUB_REF_NAME" != "v$VERSION"' in step
 
 
 def _step(job: str, name: str) -> str:
-    match = re.search(rf"- name: {re.escape(name)}\n(.*?)(?=\n      - |\Z)", _jobs()[job], re.DOTALL)
+    match = re.search(
+        rf"^      - name: {re.escape(name)}\n(.*?)(?=\n      - |\Z)", _jobs()[job], re.MULTILINE | re.DOTALL
+    )
     assert match, f"{job} job has no step `{name}`"
     return match.group(1)
 
@@ -164,16 +171,24 @@ def test_verify_release_checks_what_was_published() -> None:
     release = _jobs()["verify-release"]
     assert re.search(r"^    permissions:\n      contents: read\n    \S", release, re.MULTILINE)
     assert "PACKAGE: aa-auto-sdr" in release
+    assert "timeout-minutes: 40" in _job_lines("verify-release")
     digests = _step("verify-release", "Verify PyPI digests equal the built files")
     assert "https://pypi.org/pypi/$PACKAGE/$version/json" in digests
     assert "diff -u built-sums.txt pypi-sums.txt" in digests
+    # It waits until PyPI lists every built file, with a bound on each try.
+    assert "comm -23 built-names.txt pypi-names.txt" in digests
+    assert "seq 1 20" in digests
     assets = _step("verify-release", "Verify GitHub release assets equal the built files")
-    assert 'gh release download "$GITHUB_REF_NAME"' in assets
+    assert 'timeout 60 gh release download "$GITHUB_REF_NAME"' in assets
+    assert "seq 1 5" in assets
     assert "echo SHA256SUMS" in assets
     assert "sha256sum -c SHA256SUMS" in assets
     provenance = _step("verify-release", "Verify PyPI provenance")
     assert "https://pypi.org/integrity/$PACKAGE/$version/$name/provenance" in provenance
     assert '.workflow == "release.yml"' in provenance
+    assert "seq 1 8" in provenance
+    for step in (digests, provenance):
+        assert "curl -fsS --connect-timeout 10 --max-time 30 " in step
 
 
 def test_release_docs_name_no_approval_step() -> None:
