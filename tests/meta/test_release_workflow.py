@@ -87,6 +87,7 @@ def test_build_keeps_every_release_check() -> None:
         '"$venv/bin/aa_auto_sdr" -V',
         "- name: Verify tag matches package version",
         "- name: Verify tagged commit is on main",
+        "- name: Verify tag is signed and annotated",
         "sha256sum",
         "actions/upload-artifact@",
     ):
@@ -117,6 +118,28 @@ def test_tagged_commit_must_be_on_main() -> None:
     assert "exit 1" in step
 
 
+def test_tag_must_be_signed_and_annotated() -> None:
+    """The gate reads the tag ref and the tag object with the workflow token.
+
+    It runs on every tag push: its only condition is the tag push, and it has
+    no `continue-on-error`. A commented-out step is not found by `_step`."""
+    step = _step("build", "Verify tag is signed and annotated")
+    conditions = [line.strip() for line in step.splitlines() if line.strip().startswith("if:")]
+    assert conditions == ["if: github.event_name == 'push'"]
+    assert "continue-on-error" not in step
+    assert "GH_TOKEN: ${{ github.token }}" in step
+    assert 'api "repos/$GITHUB_REPOSITORY/git/ref/tags/$GITHUB_REF_NAME"' in step
+    assert '[ "$(jq -r .object.type <<<"$ref")" != "tag" ]' in step
+    assert 'api "repos/$GITHUB_REPOSITORY/git/tags/$(jq -r .object.sha <<<"$ref")"' in step
+    assert '[ "$(jq -r .tag <<<"$tag")" != "$GITHUB_REF_NAME" ]' in step
+    assert '[ "$(jq -r .object.sha <<<"$tag")" != "$GITHUB_SHA" ]' in step
+    assert '[ "$(jq -r .verification.verified <<<"$tag")" != "true" ]' in step
+    # A failed call is tried again with a bound; a wrong answer fails at once.
+    assert "for attempt in 1 2 3 4 5; do" in step
+    assert 'timeout 30 gh api "$1"' in step
+    assert step.count("exit 1") == 4
+
+
 def test_publish_needs_the_build_job_with_every_gate() -> None:
     """The upload runs only when the build job passed, and the build job holds every gate.
 
@@ -131,6 +154,7 @@ def test_publish_needs_the_build_job_with_every_gate() -> None:
     for gate in (
         "Verify tag matches package version",
         "Verify tagged commit is on main",
+        "Verify tag is signed and annotated",
         "Extract release notes",
         "Test",
         "Build sdist and wheel",

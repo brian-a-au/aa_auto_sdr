@@ -106,6 +106,49 @@ jobs:
           fi
           echo "tagged commit is on main: $GITHUB_SHA"
 
+      # The release tag must be a signed, annotated tag on this commit, and
+      # GitHub must show its signature as verified. A failed API call is tried
+      # again (5 tries, 30 s each, 10 s apart). A tag that is not annotated or
+      # not signed fails at once.
+      - name: Verify tag is signed and annotated
+        if: github.event_name == 'push'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          api() {
+            for attempt in 1 2 3 4 5; do
+              if body="$(timeout 30 gh api "$1")"; then
+                printf '%s\n' "$body"
+                return 0
+              fi
+              echo "GitHub API call failed (try $attempt): $1" >&2
+              if [ "$attempt" != 5 ]; then
+                sleep 10
+              fi
+            done
+            return 1
+          }
+          ref="$(api "repos/$GITHUB_REPOSITORY/git/ref/tags/$GITHUB_REF_NAME")"
+          if [ "$(jq -r .object.type <<<"$ref")" != "tag" ]; then
+            echo "::error::Tag $GITHUB_REF_NAME is not an annotated tag"
+            exit 1
+          fi
+          tag="$(api "repos/$GITHUB_REPOSITORY/git/tags/$(jq -r .object.sha <<<"$ref")")"
+          if [ "$(jq -r .tag <<<"$tag")" != "$GITHUB_REF_NAME" ]; then
+            echo "::error::The tag object is named '$(jq -r .tag <<<"$tag")', not $GITHUB_REF_NAME"
+            exit 1
+          fi
+          if [ "$(jq -r .object.sha <<<"$tag")" != "$GITHUB_SHA" ]; then
+            echo "::error::Tag $GITHUB_REF_NAME does not point to $GITHUB_SHA"
+            exit 1
+          fi
+          if [ "$(jq -r .verification.verified <<<"$tag")" != "true" ]; then
+            echo "::error::Tag $GITHUB_REF_NAME has no verified signature ($(jq -r .verification.reason <<<"$tag"))"
+            exit 1
+          fi
+          echo "tag $GITHUB_REF_NAME is signed, annotated and verified"
+
       # Fails when CHANGELOG.md has no section for this version. The section
       # becomes the GitHub Release body.
       - name: Extract release notes
