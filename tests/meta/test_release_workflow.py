@@ -1,8 +1,10 @@
 """Guard the shape of the PyPI release workflow.
 
 The PyPI trusted publisher is registered for workflow `release.yml` and
-environment `pypi`. A tag push builds, publishes and creates the GitHub
-Release. A manual run is a dry run of the build job only. These tests read the
+environment `pypi`. A signed tag push is the release decision: it builds,
+publishes, creates the GitHub Release and checks what was published, with no
+approval step. Every gate is in the build job, and publish needs it. A manual
+run is a dry run of the build job only. These tests read the
 workflow as text, since the project has no YAML dependency.
 """
 
@@ -54,8 +56,8 @@ def test_triggers_are_tag_push_and_manual_dry_run() -> None:
     assert "release:" not in on
 
 
-def test_jobs_are_build_publish_github_release() -> None:
-    assert list(_jobs()) == ["build", "publish", "github-release"]
+def test_jobs_are_build_publish_github_release_verify_release() -> None:
+    assert list(_jobs()) == ["build", "publish", "github-release", "verify-release"]
 
 
 def test_build_runs_for_every_trigger_with_read_only_contents() -> None:
@@ -77,6 +79,9 @@ def test_build_keeps_every_release_check() -> None:
         "uv build",
         "scripts/check_distribution_readme_links.py",
         "--help",
+        '"$venv/bin/aa_auto_sdr" -V',
+        "- name: Verify tag matches package version",
+        "- name: Verify tagged commit is on main",
         "sha256sum",
         "actions/upload-artifact@",
     ):
@@ -89,6 +94,42 @@ def test_tag_check_runs_only_for_a_tag_push() -> None:
     assert match, "build job has no tag check step"
     assert "if: github.event_name == 'push'" in match.group(1)
     assert '"$GITHUB_REF_NAME" != "v$VERSION"' in match.group(1)
+
+
+def _step(job: str, name: str) -> str:
+    match = re.search(rf"- name: {re.escape(name)}\n(.*?)(?=\n      - |\Z)", _jobs()[job], re.DOTALL)
+    assert match, f"{job} job has no step `{name}`"
+    return match.group(1)
+
+
+def test_tagged_commit_must_be_on_main() -> None:
+    step = _step("build", "Verify tagged commit is on main")
+    assert "if: github.event_name == 'push'" in step
+    assert 'compare/$GITHUB_SHA...main" --jq .status' in step
+    assert '"$status" != "identical" ] && [ "$status" != "ahead"' in step
+    assert "exit 1" in step
+
+
+def test_publish_needs_the_build_job_with_every_gate() -> None:
+    """The upload runs only when the build job passed, and the build job holds every gate.
+
+    Removing `needs: build`, or a condition that lets publish run when build
+    failed or was skipped, fails this test."""
+    lines = _job_lines("publish")
+    assert [line for line in lines if line.startswith("needs:")] == ["needs: build"]
+    assert [line for line in lines if line.startswith("if:")] == [TAG_PUSH_ONLY]
+    for word in ("always()", "failure()", "cancelled()", "continue-on-error"):
+        assert word not in _jobs()["publish"]
+        assert word not in _jobs()["build"]
+    for gate in (
+        "Verify tag matches package version",
+        "Verify tagged commit is on main",
+        "Extract release notes",
+        "Test",
+        "Build sdist and wheel",
+        "Smoke test the installed wheel",
+    ):
+        _step("build", gate)
 
 
 def test_publish_runs_only_for_a_tag_push_in_pypi_environment() -> None:
@@ -116,10 +157,41 @@ def test_github_release_runs_only_after_publish_for_a_tag_push() -> None:
         assert path in release
 
 
+def test_verify_release_checks_what_was_published() -> None:
+    lines = _job_lines("verify-release")
+    assert "needs: github-release" in lines
+    assert TAG_PUSH_ONLY in lines
+    release = _jobs()["verify-release"]
+    assert re.search(r"^    permissions:\n      contents: read\n    \S", release, re.MULTILINE)
+    assert "PACKAGE: aa-auto-sdr" in release
+    digests = _step("verify-release", "Verify PyPI digests equal the built files")
+    assert "https://pypi.org/pypi/$PACKAGE/$version/json" in digests
+    assert "diff -u built-sums.txt pypi-sums.txt" in digests
+    assets = _step("verify-release", "Verify GitHub release assets equal the built files")
+    assert 'gh release download "$GITHUB_REF_NAME"' in assets
+    assert "echo SHA256SUMS" in assets
+    assert "sha256sum -c SHA256SUMS" in assets
+    provenance = _step("verify-release", "Verify PyPI provenance")
+    assert "https://pypi.org/integrity/$PACKAGE/$version/$name/provenance" in provenance
+    assert '.workflow == "release.yml"' in provenance
+
+
+def test_release_docs_name_no_approval_step() -> None:
+    """The tag push publishes. No doc tells a person to approve an environment or a deployment."""
+    for name in ("RELEASING.md", "AGENTS.md", "CONTRIBUTING.md"):
+        text = (ROOT / name).read_text(encoding="utf-8")
+        assert not re.search(r"\bapprove (the|a|this) (deployment|environment|run)", text, re.IGNORECASE), name
+        assert "required reviewer" not in text.replace("no required reviewer", ""), name
+    releasing = (ROOT / "RELEASING.md").read_text(encoding="utf-8")
+    assert "no required reviewer" in releasing
+    assert 'git tag -s vX.Y.Z <merge commit> -m "Release vX.Y.Z"' in releasing
+
+
 def test_only_publish_gets_an_id_token() -> None:
     jobs = _jobs()
     assert "id-token" not in jobs["build"]
     assert "id-token" not in jobs["github-release"]
+    assert "id-token" not in jobs["verify-release"]
     assert re.search(r"^permissions: \{\}$", _text(), re.MULTILINE)
 
 

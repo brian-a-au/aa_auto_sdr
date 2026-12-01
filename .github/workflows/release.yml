@@ -8,9 +8,13 @@ name: release
 # Keep the file name `release.yml` and the `pypi` environment name, or PyPI
 # rejects the upload with a mismatched-publisher error.
 #
-# A pushed tag vX.Y.Z runs every job. "Run workflow" (workflow_dispatch) is a
-# dry run: it runs the build job only, and publish and github-release are
-# skipped, so nothing is uploaded.
+# A pushed tag vX.Y.Z runs every job, and the push is the release decision:
+# the pypi environment has no required reviewer, so nothing waits for a
+# person. The build job holds every gate, and publish needs it. After the
+# upload, github-release creates the GitHub Release and verify-release checks
+# what PyPI and the release hold. "Run workflow" (workflow_dispatch) is a dry
+# run: it runs the build job only, and the other jobs are skipped, so nothing
+# is uploaded.
 on:
   push:
     tags:
@@ -87,6 +91,21 @@ jobs:
           fi
           echo "tag matches package version: $GITHUB_REF_NAME"
 
+      # Only a commit that is on main can be released. The compare status is
+      # "identical" or "ahead" when main holds the tagged commit.
+      - name: Verify tagged commit is on main
+        if: github.event_name == 'push'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          status="$(gh api "repos/$GITHUB_REPOSITORY/compare/$GITHUB_SHA...main" --jq .status)"
+          if [ "$status" != "identical" ] && [ "$status" != "ahead" ]; then
+            echo "::error::Tagged commit $GITHUB_SHA is not on main (compare status '$status')"
+            exit 1
+          fi
+          echo "tagged commit is on main: $GITHUB_SHA"
+
       # Fails when CHANGELOG.md has no section for this version. The section
       # becomes the GitHub Release body.
       - name: Extract release notes
@@ -146,8 +165,8 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 15
     # Trusted publishing: the PyPI publisher names this workflow and this
-    # environment. The environment requires a reviewer and allows only v*.*.*
-    # tags. The OIDC id-token below is the whole credential.
+    # environment. The environment has no required reviewer and allows only
+    # v*.*.* tags. The OIDC id-token below is the whole credential.
     environment: pypi
     permissions:
       id-token: write
@@ -194,3 +213,84 @@ jobs:
             dist/packages/*.whl
             dist/packages/*.tar.gz
             dist/SHA256SUMS
+
+  # Checks what was published, after the upload and the GitHub Release. A
+  # failure here means the published files need a look; nothing is undone.
+  verify-release:
+    needs: github-release
+    if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    permissions:
+      contents: read
+    env:
+      PACKAGE: aa-auto-sdr
+    steps:
+      - name: Fetch distributions
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: dist
+          path: dist
+
+      # PyPI can take a short while to show a new version, so this asks again.
+      - name: Verify PyPI digests equal the built files
+        run: |
+          set -euo pipefail
+          version="${GITHUB_REF_NAME#v}"
+          for attempt in $(seq 1 30); do
+            if curl -fsS "https://pypi.org/pypi/$PACKAGE/$version/json" -o pypi.json; then
+              break
+            fi
+            if [ "$attempt" = 30 ]; then
+              echo "::error::PyPI does not show $PACKAGE $version"
+              exit 1
+            fi
+            sleep 20
+          done
+          jq -r '.urls[] | "\(.digests.sha256)  \(.filename)"' pypi.json | sort > pypi-sums.txt
+          sort dist/SHA256SUMS > built-sums.txt
+          if ! diff -u built-sums.txt pypi-sums.txt; then
+            echo "::error::The files on PyPI differ from the built files"
+            exit 1
+          fi
+          echo "PyPI holds the built files"
+
+      - name: Verify GitHub release assets equal the built files
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          set -euo pipefail
+          gh release download "$GITHUB_REF_NAME" --dir published
+          (cd dist/packages && ls -- *.whl *.tar.gz; echo SHA256SUMS) | sort > want.txt
+          (cd published && ls) | sort > got.txt
+          if ! diff -u want.txt got.txt; then
+            echo "::error::The GitHub release assets differ from the built files"
+            exit 1
+          fi
+          cmp dist/SHA256SUMS published/SHA256SUMS
+          (cd published && sha256sum -c SHA256SUMS)
+
+      # PyPI keeps a publish attestation for each file that trusted publishing
+      # uploads. It must name this repository and this workflow.
+      - name: Verify PyPI provenance
+        run: |
+          set -euo pipefail
+          version="${GITHUB_REF_NAME#v}"
+          for file in dist/packages/*.whl dist/packages/*.tar.gz; do
+            name="$(basename "$file")"
+            for attempt in $(seq 1 30); do
+              if curl -fsS "https://pypi.org/integrity/$PACKAGE/$version/$name/provenance" -o provenance.json; then
+                break
+              fi
+              if [ "$attempt" = 30 ]; then
+                echo "::error::PyPI has no provenance for $name"
+                exit 1
+              fi
+              sleep 20
+            done
+            jq -e --arg repo "$GITHUB_REPOSITORY" \
+              '[.attestation_bundles[].publisher | select(.kind == "GitHub" and .repository == $repo and .workflow == "release.yml")] | length > 0' \
+              provenance.json >/dev/null || { echo "::error::The provenance of $name does not name $GITHUB_REPOSITORY release.yml"; exit 1; }
+            echo "provenance found for $name"
+          done
