@@ -2,7 +2,17 @@
 
 All notable changes to this project will be documented in this file. Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
-## [Unreleased]
+## [1.26.1] — 2026-11-30
+
+This patch release fixes the findings of a review of 1.26.0. It changes no
+lookup result and no exit code. The tool uses the same credential as in
+1.26.0 in every case. What a user can see that is new:
+- The notice `variable_name_case` for a credential name in `.env` that is
+  not upper case.
+- The warning `empty_config_ignored` for `--config ""`.
+- Codes for two warnings in the config check JSON that had `"code": null`.
+- The config check JSON for `--profile` with `--config` and `--format json`.
+- The scopes as given in the text form of `--config-status`.
 
 ### Correction to 1.26.0
 - The 1.26.0 entry says that the tool meets Levels 1 and 2 of the Adobe
@@ -48,6 +58,11 @@ None of these changes which credential the tool uses or any exit code.
   - `profile_name_breaks_rule` for a profile that is read under a name that
     breaks the profile name rule.
   - `empty_config_ignored` for `--config ""`.
+
+### Tests
+- The copy of the shared cases of the credentials standard is from a newer
+  commit. Its codes file now holds the notice code `variable_name_case` and
+  three other new notice codes that this tool does not print.
 
 ## [1.26.0] — 2026-11-29
 
