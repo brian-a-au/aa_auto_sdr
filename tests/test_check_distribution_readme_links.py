@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import io
+import os
 import subprocess
 import sys
 import tarfile
@@ -174,6 +175,8 @@ def test_non_ascii_description_is_read_unchanged(tmp_path: Path) -> None:
         [sys.executable, str(SCRIPT), str(wheel), str(sdist)],
         capture_output=True,
         check=False,
+        # A Windows console encoding is not UTF-8. The release runs on Linux.
+        env={**os.environ, "PYTHONIOENCODING": "utf-8"},
     )
 
     assert result.returncode == 1
