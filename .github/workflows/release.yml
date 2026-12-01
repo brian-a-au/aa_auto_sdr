@@ -216,11 +216,18 @@ jobs:
 
   # Checks what was published, after the upload and the GitHub Release. A
   # failure here means the published files need a look; nothing is undone.
+  #
+  # Each wait has a bound, and the job timeout is above their sum. Every curl
+  # call stops after 30 seconds.
+  #   PyPI JSON:        20 tries x (30 s curl + 15 s pause) = 15 min at most
+  #   release download:  5 tries x (60 s download + 15 s pause) = 6.25 min
+  #   provenance:        2 files x 8 tries x (30 s + 15 s) = 12 min
+  #   sum: about 34 min, so the job timeout is 40 min.
   verify-release:
     needs: github-release
     if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')
     runs-on: ubuntu-latest
-    timeout-minutes: 20
+    timeout-minutes: 40
     permissions:
       contents: read
     env:
@@ -232,20 +239,26 @@ jobs:
           name: dist
           path: dist
 
-      # PyPI can take a short while to show a new version, so this asks again.
+      # PyPI can take a short while to list every file of a new version, so
+      # this asks again until all the built files are listed.
       - name: Verify PyPI digests equal the built files
         run: |
           set -euo pipefail
           version="${GITHUB_REF_NAME#v}"
-          for attempt in $(seq 1 30); do
-            if curl -fsS "https://pypi.org/pypi/$PACKAGE/$version/json" -o pypi.json; then
-              break
+          (cd dist/packages && ls -- *.whl *.tar.gz) | sort > built-names.txt
+          for attempt in $(seq 1 20); do
+            if curl -fsS --connect-timeout 10 --max-time 30 "https://pypi.org/pypi/$PACKAGE/$version/json" -o pypi.json; then
+              jq -r '.urls[].filename' pypi.json | sort > pypi-names.txt
+              if [ -z "$(comm -23 built-names.txt pypi-names.txt)" ]; then
+                break
+              fi
+              echo "PyPI does not list every built file yet (try $attempt)"
             fi
-            if [ "$attempt" = 30 ]; then
-              echo "::error::PyPI does not show $PACKAGE $version"
+            if [ "$attempt" = 20 ]; then
+              echo "::error::PyPI does not list every built file of $PACKAGE $version"
               exit 1
             fi
-            sleep 20
+            sleep 15
           done
           jq -r '.urls[] | "\(.digests.sha256)  \(.filename)"' pypi.json | sort > pypi-sums.txt
           sort dist/SHA256SUMS > built-sums.txt
@@ -261,7 +274,17 @@ jobs:
           GH_REPO: ${{ github.repository }}
         run: |
           set -euo pipefail
-          gh release download "$GITHUB_REF_NAME" --dir published
+          for attempt in $(seq 1 5); do
+            rm -rf published
+            if timeout 60 gh release download "$GITHUB_REF_NAME" --dir published; then
+              break
+            fi
+            if [ "$attempt" = 5 ]; then
+              echo "::error::Could not download the assets of the GitHub release $GITHUB_REF_NAME"
+              exit 1
+            fi
+            sleep 15
+          done
           (cd dist/packages && ls -- *.whl *.tar.gz; echo SHA256SUMS) | sort > want.txt
           (cd published && ls) | sort > got.txt
           if ! diff -u want.txt got.txt; then
@@ -279,15 +302,15 @@ jobs:
           version="${GITHUB_REF_NAME#v}"
           for file in dist/packages/*.whl dist/packages/*.tar.gz; do
             name="$(basename "$file")"
-            for attempt in $(seq 1 30); do
-              if curl -fsS "https://pypi.org/integrity/$PACKAGE/$version/$name/provenance" -o provenance.json; then
+            for attempt in $(seq 1 8); do
+              if curl -fsS --connect-timeout 10 --max-time 30 "https://pypi.org/integrity/$PACKAGE/$version/$name/provenance" -o provenance.json; then
                 break
               fi
-              if [ "$attempt" = 30 ]; then
+              if [ "$attempt" = 8 ]; then
                 echo "::error::PyPI has no provenance for $name"
                 exit 1
               fi
-              sleep 20
+              sleep 15
             done
             jq -e --arg repo "$GITHUB_REPOSITORY" \
               '[.attestation_bundles[].publisher | select(.kind == "GitHub" and .repository == $repo and .workflow == "release.yml")] | length > 0' \
