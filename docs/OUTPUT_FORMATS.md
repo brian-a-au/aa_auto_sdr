@@ -407,7 +407,7 @@ The model file is JSON, which is an accepted Ossie form. A YAML parser reads the
 | `converter_version` | The version of this tool |
 | `ossie_spec_version` | `0.3.0.dev0` |
 | `platform` | `aa` |
-| `rsid` | The report suite ID |
+| `instance_id` | The report suite ID |
 | `components` | One row for every dimension, metric, calculated metric and segment, with `component_id`, `kind`, `outcome` and `reason` |
 
 - `kind` is `dimension`, `metric`, `calculated_metric` or `segment`. Virtual report suites and classification datasets have no row, because the report has no kind for them.

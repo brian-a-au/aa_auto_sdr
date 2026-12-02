@@ -43,7 +43,7 @@ def test_top_level() -> None:
         "converter_version": __version__,
         "ossie_spec_version": "0.3.0.dev0",
         "platform": "aa",
-        "rsid": "demo.prod",
+        "instance_id": "demo.prod",
     }
 
 
