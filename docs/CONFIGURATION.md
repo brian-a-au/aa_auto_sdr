@@ -119,7 +119,7 @@ Add `--format json` to `--config-status` or `--show-config` for JSON on stdout. 
 
 When both `--profile` and `--config` are given, the JSON has the problem `profile_and_config_both_given` and the exit code is 2.
 
-A warning has a code too:
+A warning has a code too. `file_readable_by_others` is a code of the credentials standard. The other codes are this tool's own, which the standard allows:
 
 - `file_readable_by_others`. Other users of the computer can read a credential file.
 - `dotenv_unreadable`. The `.env` file cannot be read or is not UTF-8, so it was skipped.
@@ -319,7 +319,7 @@ uv pip install 'aa-auto-sdr[notion]'
 | `NOTION_REGISTRY_DATABASE_ID` | Optional. Database ID for the SDR Registry. When set, `--format notion` and `--push-to-notion` runs also upsert one row per RSID into the named Notion database after writing the detail page. Unset = byte-identical page-only behavior. The integration must also be invited to the database. The database should have a single data source; if more than one is found, the tool uses the first and logs a `notion_registry_multi_source` warning. |
 | `NOTION_REGISTRY_COMPANY` | Optional. Company name written to the `Company` column of the registry row. When set, the registry row key becomes `(Company, RSID)` instead of RSID alone — required when one registry database holds multiple Adobe Analytics organizations. Precedence: `--notion-company` flag → this env var → the resolved Adobe global company id (generate path only); the push path uses the flag or this env var only. Unset leaves the `Company` property blank and keeps RSID-only keying. |
 
-Credentials are env vars only — they are **not** stored in profile `config.json`. The Notion commands also read these variables from a `.env` file. For these variables the file is loaded into the environment. The search starts inside the installed `aa_auto_sdr` package and goes up through the parent folders. It does not start in the working folder. So it finds a `.env` only in a folder above the place where the package is installed, e.g. the top folder of a source checkout that holds the virtual environment. This happens after the Adobe credential lookup, so it does not change which Adobe credential a run uses. The Adobe credential lookup reads `.env` in the working folder only. So a single `.env` file can hold both the Adobe keys and the Notion keys when you run the tool from a folder that is also above the installed package, e.g. the top folder of a source checkout. The variable names do not overlap. See [`CLI_REFERENCE.md`](CLI_REFERENCE.md#notion-integration) for usage examples.
+Credentials are env vars only — they are **not** stored in profile `config.json`. The Notion commands also read these variables from `.env` in the working folder, when the environment variable is not set. The tool reads that file the same way as the Adobe credential lookup does. It does not search parent folders, it does not load the file into the environment, and it reads each value as written. Releases before 1.27.0 searched for `.env` from the folder of the installed package upward and loaded it into the environment. So one `.env` file in the folder you run the tool from can hold both the Adobe keys and the Notion keys. The variable names do not overlap. See [`CLI_REFERENCE.md`](CLI_REFERENCE.md#notion-integration) for usage examples.
 
 ## See also
 
