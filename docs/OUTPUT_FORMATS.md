@@ -413,6 +413,7 @@ The model file is JSON, which is an accepted Ossie form. A YAML parser reads the
 - `kind` is `dimension`, `metric`, `calculated_metric` or `segment`. Virtual report suites and classification datasets have no row, because the report has no kind for them.
 - `outcome` uses the Apache Ossie portability vocabulary. Every component in the model is `SURVIVED_VENDOR_ONLY`, because it keeps only its Adobe form. A component that has an ID and is left out is `DROPPED_DIAGNOSED`, so no component with an ID is dropped without a row.
 - The rows are ordered by kind, in the order above, and then by `component_id`. Each ID appears once for a kind.
+- Grade the report together with the `--format json` file of the same capture. The simplest way is to write the JSON file first and then write the Ossie files from it, with `--render-from <RSID>.json --format ossie`. Two separate live runs can differ, because a component can change between them. sdr-grader compares the two files by kind and ID. When one file holds a component that the other does not, sdr-grader does not assess the portability rules and says so in its report. This is not a pass.
 
 | `reason` | Meaning |
 |----------|---------|
