@@ -474,6 +474,9 @@ def _run_impl(
                     print(
                         f"  {output_dir / REGISTRY_FILENAME} (Notion page registry; pages are written to Notion, not disk)"
                     )
+                elif fmt == "ossie":
+                    print(f"  {output_dir / f'{canonical_rsid}.ossie.json'}")
+                    print(f"  {output_dir / f'{canonical_rsid}.ossie.portability.json'} (Ossie portability report)")
                 else:
                     ext = ext_map.get(fmt, fmt)
                     print(f"  {output_dir / f'{canonical_rsid}.{ext}'}")

@@ -29,7 +29,7 @@ Every flag and what it does. For onboarding, see [`QUICKSTART.md`](QUICKSTART.md
 
 | Flag | Applies to | Behavior |
 |----|----|----|
-| `--format FMT` | generate, discovery/inspection, diff, stats, inventory, snapshot listing, trending, watch, profile list | Each command has its own allowlist: generation formats and aliases; json/csv for list/inspect; console/json/markdown/pr-comment for diff; table/json for stats, snapshots, and profile list; table/json/csv for inventory; console/json/markdown for trending; json/notion for watch. |
+| `--format FMT` | generate, discovery/inspection, diff, stats, inventory, snapshot listing, trending, watch, profile list | Each command has its own allowlist: generation formats and aliases (including `ossie`, the two-file [Apache Ossie output](OUTPUT_FORMATS.md#apache-ossie-format), which is in no alias); json/csv for list/inspect; console/json/markdown/pr-comment for diff; table/json for stats, snapshots, and profile list; table/json/csv for inventory; console/json/markdown for trending; json/notion for watch. |
 | `--output PATH \| -` | list/inspect, diff, trending, single-SDR JSON pipe | File paths are used by list/inspect, diff, and trending. For single-SDR JSON stdout, use `--output -`; generation files go under `--output-dir` (default: cwd), and `--output PATH` does not choose their destination. |
 | `--output-dir DIR` | generate, batch, `--render-from` | Output directory for SDR file(s). Default: cwd. |
 | `--filter STR` | list/inspect | Case-insensitive substring on `name`. |
@@ -178,6 +178,9 @@ With `--output -` (or `--agent-mode`), errors go to stderr as the JSON error env
 ```bash
 # Re-render a saved JSON SDR as Markdown
 aa_auto_sdr --render-from ./reports/demo.prod.json --format markdown --output-dir ./reports
+
+# Write the Apache Ossie model and portability report from a saved capture
+aa_auto_sdr --render-from ./reports/demo.prod.json --format ossie --output-dir ./reports
 
 # Every local format from the latest snapshot in a profile's store
 aa_auto_sdr --render-from demo.prod@latest --profile prod --format all --output-dir ./reports

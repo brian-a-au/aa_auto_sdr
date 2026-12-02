@@ -40,6 +40,7 @@ A **Solution Design Reference** is the documentation that bridges your business 
 | | `--run-summary-json PATH` emits a structured JSON run summary for generation or batch runs, to a file or stdout |
 | | Continue-on-error across N report suites with summary banner |
 | | Five output formats: Excel, CSV, JSON, HTML, Markdown |
+| | Apache Ossie output: `--format ossie` writes a vendor-neutral semantic model of the report suite for AI agents and other tools, plus a portability report ([output formats](https://github.com/brian-a-au/aa_auto_sdr/blob/main/docs/OUTPUT_FORMATS.md#apache-ossie-format)) |
 | | Readable segment and calculated-metric summaries, plus a References appendix of what uses what ([output formats](https://github.com/brian-a-au/aa_auto_sdr/blob/main/docs/OUTPUT_FORMATS.md#definition-summaries-and-references)) |
 | | Four format aliases: `all`, `reports` (excel + markdown), `data` (csv + json), `ci` (json + markdown) |
 | | Multi-match name fan-out: a name matching N suites generates N SDRs |
@@ -305,6 +306,7 @@ Browse [`sample_outputs/`](https://github.com/brian-a-au/aa_auto_sdr/tree/main/s
 | All five formats | `aa_auto_sdr <RSID> --format all` |
 | Pipe JSON to jq | `aa_auto_sdr <RSID> --format json --output - \| jq '.report_suite'` |
 | Aliases (excel + markdown) | `aa_auto_sdr <RSID> --format reports` |
+| Apache Ossie semantic model + portability report | `aa_auto_sdr <RSID> --format ossie` |
 | Template-fill Excel ([download `.xlsx`](https://cdn.experienceleague.adobe.com/assets/Adobe-Enterprise-Docs/analytics-learn.en/main/help/implementation/implementation-basics/assets/aa_en_BRD_SDR_template.xlsx) · [tutorial](https://experienceleague.adobe.com/en/docs/analytics-learn/tutorials/implementation/implementation-basics/creating-and-maintaining-an-sdr)) | `aa_auto_sdr <RSID> --template ~/aa_en_BRD_SDR_template.xlsx` |
 | Notion publishing + optional registry database + maintenance modes ([setup guide](https://github.com/brian-a-au/aa_auto_sdr/blob/main/docs/NOTION_SETUP.md) · [command reference](https://github.com/brian-a-au/aa_auto_sdr/blob/main/docs/CLI_REFERENCE.md#notion-integration)) | `aa_auto_sdr <RSID> --format notion` |
 | **Discovery & Inspection** | |
@@ -487,7 +489,7 @@ aa_auto_sdr/
 │       │   ├── registry.py
 │       │   ├── error_envelope.py  # JSON envelope on stderr for pipe-path failures
 │       │   ├── _helpers.py
-│       │   ├── writers/       # excel.py, excel_template.py, csv.py, json.py, html.py, markdown.py, notion.py
+│       │   ├── writers/       # excel.py, excel_template.py, csv.py, json.py, html.py, markdown.py, notion.py, ossie.py
 │       │   └── diff_renderers/  # console.py, json.py, markdown.py, pr_comment.py, _filters.py
 │       ├── pipeline/          # run coordination
 │       │   ├── single.py      # single-RSID
@@ -496,6 +498,7 @@ aa_auto_sdr/
 │       ├── sdr/               # SDR assembly
 │       │   ├── builder.py     # pure: AaClient + RSID -> SdrDocument
 │       │   ├── document.py    # SdrDocument boundary type
+│       │   ├── ossie.py       # pure: SdrDocument -> Apache Ossie model + portability report
 │       │   └── rebuild.py     # pure: saved SDR JSON / snapshot dict -> SdrDocument (--render-from)
 │       └── snapshot/          # version control of SDR
 │           ├── store.py       # save/load + path convention

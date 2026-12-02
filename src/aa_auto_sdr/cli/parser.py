@@ -358,7 +358,7 @@ def build_parser() -> argparse.ArgumentParser:
         default=None,
         metavar="FMT",
         help=(
-            "Generate: excel|csv|json|html|markdown|all|reports|data|ci. "
+            "Generate: excel|csv|json|html|markdown|ossie|all|reports|data|ci. "
             "(--template auto-routes 'excel' to 'excel-template'.) "
             "List/inspect: json|csv (default = fixed-width table to stdout). "
             "Diff: console|json|markdown|pr-comment. "

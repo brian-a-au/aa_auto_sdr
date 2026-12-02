@@ -1,6 +1,6 @@
 # Output Formats
 
-`aa_auto_sdr` supports five core generation formats (excel, csv, json, html, markdown) plus the specialized `excel-template` and `notion` outputs, four aliases, and four diff-output formats. [`sample_outputs/`](../sample_outputs/) contains representative examples of the core generation formats and the console, JSON, and Markdown diff renderers; it does not include a template-filled workbook, Notion output, or the `pr-comment` diff renderer.
+`aa_auto_sdr` supports five core generation formats (excel, csv, json, html, markdown) plus the specialized `excel-template`, `notion` and `ossie` outputs, four aliases, and four diff-output formats. [`sample_outputs/`](../sample_outputs/) contains representative examples of the core generation formats and the console, JSON, and Markdown diff renderers; it does not include a template-filled workbook, Notion output, Apache Ossie output, or the `pr-comment` diff renderer.
 
 ## Base formats (generation)
 
@@ -13,6 +13,7 @@
 | `html` | `.html` | Single self-contained HTML file with inline CSS, no JavaScript. Coverage and Quality sections follow the header. | Sharing as a static report; PR/email attachments |
 | `markdown` | `.md` | Single GFM-flavored Markdown file: Coverage and Quality sections, the summary, one H2 per component type, then a References section | PR comments; wiki-friendly; readable in GitHub |
 | `notion` | `.notion` (nominal) | Publishes a Notion page; tracks RSID → page-id in `.notion_pages.json`. Requires `[notion]` extra plus `NOTION_TOKEN` / `NOTION_PARENT_PAGE_ID`. | Notion-based wikis; collaborative docs |
+| `ossie` | `.ossie.json` | Two files: an Apache Ossie semantic model (`<RSID>.ossie.json`) and a portability report (`<RSID>.ossie.portability.json`). See [Apache Ossie format](#apache-ossie-format). | AI agents and tools that read vendor-neutral business definitions |
 
 ## Coverage and quality in reports
 
@@ -352,6 +353,80 @@ Note a narrow gap: if a `--notion-force-new` create call fails after Notion crea
 
 `--notion-repair-database` compares the live registry database against the canonical schema and additively creates any missing properties. It never changes existing property types (type conflicts are printed and left untouched) and never deletes existing properties. Preview by default; `--yes` applies. Use this after adding `Company` support to an existing database: run `--notion-repair-database --yes` to add the `Company` column without touching the rest of the schema.
 
+## Apache Ossie format
+
+`--format ossie` writes the report suite as an [Apache Ossie](https://github.com/apache/ossie) semantic model, plus a portability report. Apache Ossie (incubating, formerly Open Semantic Interchange) is a vendor-neutral specification for semantic models. The specification is still changing, so the tool follows one pinned commit of it (`d168c31c3295a4b8d01e6061d6ad8b7ea8a99fcc`), at version `0.3.0.dev0`.
+
+The model is description only. An Adobe Analytics component has no SQL table here, so the model holds Adobe IDs and Adobe definitions, not SQL that can be run. Its value is one vendor-neutral set of business definitions for AI agents and other tools.
+
+```bash
+uv run aa_auto_sdr <RSID> --format ossie --output-dir /tmp/sdr
+uv run aa_auto_sdr --render-from ./reports/<RSID>.json --format ossie --output-dir /tmp/sdr
+```
+
+The format writes two files next to the other outputs, with the same base name:
+
+| File | Content |
+|------|---------|
+| `<RSID>.ossie.json` | The semantic model |
+| `<RSID>.ossie.portability.json` | The portability report |
+
+The model file is JSON, which is an accepted Ossie form. A YAML parser reads the JSON file as it is. YAML output may be added later.
+
+**Rules of the format:**
+
+- `ossie` is not part of `all`, `reports`, `data` or `ci`. Ask for it by name.
+- It works for generation, `--batch` and `--render-from`. `--render-from` needs no credentials.
+- `--output -` is rejected with exit 15, because the format writes two files. Use `--output-dir`.
+- The tool adds no runtime dependency for this format. It writes both files with the Python standard library.
+
+**What the model holds:**
+
+| Adobe | Ossie |
+|-------|-------|
+| Report suite | The model and its one dataset. `name` is an identifier form of the RSID, and `source` is the placeholder `adobe-analytics://<RSID>` |
+| Dimension | A dataset field, with the friendly name in `label` |
+| Metric | A dataset metric |
+| Calculated metric | A model metric. The expression is the Adobe definition as canonical JSON (sorted keys, no spaces), and the formula summary is in `ai_context.instructions` |
+| Segment | An entry under `segments` in the model-level `nonportable_extensions` data, because Ossie has no construct for a segment yet |
+| Virtual report suite, classification dataset | Entries under `virtual_report_suites` and `classification_datasets` in the model-level `nonportable_extensions` data |
+
+- **Names.** A component name is an identifier form of the Adobe ID, e.g., `variables/evar1` is named `evar1`. The name is in lower case, has only letters, digits and `_`, and has at most 128 characters. A name that would not start with a letter gets the prefix `c_`. Fields and dataset metrics share one set of names, and model metrics have their own. When two IDs give the same name, the first in ID order keeps it and the others get `_2`, `_3` and so on. The original Adobe ID is always in the extension data, under `id`.
+- **Expressions.** No expression has `sql`. Every expression is `nonportable_dialects` with the dialect `ADOBE_ANALYTICS`. It holds the Adobe component ID or, for a calculated metric, the Adobe definition.
+- **Synonyms.** `ai_context.synonyms` holds the friendly name and the Adobe ID. Nothing is invented.
+- **Adobe-only properties.** Every other property that the tool holds for a component is under `nonportable_extensions`, with the vendor name `ADOBE_ANALYTICS`. A property with no value is left out.
+- **The capture.** The model-level extension data holds `capture`, with the `captured_at` and `tool_version` of the capture. `--render-from` adds no render time, so a saved capture gives the same model bytes as the live run did.
+- **What the capture left out.** When a capture did not collect a component family, the model-level extension data lists the family under `not_included` with the reason `not_requested`. A family whose fetch was degraded is listed under `fetch_status`.
+
+**The portability report** is the `ossie_portability` input of the `ossie-portability` pack of sdr-grader (`--extra-input ossie_portability=<file>`). It has these keys and no others:
+
+| Key | Value |
+|-----|-------|
+| `protocol_version` | `1` |
+| `converter_name` | `aa-auto-sdr` |
+| `converter_version` | The version of this tool |
+| `ossie_spec_version` | `0.3.0.dev0` |
+| `platform` | `aa` |
+| `instance_id` | The report suite ID |
+| `components` | One row for every dimension, metric, calculated metric and segment, with `component_id`, `kind`, `outcome` and `reason` |
+
+- `kind` is `dimension`, `metric`, `calculated_metric` or `segment`. Virtual report suites and classification datasets have no row, because the report has no kind for them.
+- `outcome` uses the Apache Ossie portability vocabulary. Every component in the model is `SURVIVED_VENDOR_ONLY`, because it keeps only its Adobe form. A component that has an ID and is left out is `DROPPED_DIAGNOSED`, so no component with an ID is dropped without a row.
+- The rows are ordered by kind, in the order above, and then by `component_id`. Each ID appears once for a kind.
+- Grade the report together with the `--format json` file of the same capture. The simplest way is to write the JSON file first and then write the Ossie files from it, with `--render-from <RSID>.json --format ossie`. Two separate live runs can differ, because a component can change between them. sdr-grader compares the two files by kind and ID. When one file holds a component that the other does not, sdr-grader does not assess the portability rules and says so in its report. This is not a pass.
+
+| `reason` | Meaning |
+|----------|---------|
+| `adobe_expression_only` | The component is in the model with its Adobe ID or Adobe definition as the expression |
+| `no_ossie_construct` | A segment. It is in the model-level extension data |
+| `definition_unavailable` | A calculated metric with no definition. Its Adobe ID is the expression |
+| `repeated_id` | Two or more different components have this ID, so the component is left out. Generation and `--render-from` already prevent repeated IDs |
+| `id_used_by_dimension` | A metric has the ID of a dimension, so the metric is left out. IDs from Adobe Analytics carry a family prefix, so only hand-edited input can do this |
+
+A component with no ID at all cannot be named in the report, so it has no row. The tool counts such components under `rows_without_id` in the model-level extension data. Adobe Analytics does not return a component without an ID, so only hand-edited input can do this.
+
+**Same input, same bytes.** Both files have sorted keys, 2-space indents and UTF-8 text, and they end with one newline. The only time in them is the capture time of the input. NaN and Infinity are never written.
+
 ## Format aliases
 
 Generate multiple formats at once:
@@ -368,6 +443,8 @@ uv run aa_auto_sdr <RSID> --format all       # all five
 uv run aa_auto_sdr <RSID> --format reports   # excel + markdown
 uv run aa_auto_sdr <RSID> --format ci        # json + markdown
 ```
+
+The `notion` and `ossie` formats are in no alias. Ask for each by name.
 
 ## Output destinations
 
@@ -392,7 +469,7 @@ uv run aa_auto_sdr <RSID> --format json --output - | python -c "..."
 ```
 
 **Restrictions:**
-- Only `--format json` is accepted with `--output -`. Other formats (csv, excel, html, markdown, aliases) are rejected with exit 15 (`format 'X' cannot be piped to stdout; use --output-dir <DIR> instead`).
+- Only `--format json` is accepted with `--output -`. Other formats (csv, excel, html, markdown, ossie, aliases) are rejected with exit 15 (`format 'X' cannot be piped to stdout; use --output-dir <DIR> instead`).
 - `--output -` combined with `--batch` is rejected with exit 15 (multiple SDRs cannot share a single stream — use `--output-dir`).
 - `--quality-report` cannot be combined with `--output -` (exit 15). The quality report is a file artifact, so use normal file-output mode and `--output-dir` instead.
 
@@ -403,6 +480,7 @@ uv run aa_auto_sdr <RSID> --format json --output - | python -c "..."
 Component content is identical to what generation wrote for the same capture. The capture's `captured_at`, `tool_version`, coverage states, and quality status are kept. An input that does not record its scope keeps `unknown_scope` coverage. The render step is added on top:
 
 - **JSON**: two extra top-level keys, `rendered_at` (ISO-8601 with offset) and `rendered_by_tool_version`. A live capture's JSON never has them.
+- **Ossie**: nothing is added. The model holds the capture time only, so the model file is the same bytes as the one the live run wrote. The report names the tool version that wrote it (`converter_version`), so it differs only when a newer tool version renders the capture.
 - **Excel, CSV, Markdown, HTML**: the summary gains `Rendered at` and `Rendered by tool version` rows, and the Markdown and HTML headers add one line, "Rendered at … by tool version … from a capture taken at … by tool version …".
 
 ```bash

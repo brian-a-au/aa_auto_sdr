@@ -74,6 +74,7 @@ Supports `--filter`, `--exclude`, `--sort`, `--limit`.
 | `json`       | JSON file, with a top-level `coverage` object: `families: [{family, state, count, detail}]` and `quality: {state, detail, issue_count, severity_counts, gate}` |
 | `html`       | HTML report                           |
 | `markdown`   | Markdown file                         |
+| `ossie`      | Two files: `<RSID>.ossie.json` (Apache Ossie semantic model, description only, no SQL) and `<RSID>.ossie.portability.json` (portability report, the `ossie_portability` input of sdr-grader). In no alias. Not valid with `--output -` (exit 15). Works with `--batch` and `--render-from`. See [`docs/OUTPUT_FORMATS.md`](docs/OUTPUT_FORMATS.md#apache-ossie-format). |
 | `all`        | All five file formats                 |
 | `reports`    | Alias: excel + markdown               |
 | `data`       | Alias: csv + json                     |
