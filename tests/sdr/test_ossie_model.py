@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import dataclasses
 import json
-from datetime import UTC, datetime
+from datetime import UTC, date, datetime
 from typing import Any
 
 from aa_auto_sdr.sdr.document import RenderProvenance
@@ -207,12 +207,12 @@ def test_input_order_does_not_change_the_model() -> None:
 
 
 def test_nan_and_non_json_values_in_extension_data() -> None:
-    extra = {"score": float("nan"), "inf": float("inf"), "when": datetime(2026, 1, 1)}
+    extra = {"score": float("nan"), "inf": float("inf"), "when": date(2026, 1, 1)}
     model = _model(dimensions=[docs.dimension("variables/evar1", "Campaign", extra=extra)])
     assert _data(model["datasets"][0]["fields"][0])["extra"] == {
         "score": None,
         "inf": None,
-        "when": "2026-01-01 00:00:00",
+        "when": "2026-01-01",
     }
     json.dumps(model, allow_nan=False)
 

@@ -40,6 +40,26 @@ _MODEL_INSTRUCTIONS = (
 )
 _NOT_REQUESTED = "not_requested"
 
+# The portability report is the `ossie_portability` input of sdr-grader.
+PORTABILITY_PROTOCOL_VERSION = 1
+CONVERTER_NAME = "aa-auto-sdr"
+PLATFORM = "aa"
+
+# Outcomes come from the Apache Ossie portability vocabulary (apache/ossie
+# `compliance/portability/manifest.yaml`). A description-only model uses two
+# of them: a component in the model keeps only its Adobe form, and a component
+# left out is always reported with a reason.
+OUTCOME_SURVIVED_VENDOR_ONLY = "SURVIVED_VENDOR_ONLY"
+OUTCOME_DROPPED_DIAGNOSED = "DROPPED_DIAGNOSED"
+
+REASON_ADOBE_EXPRESSION = "adobe_expression_only"
+REASON_NO_CONSTRUCT = "no_ossie_construct"
+REASON_NO_DEFINITION = "definition_unavailable"
+REASON_REPEATED_ID = "repeated_id"
+
+# Report order of the kinds. Rows of one kind are in component ID order.
+_KIND_ORDER = ("dimension", "metric", "calculated_metric", "segment")
+
 MAX_NAME_LENGTH = 128
 _FALLBACK = "component"
 _NON_LETTER_PREFIX = "c_"
@@ -277,6 +297,37 @@ def _by_id(items: Iterable[Any]) -> list[Any]:
     return sorted(items, key=lambda item: item.id)
 
 
+def _index(items: Iterable[Any]) -> tuple[list[Any], list[str], int]:
+    """Sort one family's components into `(usable, repeated, without_id)`.
+
+    * `usable` holds one component per ID, in ID order. Components that repeat
+      an ID with the same content count as one.
+    * `repeated` lists each ID that two or more different components share. It
+      is not possible to say which one is right, so none of them is used.
+    * `without_id` counts the components with a blank ID. Such a component
+      cannot be named in the model or in the report.
+
+    The result does not depend on the order of the components.
+    """
+    groups: dict[str, list[Any]] = {}
+    without_id = 0
+    for item in items:
+        if not _text(item.id):
+            without_id += 1
+            continue
+        groups.setdefault(item.id, []).append(item)
+
+    usable: list[Any] = []
+    repeated: list[str] = []
+    for component_id in sorted(groups):
+        group = groups[component_id]
+        if len({canonical_json(asdict(item)) for item in group}) == 1:
+            usable.append(group[0])
+        else:
+            repeated.append(component_id)
+    return usable, repeated, without_id
+
+
 def build_ossie(doc: SdrDocument) -> tuple[dict[str, Any], dict[str, Any]]:
     """Build the Ossie model and the portability report for one report suite.
 
@@ -293,14 +344,41 @@ def build_ossie(doc: SdrDocument) -> tuple[dict[str, Any], dict[str, Any]]:
     model_name = slugify(rsid)
 
     scope = doc.collected_components
+    present = {
+        "dimensions": doc.dimensions,
+        "metrics": doc.metrics,
+        "calculated_metrics": doc.calculated_metrics,
+        "segments": doc.segments,
+        "virtual_report_suites": doc.virtual_report_suites,
+        "classifications": doc.classifications,
+    }
 
     def collected(family: str) -> bool:
-        return scope is None or family in scope
+        # A family that holds components is in the model whatever the scope
+        # says, so a component of the input is never left out without a row.
+        return scope is None or family in scope or bool(present[family])
 
-    dimensions = _by_id(doc.dimensions)
-    metrics = _by_id(doc.metrics)
-    calculated_metrics = _by_id(doc.calculated_metrics)
-    segments = _by_id(doc.segments)
+    dimensions, repeated_dimensions, dimensions_without_id = _index(doc.dimensions)
+    metrics, repeated_metrics, metrics_without_id = _index(doc.metrics)
+    calculated_metrics, repeated_calculated, calculated_without_id = _index(doc.calculated_metrics)
+    segments, repeated_segments, segments_without_id = _index(doc.segments)
+
+    rows: list[tuple[str, str, str, str]] = []
+    for kind, usable, repeated in (
+        ("dimension", dimensions, repeated_dimensions),
+        ("metric", metrics, repeated_metrics),
+        ("segment", segments, repeated_segments),
+    ):
+        reason = REASON_NO_CONSTRUCT if kind == "segment" else REASON_ADOBE_EXPRESSION
+        rows.extend((kind, item.id, OUTCOME_SURVIVED_VENDOR_ONLY, reason) for item in usable)
+        rows.extend((kind, component_id, OUTCOME_DROPPED_DIAGNOSED, REASON_REPEATED_ID) for component_id in repeated)
+    for item in calculated_metrics:
+        reason = REASON_ADOBE_EXPRESSION if _definition(item.definition) else REASON_NO_DEFINITION
+        rows.append(("calculated_metric", item.id, OUTCOME_SURVIVED_VENDOR_ONLY, reason))
+    rows.extend(
+        ("calculated_metric", component_id, OUTCOME_DROPPED_DIAGNOSED, REASON_REPEATED_ID)
+        for component_id in repeated_calculated
+    )
 
     # A dataset's fields and metrics share one name space. Model metrics have their own.
     dataset_names = assign_names([*(d.id for d in dimensions), *(m.id for m in metrics)])
@@ -335,6 +413,19 @@ def build_ossie(doc: SdrDocument) -> tuple[dict[str, Any], dict[str, Any]]:
     not_included = {family: _NOT_REQUESTED for family in COMPONENT_FAMILIES if not collected(family)}
     if not_included:
         model_data["not_included"] = not_included
+    rows_without_id = {
+        family: count
+        for family, count in (
+            ("dimensions", dimensions_without_id),
+            ("metrics", metrics_without_id),
+            ("calculated_metrics", calculated_without_id),
+            ("segments", segments_without_id),
+        )
+        if count
+    }
+    if rows_without_id:
+        # A component with no ID cannot be named, so the report has no row for it.
+        model_data["rows_without_id"] = rows_without_id
     fetch_status = {
         family: _without_empty({"status": meta.status, "expansion_level": meta.expansion_level})
         for family, meta in doc.fetch_status.items()
@@ -353,5 +444,19 @@ def build_ossie(doc: SdrDocument) -> tuple[dict[str, Any], dict[str, Any]]:
         ]
     model["nonportable_extensions"] = _extension(model_data)
 
-    report: dict[str, Any] = {}
-    return _strict(model), report
+    # Lazy: the version module is tiny, but nothing else here needs it.
+    from aa_auto_sdr.core.version import __version__
+
+    report: dict[str, Any] = {
+        "protocol_version": PORTABILITY_PROTOCOL_VERSION,
+        "converter_name": CONVERTER_NAME,
+        "converter_version": __version__,
+        "ossie_spec_version": OSSIE_SPEC_VERSION,
+        "platform": PLATFORM,
+        "rsid": rsid,
+        "components": [
+            {"component_id": component_id, "kind": kind, "outcome": outcome, "reason": reason}
+            for kind, component_id, outcome, reason in sorted(rows, key=lambda r: (_KIND_ORDER.index(r[0]), r[1]))
+        ],
+    }
+    return _strict(model), _strict(report)
