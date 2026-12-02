@@ -56,6 +56,7 @@ REASON_ADOBE_EXPRESSION = "adobe_expression_only"
 REASON_NO_CONSTRUCT = "no_ossie_construct"
 REASON_NO_DEFINITION = "definition_unavailable"
 REASON_REPEATED_ID = "repeated_id"
+REASON_ID_USED_BY_DIMENSION = "id_used_by_dimension"
 
 # Report order of the kinds. Rows of one kind are in component ID order.
 _KIND_ORDER = ("dimension", "metric", "calculated_metric", "segment")
@@ -364,6 +365,16 @@ def build_ossie(doc: SdrDocument) -> tuple[dict[str, Any], dict[str, Any]]:
     segments, repeated_segments, segments_without_id = _index(doc.segments)
 
     rows: list[tuple[str, str, str, str]] = []
+    # A dataset's fields and metrics share one name space, and an ID names one
+    # component there. Live IDs carry a family prefix, so only hand-edited
+    # input can give a metric the ID of a dimension. The metric is left out.
+    dimension_ids = {*(d.id for d in dimensions), *repeated_dimensions}
+    rows.extend(
+        ("metric", m.id, OUTCOME_DROPPED_DIAGNOSED, REASON_ID_USED_BY_DIMENSION)
+        for m in metrics
+        if m.id in dimension_ids
+    )
+    metrics = [m for m in metrics if m.id not in dimension_ids]
     for kind, usable, repeated in (
         ("dimension", dimensions, repeated_dimensions),
         ("metric", metrics, repeated_metrics),

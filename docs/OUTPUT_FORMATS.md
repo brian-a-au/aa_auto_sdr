@@ -395,7 +395,7 @@ The model file is JSON, which is an accepted Ossie form. A YAML parser reads the
 - **Expressions.** No expression has `sql`. Every expression is `nonportable_dialects` with the dialect `ADOBE_ANALYTICS`. It holds the Adobe component ID or, for a calculated metric, the Adobe definition.
 - **Synonyms.** `ai_context.synonyms` holds the friendly name and the Adobe ID. Nothing is invented.
 - **Adobe-only properties.** Every other property that the tool holds for a component is under `nonportable_extensions`, with the vendor name `ADOBE_ANALYTICS`. A property with no value is left out.
-- **The capture.** The model-level extension data holds `capture`, with the `captured_at` and `tool_version` of the capture. `--render-from` adds no render time, so a saved capture gives the same bytes as the live run did.
+- **The capture.** The model-level extension data holds `capture`, with the `captured_at` and `tool_version` of the capture. `--render-from` adds no render time, so a saved capture gives the same model bytes as the live run did.
 - **What the capture left out.** When a capture did not collect a component family, the model-level extension data lists the family under `not_included` with the reason `not_requested`. A family whose fetch was degraded is listed under `fetch_status`.
 
 **The portability report** is the `ossie_portability` input of the `ossie-portability` pack of sdr-grader (`--extra-input ossie_portability=<file>`). It has these keys and no others:
@@ -411,8 +411,8 @@ The model file is JSON, which is an accepted Ossie form. A YAML parser reads the
 | `components` | One row for every dimension, metric, calculated metric and segment, with `component_id`, `kind`, `outcome` and `reason` |
 
 - `kind` is `dimension`, `metric`, `calculated_metric` or `segment`. Virtual report suites and classification datasets have no row, because the report has no kind for them.
-- `outcome` uses the Apache Ossie portability vocabulary. Every component in the model is `SURVIVED_VENDOR_ONLY`, because it keeps only its Adobe form. A component that is left out is `DROPPED_DIAGNOSED`. The tool never drops a component without a row.
-- The rows are ordered by kind, in the order above, and then by `component_id`. Each ID appears once.
+- `outcome` uses the Apache Ossie portability vocabulary. Every component in the model is `SURVIVED_VENDOR_ONLY`, because it keeps only its Adobe form. A component that has an ID and is left out is `DROPPED_DIAGNOSED`, so no component with an ID is dropped without a row.
+- The rows are ordered by kind, in the order above, and then by `component_id`. Each ID appears once for a kind.
 
 | `reason` | Meaning |
 |----------|---------|
@@ -420,8 +420,9 @@ The model file is JSON, which is an accepted Ossie form. A YAML parser reads the
 | `no_ossie_construct` | A segment. It is in the model-level extension data |
 | `definition_unavailable` | A calculated metric with no definition. Its Adobe ID is the expression |
 | `repeated_id` | Two or more different components have this ID, so the component is left out. Generation and `--render-from` already prevent repeated IDs |
+| `id_used_by_dimension` | A metric has the ID of a dimension, so the metric is left out. IDs from Adobe Analytics carry a family prefix, so only hand-edited input can do this |
 
-A component with no ID at all cannot be named in the report. The tool counts such components under `rows_without_id` in the model-level extension data.
+A component with no ID at all cannot be named in the report, so it has no row. The tool counts such components under `rows_without_id` in the model-level extension data. Adobe Analytics does not return a component without an ID, so only hand-edited input can do this.
 
 **Same input, same bytes.** Both files have sorted keys, 2-space indents and UTF-8 text, and they end with one newline. The only time in them is the capture time of the input. NaN and Infinity are never written.
 
@@ -478,7 +479,7 @@ uv run aa_auto_sdr <RSID> --format json --output - | python -c "..."
 Component content is identical to what generation wrote for the same capture. The capture's `captured_at`, `tool_version`, coverage states, and quality status are kept. An input that does not record its scope keeps `unknown_scope` coverage. The render step is added on top:
 
 - **JSON**: two extra top-level keys, `rendered_at` (ISO-8601 with offset) and `rendered_by_tool_version`. A live capture's JSON never has them.
-- **Ossie**: nothing is added. The model holds the capture time only, so the files are the same bytes as the ones the live run wrote.
+- **Ossie**: nothing is added. The model holds the capture time only, so the model file is the same bytes as the one the live run wrote. The report names the tool version that wrote it (`converter_version`), so it differs only when a newer tool version renders the capture.
 - **Excel, CSV, Markdown, HTML**: the summary gains `Rendered at` and `Rendered by tool version` rows, and the Markdown and HTML headers add one line, "Rendered at … by tool version … from a capture taken at … by tool version …".
 
 ```bash

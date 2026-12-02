@@ -141,3 +141,26 @@ def test_components_present_in_an_uncollected_family_are_still_reported() -> Non
 
 def test_report_has_no_timestamp() -> None:
     assert "2026" not in json.dumps(build_ossie(docs.doc())[1])
+
+
+def test_metric_with_the_id_of_a_dimension_is_dropped_with_a_row() -> None:
+    # Live IDs carry a family prefix, so this needs hand-edited input. Fields
+    # and dataset metrics share one name space, and one ID names one component.
+    doc = docs.doc(dimensions=[docs.dimension("shared", "As dimension")], metrics=[docs.metric("shared", "As metric")])
+    model, report = build_ossie(doc)
+    dataset = model["datasets"][0]
+    assert [field["name"] for field in dataset["fields"]] == ["shared"]
+    assert dataset["metrics"] == []
+    assert _survived("shared", "dimension") in report["components"]
+    assert _row("shared", "metric", "DROPPED_DIAGNOSED", "id_used_by_dimension") in report["components"]
+    _assert_each_component_once(doc, report)
+
+
+def test_metric_with_the_id_of_a_repeated_dimension_is_dropped_too() -> None:
+    doc = docs.doc(
+        dimensions=[docs.dimension("shared", "One"), docs.dimension("shared", "Two")],
+        metrics=[docs.metric("shared", "As metric")],
+    )
+    _, report = build_ossie(doc)
+    assert _row("shared", "dimension", "DROPPED_DIAGNOSED", "repeated_id") in report["components"]
+    assert _row("shared", "metric", "DROPPED_DIAGNOSED", "id_used_by_dimension") in report["components"]
