@@ -127,7 +127,7 @@ def prune_run(
             exit_code = ExitCode.CONFIG.value
             return exit_code
         try:
-            snap_dir = snapshot_dir or profiles.snapshot_dir(profile, write=True)
+            snap_dir = snapshot_dir or profiles.snapshot_dir(profile)
         except ConfigError as exc:
             print(f"error: {exc}", flush=True, file=sys.stderr)
             exit_code = ExitCode.CONFIG.value

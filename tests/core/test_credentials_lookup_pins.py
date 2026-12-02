@@ -1,9 +1,12 @@
 """Pins which source wins the credential lookup.
 
-These tests were written against the lookup as it was before the credentials
-standard work, and they passed unchanged after it. They use only the public
-`resolve()` call, so they hold the result steady across a rewrite of the code
-behind it. Each case checks the winning source and the credential it gave.
+These tests use only the public `resolve()` call, so they hold the result
+steady across a rewrite of the code behind it. Each case checks the winning
+source and the credential it gave, or the error.
+
+The tests on a partial source changed when the tool applied Level 3 of the
+credentials standard. Before that, a source with some of the four fields was
+skipped. Now it is an error, and the lookup does not go on.
 """
 
 from __future__ import annotations
@@ -148,44 +151,67 @@ def test_config_alone(world: World) -> None:
     assert world.winner() == ("config.json", A)
 
 
+def _partial(world: World) -> ConfigError:
+    with pytest.raises(ConfigError) as caught:
+        world.resolve()
+    assert caught.value.code == "partial_source"
+    return caught.value
+
+
 @pytest.mark.parametrize("missing", ["org_id", "client_id", "secret", "scopes"])
-def test_partial_environment_is_skipped_for_dotenv(world: World, missing: str) -> None:
+def test_partial_environment_is_an_error_with_a_complete_dotenv_below(world: World, missing: str) -> None:
     world.env(_without(A, missing))
     world.dotenv(B)
     world.config(C)
-    assert world.winner() == (".env", B)
+    error = _partial(world)
+    assert error.missing == (missing,)
+    assert f"The environment variables set some credential fields and not {missing.upper()}." in str(error)
 
 
 @pytest.mark.parametrize("missing", ["org_id", "client_id", "secret", "scopes"])
-def test_partial_environment_is_skipped_for_config(world: World, missing: str) -> None:
+def test_partial_environment_is_an_error_with_a_complete_config_below(world: World, missing: str) -> None:
     world.env(_without(A, missing))
     world.config(B)
-    assert world.winner() == ("config.json", B)
+    assert _partial(world).missing == (missing,)
 
 
-def test_partial_environment_and_partial_dotenv_are_skipped_for_config(world: World) -> None:
+def test_the_first_partial_source_is_the_one_in_the_error(world: World) -> None:
     world.env(_without(A, "secret", "scopes"))
     world.dotenv(_without(B, "org_id"))
     world.config(C)
-    assert world.winner() == ("config.json", C)
+    assert _partial(world).missing == ("secret", "scopes")
+
+
+def test_partial_dotenv_is_an_error_with_a_complete_config_below(world: World) -> None:
+    world.dotenv(_without(B, "org_id"))
+    world.config(C)
+    error = _partial(world)
+    assert error.missing == ("org_id",)
+    assert "The .env file set some credential fields and not ORG_ID." in str(error)
 
 
 def test_fields_are_never_mixed_between_sources(world: World) -> None:
     # Together the two partial sources hold all four fields. Neither is used.
     world.env(_without(A, "secret", "scopes"))
     world.dotenv(_without(B, "org_id", "client_id"))
-    with pytest.raises(ConfigError, match="No credentials found"):
-        world.resolve()
+    assert _partial(world).missing == ("secret", "scopes")
 
 
 def test_blank_environment_variable_counts_as_missing(world: World) -> None:
     world.env({**A, "secret": "   "})
     world.config(B)
-    assert world.winner() == ("config.json", B)
+    assert _partial(world).missing == ("secret",)
 
 
 def test_blank_dotenv_value_counts_as_missing(world: World) -> None:
     world.dotenv({**A, "scopes": ""})
+    world.config(B)
+    assert _partial(world).missing == ("scopes",)
+
+
+def test_a_source_with_none_of_the_four_fields_is_passed_over(world: World) -> None:
+    world.setenv("OTHER_SETTING", "1")
+    (world.work / ".env").write_text("OTHER_SETTING=1\n")
     world.config(B)
     assert world.winner() == ("config.json", B)
 
@@ -215,8 +241,9 @@ def test_nothing_set_is_an_error(world: World) -> None:
 
 def test_partial_config_alone_is_an_error(world: World) -> None:
     world.config(_without(A, "scopes"))
-    with pytest.raises(ConfigError, match="No credentials found"):
-        world.resolve()
+    error = _partial(world)
+    assert error.missing == ("scopes",)
+    assert "The config.json file set some credential fields and not scopes." in str(error)
 
 
 def test_missing_flag_profile_is_an_error_with_no_fall_back(world: World) -> None:
@@ -265,7 +292,6 @@ def test_damaged_config_does_not_matter_when_dotenv_wins(world: World) -> None:
 
 
 def test_damaged_config_is_an_error_when_nothing_outranks_it(world: World) -> None:
-    world.env(_without(A, "secret"))
     (world.work / "config.json").write_text("{not json")
     with pytest.raises(ConfigError, match=r"config\.json"):
         world.resolve()

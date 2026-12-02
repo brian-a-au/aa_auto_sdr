@@ -10,7 +10,7 @@ import argparse
 from pathlib import Path
 
 
-def resolve_snapshot_dir(ns: argparse.Namespace, *, write: bool = False) -> Path:
+def resolve_snapshot_dir(ns: argparse.Namespace) -> Path:
     """Pick the snapshot directory: --snapshot-dir > active profile > 'default' profile.
 
     Precedence:
@@ -21,12 +21,11 @@ def resolve_snapshot_dir(ns: argparse.Namespace, *, write: bool = False) -> Path
     The fallback to a `"default"` profile means `--git-commit` without
     `--profile` resolves to a valid snapshot dir instead of erroring out.
 
-    Pass `write=True` when the caller writes into the folder, so that a
-    profile folder with a name that breaks the name rule is refused.
+    A profile name that breaks the name rule raises ConfigError.
     """
     explicit = getattr(ns, "snapshot_dir", None)
     if explicit:
         return Path(explicit)
     from aa_auto_sdr.core import profiles
 
-    return profiles.snapshot_dir(getattr(ns, "profile", None) or "default", write=write)
+    return profiles.snapshot_dir(getattr(ns, "profile", None) or "default")

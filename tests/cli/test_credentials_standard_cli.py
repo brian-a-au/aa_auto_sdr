@@ -228,20 +228,17 @@ def test_another_format_value_keeps_the_text_output(home: Path, capsys: pytest.C
     assert out.startswith("source:    config.json\n")
 
 
-def test_config_status_text_names_the_partial_source_and_the_file(
+def test_config_status_text_names_the_partial_source_and_matches_nothing(
     home: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:
     monkeypatch.setenv("CLIENT_ID", B["client_id"])
-    path = _write(home / "config.json", A)
+    _write(home / "config.json", A)
     code, out, err = _cli(["--config-status"], capsys)
-    assert code == ExitCode.OK.value
+    assert code == ExitCode.CONFIG.value
     assert "  2. env vars                      ⊘ skipped (partial, missing: org_id, secret, scopes)" in out
-    assert "  4. config.json (cwd)             ✓ MATCHED" in out
-    assert f"  source:    config.json ({path})" in out
-    assert "  secret:    ****" in out
-    assert err.startswith(
-        "notice: The environment variables set some credential fields and not ORG_ID, SECRET, SCOPES,"
-    )
+    assert "MATCHED" not in out
+    assert "The environment variables set some credential fields and not ORG_ID, SECRET, SCOPES." in err
+    assert "notice:" not in err
     assert A["secret"] not in out + err
 
 
@@ -255,7 +252,7 @@ def test_config_status_json_failure_keeps_the_exit_code(home: Path, capsys: pyte
     assert report["problems"][0]["missing"] == ["client_id", "secret", "scopes"]
     assert report["sources"][0]["skipped"] == "partial"
     assert report["notices"] == []
-    assert "resolution failed: No credentials found." in err
+    assert "resolution failed: The config.json file set some credential fields and not" in err
 
 
 @posix_only
@@ -621,18 +618,17 @@ def test_snapshot_dir_refuses_an_invalid_name(home: Path, name: str) -> None:
             call()
 
 
-def test_snapshot_folder_under_an_old_style_name_still_works_with_one_warning(
+def test_snapshot_folder_under_an_old_style_name_is_refused(
     home: Path, tmp_path: Path, capsys: pytest.CaptureFixture[str]
 ) -> None:
-    from aa_auto_sdr.core import profiles
-
     store = tmp_path / "home" / ".aa" / "orgs" / "my store" / "snapshots"
     store.mkdir(parents=True)
-    code, _, err = _cli(["--list-snapshots", "--profile", "my store"], capsys)
-    assert code == ExitCode.OK.value
+    code, out, err = _cli(["--list-snapshots", "--profile", "my store"], capsys)
+    assert code == ExitCode.CONFIG.value
+    assert out == ""
     assert err.count("\n") == 1
-    assert err.startswith("warning: profile name 'my store' breaks the profile name rule")
-    assert profiles.snapshot_dir("my store") == store
+    assert err.startswith("error: invalid profile name 'my store': ")
+    assert "To rename it, run: " in err
 
 
 def test_valid_profile_name_with_no_folder_is_accepted_for_snapshots(
@@ -789,16 +785,17 @@ def test_config_path_is_cleared_when_the_run_ends(
     assert credentials.resolve(profile="prod").source == "profile:prod"
 
 
-def test_config_check_json_holds_the_warning_about_an_old_style_name(
+def test_config_check_json_reports_an_old_style_name_as_a_problem(
     home: Path, tmp_path: Path, capsys: pytest.CaptureFixture[str]
 ) -> None:
     _profile(tmp_path, "my profile", A)
-    code, out, err = _cli(["--config-status", "--format", "json", "--profile", "my profile"], capsys)
-    assert code == ExitCode.OK.value
-    warnings = json.loads(out)["warnings"]
-    assert len(warnings) == 1
-    assert warnings[0]["message"].startswith("profile name 'my profile' breaks the profile name rule")
-    assert err.count("warning: profile name 'my profile'") == 1
+    code, out, _ = _cli(["--config-status", "--format", "json", "--profile", "my profile"], capsys)
+    assert code == ExitCode.CONFIG.value
+    report = json.loads(out)
+    assert report["ok"] is False
+    assert report["warnings"] == []
+    assert [p["code"] for p in report["problems"]] == ["invalid_profile_name"]
+    assert "To rename it, run: " in report["problems"][0]["message"]
 
 
 def test_config_check_lists_the_profile_variable_below_a_config_file(
@@ -997,7 +994,7 @@ def test_every_client_reads_the_status_of_discovery(monkeypatch: pytest.MonkeyPa
     login.getCompanyId.assert_not_called()
 
 
-def test_config_check_lists_the_dotenv_value_replaced_notice(
+def test_config_check_shows_a_dotenv_value_as_written_with_a_warning(
     home: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:
     (home / ".env").write_text(
@@ -1009,13 +1006,14 @@ def test_config_check_lists_the_dotenv_value_replaced_notice(
     code, out, err = _cli(["--config-status", "--format", "json"], capsys)
     report = json.loads(out)
     assert code == ExitCode.OK.value
-    assert report["credential"]["scopes"] == A["scopes"]
-    assert [n["code"] for n in report["notices"]] == ["dotenv_value_replaced"]
-    assert f"notice: {report['notices'][0]['message']}\n" in err
-    notices.reset()  # a notice is printed once per process
+    assert report["credential"]["scopes"] == "openid,AdobeID,${EXTRA_SCOPE}"
+    assert report["notices"] == []
+    assert [w["code"] for w in report["warnings"]] == ["dotenv_value_read_as_written"]
+    assert f"warning: {report['warnings'][0]['message']}\n" in err
+    notices.reset()  # a warning is printed once per process
     code, out, err = _cli(["--config-status"], capsys)
     assert code == ExitCode.OK.value
-    assert "notice: The .env file sets SCOPES with ${NAME}" in err
+    assert "warning: The .env file sets SCOPES with ${NAME} in the value." in err
 
 
 # --- a credential file that the lookup cannot use (code file_unreadable) ----

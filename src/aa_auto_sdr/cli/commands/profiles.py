@@ -293,7 +293,7 @@ def import_run(
     exit_code = ExitCode.GENERIC.value
     try:
         try:
-            profiles.check_profile_name(name, base=base, write=True)
+            profiles.check_profile_name(name, base=base)
         except ConfigError as exc:
             print(f"error: {exc}", flush=True, file=sys.stderr)
             exit_code = ExitCode.CONFIG.value

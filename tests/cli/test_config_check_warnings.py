@@ -64,16 +64,18 @@ def _dotenv_not_utf8(work: Path, monkeypatch: pytest.MonkeyPatch) -> list[str]:
     return []
 
 
-def _old_profile_name(work: Path, monkeypatch: pytest.MonkeyPatch) -> list[str]:
-    _write(Path(os.environ["HOME"]) / ".aa" / "orgs" / "old name" / "config.json", A)
-    return ["--profile", "old name"]
+def _dotenv_lower_case_name(work: Path, monkeypatch: pytest.MonkeyPatch) -> list[str]:
+    lines = [f"{name.upper()}={value}" for name, value in A.items()]
+    (work / ".env").write_text("\n".join([*lines, "secret=other"]) + "\n", encoding="utf-8")
+    (work / ".env").chmod(0o600)
+    return []
 
 
-def _old_profile_name_in_variable(work: Path, monkeypatch: pytest.MonkeyPatch) -> list[str]:
-    # The AA_PROFILE profile is listed below a --config file that won, with its warning.
-    _write(Path(os.environ["HOME"]) / ".aa" / "orgs" / "old name" / "config.json", A)
-    monkeypatch.setenv("AA_PROFILE", "old name")
-    return ["--config", str(_write(work.parent / "cred.json", A))]
+def _dotenv_dollar_value(work: Path, monkeypatch: pytest.MonkeyPatch) -> list[str]:
+    lines = [f"{name.upper()}={value}" for name, value in {**A, "scopes": "openid,${EXTRA}"}.items()]
+    (work / ".env").write_text("\n".join(lines) + "\n", encoding="utf-8")
+    (work / ".env").chmod(0o600)
+    return []
 
 
 def _empty_config(work: Path, monkeypatch: pytest.MonkeyPatch) -> list[str]:
@@ -84,8 +86,8 @@ def _empty_config(work: Path, monkeypatch: pytest.MonkeyPatch) -> list[str]:
 _SCENARIOS: dict[str, tuple[str, Callable[[Path, pytest.MonkeyPatch], list[str]]]] = {
     "readable_by_others": ("file_readable_by_others", _readable_by_others),
     "dotenv_not_utf8": ("dotenv_unreadable", _dotenv_not_utf8),
-    "old_profile_name": ("profile_name_breaks_rule", _old_profile_name),
-    "old_profile_name_in_variable": ("profile_name_breaks_rule", _old_profile_name_in_variable),
+    "dotenv_lower_case_name": ("dotenv_name_not_read", _dotenv_lower_case_name),
+    "dotenv_dollar_value": ("dotenv_value_read_as_written", _dotenv_dollar_value),
     "empty_config": ("empty_config_ignored", _empty_config),
 }
 
