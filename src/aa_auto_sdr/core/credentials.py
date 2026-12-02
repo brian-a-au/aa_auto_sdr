@@ -641,7 +641,7 @@ class ResolutionEntry:
     priority: int  # 1 (highest) → N (lowest)
     source: str  # human label
     matched: bool  # True if this source produced the resolved value
-    missing: tuple[str, ...] = ()  # for a source skipped as partial, the fields it lacks
+    missing: tuple[str, ...] = ()  # for a source that holds only some of the four fields, the fields it lacks
 
 
 def validate_only(
@@ -705,8 +705,10 @@ def resolution_chain(
       3. .env (cwd)         (when .env exists in cwd AND fills the four vars)
       4. config.json (cwd)  (when ./config.json exists and fills the four fields)
 
-    The first source that fully populates the four required fields wins.
-    Subsequent entries are reported with `matched=False`. A profile or a
+    The first source that holds any of the four fields wins, and it must
+    hold all four. A source that holds only some stops the lookup, and its
+    entry has the missing fields. Later entries are reported with
+    `matched=False`. A profile or a
     --config file halts the lookup, so no later source matches even when the
     profile itself cannot resolve."""
     found = lookup(profile=profile, config=config, profiles_base=profiles_base, working_dir=working_dir, scan_all=True)

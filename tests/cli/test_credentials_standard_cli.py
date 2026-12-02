@@ -235,7 +235,11 @@ def test_config_status_text_names_the_partial_source_and_matches_nothing(
     _write(home / "config.json", A)
     code, out, err = _cli(["--config-status"], capsys)
     assert code == ExitCode.CONFIG.value
-    assert "  2. env vars                      ⊘ skipped (partial, missing: org_id, secret, scopes)" in out
+    assert (
+        "  2. env vars                      ✗ incomplete, the lookup stops here (missing: org_id, secret, scopes)"
+        in out
+    )
+    assert "  4. config.json (cwd)             ⊘ skipped" in out
     assert "MATCHED" not in out
     assert "The environment variables set some credential fields and not ORG_ID, SECRET, SCOPES." in err
     assert "notice:" not in err

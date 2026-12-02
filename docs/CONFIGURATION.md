@@ -172,7 +172,7 @@ Every answer must have a value; an empty answer stops the command with exit 10. 
 
 A profile name is one folder under `~/.aa/orgs/`. A name holds letters, digits, dots, underscores and hyphens only. It starts with a letter or a digit, and it is 64 characters or fewer. Every command that reads or writes a profile checks the name first and exits 10 with `error: invalid profile name '<name>'` when the name breaks the rule.
 
-A profile folder that already exists under a name that breaks the rule, e.g., a name with a space, is not read and not written. Releases before 1.27.0 still read such a folder. Every command that names it exits 10 with `error: invalid profile name '<name>'`, before the tool signs in, and changes nothing. This holds for the credential lookup, `--profile-show`, `--profile-test`, `--profile-add`, `--profile-import`, and the reads and writes of its snapshots.
+A profile folder that already exists under a name that breaks the rule, e.g., a name with a space, is not read and not written. Releases before 1.27.0 still read such a folder. Every command that names it exits 10 with `error: invalid profile name '<name>'`, before the tool signs in, and changes nothing. This holds for the credential lookup, `--profile-show`, `--profile-test`, `--profile-add`, `--profile-import`, and the reads and writes of its snapshots. `--profile-list` still shows the folder, so that you can see it and rename it.
 
 The error gives the command that renames the folder to a name that keeps the rule. Renaming the folder keeps the credential and the snapshots. Then use the new name with `--profile` or `AA_PROFILE`. On macOS and Linux:
 

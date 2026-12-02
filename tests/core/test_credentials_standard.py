@@ -169,6 +169,18 @@ def test_the_config_check_lists_the_sources_below_a_partial_source(
     ]
 
 
+def test_the_config_check_lists_config_json_below_a_partial_dotenv(tmp_path: Path) -> None:
+    _dotenv(tmp_path, {"org_id": A["org_id"]})
+    _write(tmp_path / "config.json", B)
+    found = _lookup(tmp_path, scan_all=True)
+    assert found.creds is None
+    assert [p.code for p in found.problems] == ["partial_source"]
+    assert [(s.kind, s.used, s.skipped) for s in found.sources] == [
+        ("dotenv", False, "partial"),
+        ("default_config", False, "lower_priority"),
+    ]
+
+
 def test_unknown_key_in_a_file_gives_one_debug_line(tmp_path: Path, caplog: pytest.LogCaptureFixture) -> None:
     import logging
 
@@ -514,11 +526,12 @@ def test_scan_lists_the_profile_variable_below_a_profile_flag(tmp_path: Path, mo
     assert [s.kind for s in _lookup(tmp_path, profile="prod").sources] == ["flag_profile"]
 
 
-@pytest.mark.parametrize("name", ["missing", "../x"])
+@pytest.mark.parametrize("name", ["missing", "../x", "old name"])
 def test_scan_leaves_out_a_profile_variable_that_cannot_be_read(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, name: str
 ) -> None:
     _write(tmp_path / ".aa" / "orgs" / "prod" / "config.json", A)
+    _write(tmp_path / ".aa" / "orgs" / "old name" / "config.json", B)
     monkeypatch.setenv("AA_PROFILE", name)
     found = _lookup(tmp_path, profile="prod", scan_all=True)
     assert found.error is None
@@ -553,7 +566,7 @@ def test_scrub_leaves_a_very_short_value_alone() -> None:
     assert credentials.scrub("ConnectionError: Socket closed", creds) == "ConnectionError: Socket closed"
 
 
-# --- ${NAME} in a .env value (rule L3.4, notice dotenv_value_replaced) ------
+# --- ${NAME} in a .env value is read as written (rule L3.4) ----------------
 
 
 def _dotenv_lines(folder: Path, lines: list[str]) -> None:
@@ -606,6 +619,8 @@ def test_dotenv_value_in_quotes_or_with_a_bare_dollar_is_read_as_written(
     found = _lookup(tmp_path)
     assert found.creds is not None
     assert found.creds.scopes == value.strip("\"'")
+    # The warning is for `${`. A bare `$NAME` was never filled in, so it gets none.
+    assert [w.code for w in found.warnings] == (["dotenv_value_read_as_written"] if "${" in value else [])
 
 
 def test_dotenv_warning_names_every_field_and_no_part_of_the_secret(

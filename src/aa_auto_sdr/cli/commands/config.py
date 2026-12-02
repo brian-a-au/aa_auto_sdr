@@ -272,7 +272,8 @@ def config_status(*, profile: str | None, format_name: str | None = None) -> int
             marker = "✓" if entry.matched else "⊘"
             note = "MATCHED" if entry.matched else "skipped"
             if entry.missing:
-                note = f"skipped (partial, missing: {', '.join(entry.missing)})"
+                marker = "✗"
+                note = f"incomplete, the lookup stops here (missing: {', '.join(entry.missing)})"
             print(f"  {entry.priority}. {entry.source:<28}  {marker} {note}")
         print()
         if found.creds is None:
