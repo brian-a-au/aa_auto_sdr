@@ -34,3 +34,21 @@ def write_json(path: Path, payload: Any, *, indent: int = 2) -> None:
     except BaseException:
         tmp.unlink(missing_ok=True)
         raise
+
+
+def write_text_atomic(path: Path, text: str) -> None:
+    """Write `text` atomically as UTF-8, with its line ends exactly as given.
+
+    Creates parent dirs as needed. Unlike `write_json`, no line end is
+    translated on Windows, so the same text gives the same bytes everywhere.
+    """
+    path.parent.mkdir(parents=True, exist_ok=True)
+    fd, tmp_str = tempfile.mkstemp(prefix=f".{path.name}.", suffix=".tmp", dir=str(path.parent))
+    tmp = Path(tmp_str)
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8", newline="") as fh:
+            fh.write(text)
+        os.replace(tmp, path)
+    except BaseException:
+        tmp.unlink(missing_ok=True)
+        raise

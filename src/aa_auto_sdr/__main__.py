@@ -141,7 +141,7 @@ def _print_help() -> int:
         "  --template-organization NAME  Organization name written to Glossary!C2 (requires --template)\n"
         "\n"
         "Output:\n"
-        "  --format FMT              Generate: excel|csv|json|html|markdown|all|reports|data|ci; list/inspect: json|csv\n"
+        "  --format FMT              Generate: excel|csv|json|html|markdown|ossie|all|reports|data|ci; list/inspect: json|csv\n"
         "  --output-dir DIR          Directory for generated SDR files (default: current directory)\n"
         "  --output PATH             Output path for list/inspect commands; '-' writes to stdout\n"
         "  --metrics-only            Generate an SDR with only metrics\n"

@@ -25,7 +25,7 @@ Every record that touches one of these concepts MUST pass it via `extra={...}` e
 | `count` | int | Any record reporting a quantity (items fetched, files written, RSIDs in batch, components saved, files pruned). |
 | `duration_ms` | int | Any record reporting an operation's elapsed time. |
 | `output_path` | str | Records that announce a file written (final results, snapshot saves). |
-| `format` | str — `excel`/`excel-template`/`csv`/`json`/`html`/`markdown`/`notion` | Output-write records emitted from `output/writers/*`. |
+| `format` | str — `excel`/`excel-template`/`csv`/`json`/`html`/`markdown`/`notion`/`ossie` | Output-write records emitted from `output/writers/*`. |
 | `snapshot_id` | str | Snapshot save/load/diff records. |
 | `batch_id` | str | All batch-mode records. |
 | `error_class` | str (exception class name) | Every `ERROR` and `CRITICAL` record. |
@@ -275,9 +275,9 @@ Every SDK call in `api/fetch.py` is wrapped in either `_retry_and_normalize` (bu
 
 ## Output file write records
 
-Each writer in `output/writers/*` emits one `output_write` INFO record on a successful write. The `format` extra discriminates them — its values are `excel`, `csv`, `json`, `html`, `markdown`, `excel-template`, and `notion`. The first six are in `INSTRUMENTED_MODULES` and are checked by the meta-test; the Notion writer emits the same `output_write` record but is not part of the instrumented set.
+Each writer in `output/writers/*` emits one `output_write` INFO record on a successful write. The `format` extra discriminates them — its values are `excel`, `csv`, `json`, `html`, `markdown`, `excel-template`, `ossie`, and `notion`. All but `notion` are in `INSTRUMENTED_MODULES` and are checked by the meta-test; the Notion writer emits the same `output_write` record but is not part of the instrumented set.
 
-**One writer call → one record, regardless of file count.** The CSV writer produces 10 files per invocation (a summary, a coverage file, six per-component files, a references file, and the `<stem>._manifest.json` completion manifest; 11 when a quality audit ran adds `quality_issues`); it emits ONE `output_write` record with `count=10` (or `count=11`), not one record per file. Other writers produce 1 file each and emit `count=1`.
+**One writer call → one record, regardless of file count.** The CSV writer produces 10 files per invocation (a summary, a coverage file, six per-component files, a references file, and the `<stem>._manifest.json` completion manifest; 11 when a quality audit ran adds `quality_issues`); it emits ONE `output_write` record with `count=10` (or `count=11`), not one record per file. The Ossie writer produces 2 files (the model and the portability report) and emits one record with `count=2`. Other writers produce 1 file each and emit `count=1`.
 
 Required extras on every `output_write` INFO record: `format`, `output_path`, `count`, `duration_ms`, `rsid`. For writers whose `write()` returns a list of N paths, `output_path` is `str(paths[0])` — abstracted so a future internal change to a writer's file shape doesn't break the contract.
 
