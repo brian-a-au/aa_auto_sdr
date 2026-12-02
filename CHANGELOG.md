@@ -4,6 +4,20 @@ All notable changes to this project will be documented in this file. Format foll
 
 ## [Unreleased]
 
+**This release can change which credential the tool uses.** It applies Level 3 of the Adobe credentials standard, which makes the credential lookup strict. A setup that worked before can now stop with an error, or use another source. Releases 1.26.0 and 1.26.1 printed a notice or a warning in each of these situations, and those messages named this release. Run `aa_auto_sdr --config-status` to see what the lookup finds.
+
+### Changed
+
+- **A source that holds only some of the four credential fields is an error.** The lookup uses the first source that holds any of `org_id`, `client_id`, `secret` and `scopes`. When the environment variables, `.env` or `config.json` hold some of them and not all, the run stops with exit 10 and the code `partial_source`, and the error names the missing fields. Before, the tool skipped that source with the notice `partial_source_skipped` and went on to the next one. To fix it, set the missing fields in that source, or remove the fields that it sets. `--config-status` still lists the sources below the partial one.
+- **A value in `.env` is read as written.** The tool no longer fills in `${NAME}` from the environment or from another line of the file. Before, it filled the value in and printed the notice `dotenv_value_replaced`. When a credential field in `.env` holds `${`, the tool prints the warning `dotenv_value_read_as_written`, which names the field and never a value.
+- **Only the upper-case names are read in `.env`.** The tool reads `ORG_ID`, `CLIENT_ID`, `SECRET` and `SCOPES`. A name in another case, e.g., `secret`, is not read. Before, the tool read it and printed the notice `variable_name_case`. The tool prints the warning `dotenv_name_not_read`, which names the name as written in the file.
+- **A profile folder whose name breaks the profile name rule is not read.** Before, the tool read such a folder with a warning and refused only to write into it. Every command that names it now exits 10 with `invalid_profile_name`, before sign-in. The error gives the command that renames the folder, and renaming keeps the credential and the snapshots.
+- `known-differences.json` lists no difference from the credentials standard. The cases of the standard that were listed there now run and pass.
+
+### Removed
+
+- The notices `partial_source_skipped`, `dotenv_value_replaced` and `variable_name_case`, and the warning `profile_name_breaks_rule`. The situations they announced are now handled as described above.
+
 ### Added
 
 - `--format ossie` writes a report suite as an [Apache Ossie](https://github.com/apache/ossie) semantic model, plus a portability report. Apache Ossie is a vendor-neutral specification for semantic models. The tool follows one pinned commit of it, at version `0.3.0.dev0`. This first version is description only. The model holds Adobe IDs and Adobe definitions for AI agents and other tools, and no SQL.
