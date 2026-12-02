@@ -341,6 +341,10 @@ def build_ossie(doc: SdrDocument) -> tuple[dict[str, Any], dict[str, Any]]:
 
     suite = doc.report_suite
     rsid = _text(suite.rsid)
+    # IDs are written as exact text, with no trimming and no change of case,
+    # because sdr-grader compares them as text. Only the name and the source
+    # use the trimmed form.
+    exact_rsid = suite.rsid if isinstance(suite.rsid, str) else rsid
     suite_name = _text(suite.name)
     model_name = slugify(rsid)
 
@@ -406,13 +410,13 @@ def build_ossie(doc: SdrDocument) -> tuple[dict[str, Any], dict[str, Any]]:
                 **_without_empty(
                     {"timezone": suite.timezone, "currency": suite.currency, "parent_rsid": suite.parent_rsid}
                 ),
-                "id": rsid,
+                "id": exact_rsid,
             }
         ),
     }
 
     model_data: dict[str, Any] = {
-        "id": rsid,
+        "id": exact_rsid,
         "capture": _without_empty({"captured_at": doc.captured_at.isoformat(), "tool_version": doc.tool_version}),
     }
     if collected("segments"):
@@ -465,7 +469,7 @@ def build_ossie(doc: SdrDocument) -> tuple[dict[str, Any], dict[str, Any]]:
         "ossie_spec_version": OSSIE_SPEC_VERSION,
         "platform": PLATFORM,
         # Exact text: sdr-grader compares IDs with no trimming and no change of case.
-        "instance_id": suite.rsid if isinstance(suite.rsid, str) else rsid,
+        "instance_id": exact_rsid,
         "components": [
             {"component_id": component_id, "kind": kind, "outcome": outcome, "reason": reason}
             for kind, component_id, outcome, reason in sorted(rows, key=lambda r: (_KIND_ORDER.index(r[0]), r[1]))

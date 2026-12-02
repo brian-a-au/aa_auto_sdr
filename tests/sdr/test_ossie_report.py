@@ -172,6 +172,9 @@ def test_ids_are_reported_as_exact_text() -> None:
 
     suite = models.ReportSuite(rsid=" Demo.Prod ", name="Demo", timezone=None, currency=None, parent_rsid=None)
     doc = docs.doc(report_suite=suite, dimensions=[docs.dimension(" Variables/eVar1 ", "Campaign")])
-    _, report = build_ossie(doc)
+    model, report = build_ossie(doc)
     assert report["instance_id"] == " Demo.Prod "
+    assert model["nonportable_extensions"][0]["data"]["id"] == " Demo.Prod "
+    assert model["datasets"][0]["nonportable_extensions"][0]["data"]["id"] == " Demo.Prod "
+    assert model["datasets"][0]["fields"][0]["nonportable_extensions"][0]["data"]["id"] == " Variables/eVar1 "
     assert report["components"][0]["component_id"] == " Variables/eVar1 "
