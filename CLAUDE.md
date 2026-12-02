@@ -53,6 +53,7 @@ See `docs/CLI_REFERENCE.md` for the full flag inventory and `AGENTS.md` for the 
 Capabilities currently implemented:
 
 - Single-report-suite and batch SDR generation (Excel, CSV, JSON, Markdown, HTML).
+- Apache Ossie output (`--format ossie`): a description-only semantic model (`<RSID>.ossie.json`) and a portability report (`<RSID>.ossie.portability.json`). It is in no alias. `sdr/ossie.py` is the pure mapping and pins the Ossie spec commit. `cja_auto_sdr` writes the same format, so keep names, keys and the report shape the same in both tools.
 - Component coverage: dimensions (eVars/props/events), metrics, segments, calculated metrics, virtual report suites, classification datasets.
 - Snapshot save + diff (versioned envelope, `git diff`-friendly, three-token resolver: paths / `<RSID>@<ts>` / `git:<ref>:<path>`).
 - Discovery / inspection commands listed above.
