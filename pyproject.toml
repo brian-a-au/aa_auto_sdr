@@ -92,7 +92,17 @@ dev = [
     # scripts/check_distribution_readme_links.py parses the packaged README
     # as CommonMark, as PyPI does.
     "markdown-it-py>=4.0",
+    # Tests only: validates the `--format ossie` model against the pinned
+    # Apache Ossie JSON schema (tests/fixtures/ossie/).
+    "jsonschema>=4.0",
+    # Tests only: the Apache Ossie Python package loads the `--format ossie`
+    # model. It is not on PyPI, so [tool.uv.sources] pins it to a commit. It
+    # brings pydantic and PyYAML into the dev environment only.
+    "apache-ossie",
 ]
+
+[tool.uv.sources]
+apache-ossie = { git = "https://github.com/apache/ossie", subdirectory = "python", rev = "d168c31c3295a4b8d01e6061d6ad8b7ea8a99fcc" }
 
 [tool.ruff]
 target-version = "py311"
