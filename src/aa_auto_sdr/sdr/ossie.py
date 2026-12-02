@@ -464,7 +464,8 @@ def build_ossie(doc: SdrDocument) -> tuple[dict[str, Any], dict[str, Any]]:
         "converter_version": __version__,
         "ossie_spec_version": OSSIE_SPEC_VERSION,
         "platform": PLATFORM,
-        "instance_id": rsid,
+        # Exact text: sdr-grader compares IDs with no trimming and no change of case.
+        "instance_id": suite.rsid if isinstance(suite.rsid, str) else rsid,
         "components": [
             {"component_id": component_id, "kind": kind, "outcome": outcome, "reason": reason}
             for kind, component_id, outcome, reason in sorted(rows, key=lambda r: (_KIND_ORDER.index(r[0]), r[1]))

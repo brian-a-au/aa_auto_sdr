@@ -164,3 +164,14 @@ def test_metric_with_the_id_of_a_repeated_dimension_is_dropped_too() -> None:
     _, report = build_ossie(doc)
     assert _row("shared", "dimension", "DROPPED_DIAGNOSED", "repeated_id") in report["components"]
     assert _row("shared", "metric", "DROPPED_DIAGNOSED", "id_used_by_dimension") in report["components"]
+
+
+def test_ids_are_reported_as_exact_text() -> None:
+    # sdr-grader compares IDs as exact text, with no trimming and no change of case.
+    from aa_auto_sdr.api import models
+
+    suite = models.ReportSuite(rsid=" Demo.Prod ", name="Demo", timezone=None, currency=None, parent_rsid=None)
+    doc = docs.doc(report_suite=suite, dimensions=[docs.dimension(" Variables/eVar1 ", "Campaign")])
+    _, report = build_ossie(doc)
+    assert report["instance_id"] == " Demo.Prod "
+    assert report["components"][0]["component_id"] == " Variables/eVar1 "
