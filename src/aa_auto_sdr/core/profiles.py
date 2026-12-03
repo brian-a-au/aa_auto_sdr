@@ -10,8 +10,6 @@ import shlex
 from pathlib import Path
 from typing import Any
 
-from aa_auto_sdr.core import notices
-from aa_auto_sdr.core.credentials import STRICT_LOOKUP_RELEASE
 from aa_auto_sdr.core.exceptions import ConfigError
 from aa_auto_sdr.core.json_io import write_json
 
@@ -29,12 +27,6 @@ _NAME_RULE = (
     "letters, digits, dots, underscores and hyphens, starting with a letter or a digit, "
     f"{_NAME_MAX} characters or fewer"
 )
-
-# The release that refuses to read a profile whose name breaks the name rule.
-# It is the release that makes the credential lookup strict. This release
-# reads such a profile with a warning and refuses to write into its folder.
-# known-differences.json names the same release for rule L1.4.
-STRICT_PROFILE_NAME_RELEASE = STRICT_LOOKUP_RELEASE
 
 
 def _name_problem(name: str) -> str | None:
@@ -89,45 +81,26 @@ def _old_folder(name: str, base: Path | None) -> bool:
     )
 
 
-def check_profile_name(name: str, *, base: Path | None = None, write: bool = False) -> None:
+def check_profile_name(name: str, *, base: Path | None = None) -> None:
     """Check a profile name before any path is built from it.
 
     Every command that reads or writes a profile, or its snapshot folder,
-    calls this. A name that breaks the name rule raises ConfigError. One
-    exception keeps profiles readable that were created before the rule: a
-    name that is one plain folder name and already has a folder under orgs/
-    is accepted for reading, with one warning. Pass `write=True` when the
-    command writes into the profile folder. Such a folder is then refused,
-    and the error gives the command that renames it. A name with a path
-    separator, or `.` or `..`, is always refused, so it never reaches a path."""
-    if write:
-        reason = _name_problem(name)
-        if reason is not None and _old_folder(name, base):
-            raise _name_error(
-                f"invalid profile name '{name}': {reason}. The tool does not write into a profile folder "
-                f"with this name. It still reads the profile until release {STRICT_PROFILE_NAME_RELEASE}. "
-                + _how_to_rename(name, base)
-            )
-    warning = profile_name_warning(name, base=base)
-    if warning:
-        notices.say("warning", warning)
+    calls this, and so does the credential lookup. A name that breaks the
+    name rule raises ConfigError (exit 10, code `invalid_profile_name`).
 
-
-def profile_name_warning(name: str, *, base: Path | None = None) -> str | None:
-    """The check of `check_profile_name` for reading, with the warning returned and not printed.
-
-    The credential lookup uses it, so that the warning is also in the lookup
-    result and in the config check JSON. Returns None for a name that keeps
-    the rule."""
-    if _name_problem(name) is None:
-        return None
-    if not _old_folder(name, base):
-        validate_profile_name(name)  # raises
-    return (
-        f"profile name '{name}' breaks the profile name rule ({_NAME_RULE}). This release still reads "
-        "the profile, but it does not write into the profile folder. "
-        f"Release {STRICT_PROFILE_NAME_RELEASE} will refuse to read it too. " + _how_to_rename(name, base)
-    )
+    A profile folder made by an older release can have such a name. The tool
+    does not read it or write into it, and the error then gives the command
+    that renames the folder. A name with a path separator, or `.` or `..`,
+    never reaches a path."""
+    reason = _name_problem(name)
+    if reason is None:
+        return
+    if _old_folder(name, base):
+        raise _name_error(
+            f"invalid profile name '{name}': {reason}. A profile folder with this name exists, and the tool "
+            "does not read it or write into it. " + _how_to_rename(name, base)
+        )
+    raise _name_error(f"invalid profile name '{name}': {reason}")
 
 
 def suggest_profile_name(name: str, *, base: Path | None = None) -> str:
@@ -181,13 +154,12 @@ def _profile_dir(name: str, base: Path | None) -> Path:
     return (base or default_base()) / "orgs" / name
 
 
-def snapshot_dir(name: str, *, base: Path | None = None, write: bool = False) -> Path:
+def snapshot_dir(name: str, *, base: Path | None = None) -> Path:
     """The snapshot folder of a profile: `<base>/orgs/<name>/snapshots`.
 
     Checks the name first, so a name cannot point outside the profiles folder.
-    Pass `write=True` when the caller writes into the folder. Raises
-    ConfigError (exit 10) for an invalid name."""
-    check_profile_name(name, base=base, write=write)
+    Raises ConfigError (exit 10) for an invalid name."""
+    check_profile_name(name, base=base)
     return _profile_dir(name, base) / "snapshots"
 
 
@@ -240,7 +212,7 @@ def write_profile(name: str, data: dict[str, Any], *, base: Path | None = None) 
     """Write a profile's config.json (overwrites). Returns the file path.
 
     New folders are created with mode 0700 and the file is written with mode 0600."""
-    check_profile_name(name, base=base, write=True)
+    check_profile_name(name, base=base)
     path = _profile_dir(name, base) / "config.json"
     _make_private_dirs(path.parent)
     write_json(path, data)

@@ -320,7 +320,12 @@ def _run_impl(
     try:
         creds = credentials.resolve(profile=profile)
     except ConfigError as e:
-        _emit_pipe_or_print(is_pipe=is_pipe, exc=e, message=f"error: {e}", exit_code=ExitCode.CONFIG.value)
+        # The error line comes first in both forms, so that a tool that runs
+        # this one as a child process can find it. A stdout run then gets the
+        # JSON error envelope on the last line.
+        print(credentials.error_line(e), file=sys.stderr, flush=True)
+        if is_pipe:
+            _emit_pipe_or_print(is_pipe=True, exc=e, message="", exit_code=ExitCode.CONFIG.value)
         return ExitCode.CONFIG.value
 
     try:

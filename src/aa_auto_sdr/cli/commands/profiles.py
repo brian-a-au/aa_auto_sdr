@@ -241,7 +241,7 @@ def show_run(name: str, *, base: Path | None = None) -> int:
         try:
             data = profiles.read_profile(name, base=base)
         except ConfigError as exc:
-            print(f"error: {exc}", flush=True, file=sys.stderr)
+            print(credentials.error_line(exc, default_code=None), flush=True, file=sys.stderr)
             exit_code = ExitCode.CONFIG.value
             return exit_code
         snap_dir = profiles.snapshot_dir(name, base=base)
@@ -293,9 +293,9 @@ def import_run(
     exit_code = ExitCode.GENERIC.value
     try:
         try:
-            profiles.check_profile_name(name, base=base, write=True)
+            profiles.check_profile_name(name, base=base)
         except ConfigError as exc:
-            print(f"error: {exc}", flush=True, file=sys.stderr)
+            print(credentials.error_line(exc, default_code=None), flush=True, file=sys.stderr)
             exit_code = ExitCode.CONFIG.value
             return exit_code
         src = Path(file_path).expanduser()

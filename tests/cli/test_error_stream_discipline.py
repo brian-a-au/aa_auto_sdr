@@ -92,7 +92,7 @@ def _config_error_cases():
 def test_missing_credentials_reports_on_stderr(call, no_credentials, capsys) -> None:
     assert call() == ExitCode.CONFIG.value
     captured = capsys.readouterr()
-    assert "error:" in captured.err
+    assert captured.err.startswith("Error [no_credential]: ")
     assert captured.out == ""
 
 
@@ -262,7 +262,7 @@ def test_profile_import_errors_report_on_stderr(tmp_path: Path, capsys) -> None:
 def test_profile_show_missing_reports_on_stderr(tmp_path: Path, capsys) -> None:
     assert profiles_cmd.show_run("absent", base=tmp_path) == ExitCode.CONFIG.value
     captured = capsys.readouterr()
-    assert "error:" in captured.err
+    assert captured.err.startswith("Error [profile_not_found]: ")
     assert captured.out == ""
 
 

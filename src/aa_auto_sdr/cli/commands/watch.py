@@ -345,10 +345,12 @@ def run(ns: argparse.Namespace, *, _injected: Any = None) -> int:
         # this, each one escaped as a traceback and exit 1. Every cycle
         # writes a snapshot, so the snapshot folder is checked first.
         try:
-            snapshot_dir = resolve_snapshot_dir(ns, write=True)
+            snapshot_dir = resolve_snapshot_dir(ns)
             fetcher = _build_real_fetcher(ns)
         except ConfigError as exc:
-            print(f"error: {exc}", file=sys.stderr, flush=True)
+            from aa_auto_sdr.core import credentials
+
+            print(credentials.error_line(exc), file=sys.stderr, flush=True)
             return int(ExitCode.CONFIG)
         except AuthError as exc:
             print(f"auth error: {exc}", file=sys.stderr, flush=True)

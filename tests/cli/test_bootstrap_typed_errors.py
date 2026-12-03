@@ -206,7 +206,7 @@ def _watch_ns(**overrides) -> argparse.Namespace:
 @pytest.mark.parametrize(
     ("exc", "code", "label"),
     [
-        (ConfigError("No credentials found."), ExitCode.CONFIG.value, "error:"),
+        (ConfigError("No credentials found."), ExitCode.CONFIG.value, "Error [no_credential]: No credentials found."),
         (AuthError("bad client_id"), ExitCode.AUTH.value, "auth error:"),
         (TransientApiError("getCompanyId exhausted"), ExitCode.API.value, "api error:"),
         (ApiError("502 Bad Gateway"), ExitCode.API.value, "api error:"),

@@ -259,8 +259,9 @@ def test_null_credential_value_counts_as_missing(monkeypatch: pytest.MonkeyPatch
 def test_resolution_chain_matches_resolve_when_an_env_var_is_blank(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:
-    # resolve() strips values before deciding env vars are complete; the
-    # --config-status chain must reach the same answer.
+    # resolve() strips values before deciding env vars are complete, so a
+    # blank value makes the source partial. The --config-status chain must
+    # reach the same answer.
     for var in ("ORG_ID", "CLIENT_ID", "AA_PROFILE"):
         monkeypatch.delenv(var, raising=False)
     monkeypatch.setenv("ORG_ID", "x@AdobeOrg")
@@ -270,7 +271,9 @@ def test_resolution_chain_matches_resolve_when_an_env_var_is_blank(
     (tmp_path / "config.json").write_text(
         json.dumps({"org_id": "o@AdobeOrg", "client_id": "c", "secret": "s", "scopes": "openid"})
     )
-    resolved = credentials.resolve(profile=None, profiles_base=tmp_path, working_dir=tmp_path)
+    with pytest.raises(ConfigError) as caught:
+        credentials.resolve(profile=None, profiles_base=tmp_path, working_dir=tmp_path)
+    assert caught.value.code == "partial_source"
     chain = credentials.resolution_chain(profiles_base=tmp_path, working_dir=tmp_path)
-    assert resolved.source == "config.json"
-    assert [e.source for e in chain if e.matched] == ["config.json (cwd)"]
+    assert [e.source for e in chain if e.matched] == []
+    assert [(e.source, e.missing) for e in chain if e.missing] == [("env vars", ("secret",))]
