@@ -13,9 +13,13 @@ import sys
 _printed: set[str] = set()
 
 
-def say(kind: str, message: str) -> None:
-    """Print `<kind>: <message>` on stderr, unless this run already printed it."""
-    line = f"{kind}: {message}"
+def say(kind: str, message: str, *, code: str | None = None) -> None:
+    """Print `<kind>: <message>` on stderr, unless this run already printed it.
+
+    With a code, the line is `Notice [code]: message`, the form of the
+    credentials standard. A tool that runs this one as a child process can
+    find such a line in its stderr and show it."""
+    line = f"{kind.capitalize()} [{code}]: {message}" if code else f"{kind}: {message}"
     if line in _printed:
         return
     _printed.add(line)

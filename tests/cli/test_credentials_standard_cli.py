@@ -95,7 +95,10 @@ def test_config_flag_with_profile_is_a_usage_error(
         code, out, err = _cli([*command, "--profile", "prod", "--config", str(path)], capsys)
         assert code == ExitCode.USAGE.value
         assert out == ""
-        assert err == "error: --profile and --config cannot be used together. Give one of them.\n"
+        assert (
+            err
+            == "Error [profile_and_config_both_given]: --profile and --config cannot be used together. Give one of them.\n"
+        )
 
 
 @pytest.mark.parametrize("command", ["--config-status", "--show-config"])
@@ -113,7 +116,10 @@ def test_config_flag_with_profile_is_a_json_problem_in_the_config_check(
     assert report["profile"] == "prod"
     assert report["sources"] == []
     assert [problem["code"] for problem in report["problems"]] == ["profile_and_config_both_given"]
-    assert err == "error: --profile and --config cannot be used together. Give one of them.\n"
+    assert (
+        err
+        == "Error [profile_and_config_both_given]: --profile and --config cannot be used together. Give one of them.\n"
+    )
     assert A["secret"] not in out + err
     assert B["secret"] not in out + err
 
@@ -126,7 +132,10 @@ def test_config_flag_with_profile_test_is_a_usage_error_that_names_profile_test(
     code, out, err = _cli(["--profile-test", "prod", "--config", str(path)], capsys)
     assert code == ExitCode.USAGE.value
     assert out == ""
-    assert err == "error: --profile-test and --config cannot be used together. Give one of them.\n"
+    assert (
+        err
+        == "Error [profile_and_config_both_given]: --profile-test and --config cannot be used together. Give one of them.\n"
+    )
 
 
 def test_config_flag_beats_the_profile_variable(
@@ -200,14 +209,14 @@ def test_show_config_json_with_no_credential(home: Path, capsys: pytest.CaptureF
     assert report["ok"] is False
     assert report["credential"] == {"org_id": None, "client_id": None, "secret_set": False, "scopes": None}
     assert [p["code"] for p in report["problems"]] == ["no_credential"]
-    assert "error: No credentials found." in err
+    assert "Error [no_credential]: No credentials found." in err
 
 
 def test_show_config_text_failure_is_unchanged(home: Path, capsys: pytest.CaptureFixture[str]) -> None:
     code, out, err = _cli(["--show-config"], capsys)
     assert code == ExitCode.CONFIG.value
     assert out == ""
-    assert "error: No credentials found." in err
+    assert "Error [no_credential]: No credentials found." in err
 
 
 @pytest.mark.parametrize("flag", ["--show-config", "--config-status"])
@@ -241,7 +250,10 @@ def test_config_status_text_names_the_partial_source_and_matches_nothing(
     )
     assert "  4. config.json (cwd)             ⊘ skipped" in out
     assert "MATCHED" not in out
-    assert "The environment variables set some credential fields and not ORG_ID, SECRET, SCOPES." in err
+    assert (
+        "Error [partial_source]: The environment variables set some credential fields and not ORG_ID, SECRET, SCOPES."
+        in err
+    )
     assert "notice:" not in err
     assert A["secret"] not in out + err
 
@@ -256,7 +268,7 @@ def test_config_status_json_failure_keeps_the_exit_code(home: Path, capsys: pyte
     assert report["problems"][0]["missing"] == ["client_id", "secret", "scopes"]
     assert report["sources"][0]["skipped"] == "partial"
     assert report["notices"] == []
-    assert "resolution failed: The config.json file set some credential fields and not" in err
+    assert "Error [partial_source]: The config.json file set some credential fields and not" in err
 
 
 @posix_only
@@ -277,7 +289,7 @@ def test_profile_show_refuses_an_invalid_name(home: Path, capsys: pytest.Capture
     code, out, err = _cli(["--profile-show", "../other"], capsys)
     assert code == ExitCode.CONFIG.value
     assert out == ""
-    assert "error: invalid profile name '../other'" in err
+    assert "Error [invalid_profile_name]: invalid profile name '../other'" in err
 
 
 # --- --profile-test --------------------------------------------------------
@@ -584,7 +596,7 @@ def test_unsafe_profile_name_never_reaches_a_snapshot_path(
     code, out, err = _cli([*command, "--profile", name], capsys)
     assert code == ExitCode.CONFIG.value
     assert out == ""
-    assert f"error: invalid profile name '{name}'" in err
+    assert f"Error [invalid_profile_name]: invalid profile name '{name}'" in err
     assert not (tmp_path / "home").exists(), "a folder was created from the name"
     assert [p.name for p in tmp_path.iterdir()] == ["work"]
 
@@ -631,7 +643,7 @@ def test_snapshot_folder_under_an_old_style_name_is_refused(
     assert code == ExitCode.CONFIG.value
     assert out == ""
     assert err.count("\n") == 1
-    assert err.startswith("error: invalid profile name 'my store': ")
+    assert err.startswith("Error [invalid_profile_name]: invalid profile name 'my store': ")
     assert "To rename it, run: " in err
 
 
@@ -744,7 +756,10 @@ def test_empty_profile_test_name_with_config_is_still_a_usage_error(
     path = _write(tmp_path / "cred.json", A)
     code, _, err = _cli(["--profile-test", "", "--config", str(path)], capsys)
     assert code == ExitCode.USAGE.value
-    assert err == "error: --profile-test and --config cannot be used together. Give one of them.\n"
+    assert (
+        err
+        == "Error [profile_and_config_both_given]: --profile-test and --config cannot be used together. Give one of them.\n"
+    )
 
 
 def test_empty_profile_test_name_as_json_has_the_code(home: Path, capsys: pytest.CaptureFixture[str]) -> None:
@@ -754,27 +769,79 @@ def test_empty_profile_test_name_as_json_has_the_code(home: Path, capsys: pytest
 
 
 @pytest.mark.parametrize(
-    ("argv", "exit_code", "error_type", "text"),
+    ("argv", "exit_code", "error_type", "text", "error_code"),
     [
-        (["rs1", "--format", "json", "--output", "-", "--profile", "../other"], 10, "ConfigError", "invalid profile"),
+        (
+            ["rs1", "--format", "json", "--output", "-", "--profile", "../other"],
+            10,
+            "ConfigError",
+            "invalid profile",
+            "invalid_profile_name",
+        ),
         (
             ["--render-from", "rs1@latest", "--agent-mode", "--profile", "../other"],
             10,
             "ConfigError",
             "invalid profile",
+            "invalid_profile_name",
         ),
-        (["rs1", "--agent-mode", "--profile", "prod", "--config", "c.json"], 2, "ValueError", "--profile and --config"),
+        (
+            ["rs1", "--agent-mode", "--profile", "prod", "--config", "c.json"],
+            2,
+            "ValueError",
+            "--profile and --config",
+            "profile_and_config_both_given",
+        ),
     ],
 )
-def test_early_credential_errors_of_a_stdout_run_are_json_envelopes(
-    home: Path, capsys: pytest.CaptureFixture[str], argv: list[str], exit_code: int, error_type: str, text: str
+def test_early_credential_errors_of_a_stdout_run_are_an_error_line_then_a_json_envelope(
+    home: Path,
+    capsys: pytest.CaptureFixture[str],
+    argv: list[str],
+    exit_code: int,
+    error_type: str,
+    text: str,
+    error_code: str,
 ) -> None:
     code, out, err = _cli(argv, capsys)
     assert code == exit_code
     assert out == ""
-    envelope = json.loads(err)["error"]
+    error_line, envelope_line = err.splitlines()
+    envelope = json.loads(envelope_line)["error"]
     assert (envelope["code"], envelope["type"]) == (exit_code, error_type)
     assert text in envelope["message"]
+    assert error_line == f"Error [{error_code}]: {envelope['message']}"
+
+
+def test_a_partial_source_stops_a_text_run_with_an_error_line(
+    home: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    monkeypatch.setenv("CLIENT_ID", B["client_id"])
+    _write(home / "config.json", A)
+    code, out, err = _cli(["--list-reportsuites"], capsys)
+    assert code == ExitCode.CONFIG.value
+    assert out == ""
+    assert err == (
+        "Error [partial_source]: The environment variables set some credential fields and not ORG_ID, SECRET, "
+        "SCOPES. The four fields must come from one source. Set the missing fields in this source, or remove "
+        "the fields that it sets.\n"
+    )
+
+
+def test_a_partial_source_stops_a_stdout_run_with_an_error_line_then_a_json_envelope(
+    home: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """sdr-grader runs the tool this way and shows only the lines that start with a fixed prefix."""
+    monkeypatch.setenv("CLIENT_ID", B["client_id"])
+    _write(home / "config.json", A)
+    code, out, err = _cli(["RS1", "--format", "json", "--output", "-"], capsys)
+    assert code == ExitCode.CONFIG.value
+    assert out == ""
+    error_line, envelope_line = err.splitlines()
+    assert error_line.startswith("Error [partial_source]: The environment variables set some credential fields")
+    assert json.loads(envelope_line)["error"]["code"] == ExitCode.CONFIG.value
+    assert A["secret"] not in err
+    assert B["secret"] not in err
 
 
 def test_config_path_is_cleared_when_the_run_ends(
@@ -1107,12 +1174,15 @@ def test_a_run_with_an_unusable_config_file_stops_with_exit_10(
     code, out, err = _cli(["RS1", "--config", str(path)], capsys)
     assert code == ExitCode.CONFIG.value
     assert out == ""
-    assert f"error: --config: {'no file at ' if kind == 'missing' else ''}{path}" in err
+    assert f"Error [file_unreadable]: --config: {'no file at ' if kind == 'missing' else ''}{path}" in err
     assert calls == []  # the run never signs in
     code, out, err = _cli(["RS1", "--config", str(path), "--format", "json", "--output", "-"], capsys)
     assert code == ExitCode.CONFIG.value
     assert out == ""
-    assert json.loads(err.splitlines()[-1])["error"]["code"] == ExitCode.CONFIG.value
+    lines = err.splitlines()
+    assert json.loads(lines[-1])["error"]["code"] == ExitCode.CONFIG.value
+    assert len(lines) == 2
+    assert lines[0].startswith("Error [file_unreadable]: --config: ")
 
 
 # --- the second round of the standard: rules about sign-in and the company check ---

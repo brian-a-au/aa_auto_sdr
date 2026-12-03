@@ -649,7 +649,7 @@ uv run aa_auto_sdr <RSID> --dry-run
 | Code | Meaning                                                     | Agent Action                                       |
 |------|-------------------------------------------------------------|----------------------------------------------------|
 | `0`  | Success                                                     | Continue; consume stdout output                    |
-| `1`  | Generic / uncategorized failure                             | Abort; read stderr (JSON error envelope or `error:` line, see Output Conventions) |
+| `1`  | Generic / uncategorized failure                             | Abort; read stderr (JSON error envelope, `Error [code]:` line or `error:` line, see Output Conventions) |
 | `2`  | Argument / usage error                                      | Abort; check `--help`                              |
 | `3`  | Diff `--warn-threshold` exceeded (diff itself ran OK)       | Notify; optionally escalate                        |
 | `10` | Bad config / missing credentials                            | Abort; run `--config-status` or `--validate-config` |
@@ -682,7 +682,8 @@ Exit code 1 takes precedence over 2 if both apply. Use `--explain-exit-code CODE
   {"error":{"code":10,"type":"ConfigError","message":"Missing credentials","hint":"..."}}
   ```
   `message` is scrubbed of secrets. `hint` is the first remediation line from `--explain-exit-code CODE`, or `""`.
-  Other commands print a plain `error:` line to stderr instead, even under `--output -`. This covers discovery, inspection, `--stats`, `--inventory-summary`, `--trending-window`, and the snapshot commands. Batch rejects `--output -` with a plain `error:` line too.
+  An error that stops the credential lookup is printed first as one line in the form `Error [code]: message`, with a problem code of the credentials standard, e.g., `partial_source`. The JSON error envelope then follows on the last line of stderr, so read the last line for the envelope. A notice line has the form `Notice [code]: message`. See `docs/CONFIGURATION.md` for the codes.
+  Other commands print a plain `error:` line to stderr instead, even under `--output -`. A credential error is the `Error [code]:` line there too. This covers discovery, inspection, `--stats`, `--inventory-summary`, `--trending-window`, and the snapshot commands. Batch rejects `--output -` with a plain `error:` line too.
 - `--run-summary-json PATH` writes a structured run summary to file or stdout (`-`). Generate / batch only — discovery, inspect, and diff routes ignore it.
 - **Mutex:** `--run-summary-json -` + `--output -` exits `OUTPUT` (15) before any work. `--agent-mode` applies the implicit `--output -`, so explicit `--run-summary-json -` triggers this on generate / batch routes.
 - **Mutex:** `--dry-run` + `--output -` on a single SDR exits `USAGE` (2) before any work, because the preview is plain text. `--agent-mode` alone does not trigger it: a single SDR under agent mode writes a file.

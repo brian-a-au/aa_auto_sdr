@@ -254,7 +254,19 @@ class Lookup:
         for warning in self.warnings:
             notices.say("warning", warning.message)
         for notice in self.notices:
-            notices.say("notice", notice.message)
+            notices.say("notice", notice.message, code=notice.code)
+
+
+def error_line(error: ConfigError, *, default_code: str | None = "no_credential") -> str:
+    """The stderr line for a credential error: `Error [code]: message`.
+
+    This is the form of the credentials standard, so a tool that runs this
+    one as a child process and hides its stderr can find the line and show
+    it. An error of the lookup that has no code is `no_credential`, as in the
+    config check. With `default_code=None`, an error with no code keeps the
+    plain `error: message` form."""
+    code = error.code or default_code
+    return f"Error [{code}]: {error}" if code else f"error: {error}"
 
 
 _config_path: Path | None = None

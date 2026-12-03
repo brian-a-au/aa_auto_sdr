@@ -94,7 +94,9 @@ Run `aa_auto_sdr --show-config` to see which source resolved for a given invocat
 - **`--config ""`**, e.g., from a shell variable that is not set, is ignored with a warning. The lookup goes on as if `--config` was not given.
 - **Unknown keys** in a JSON credential file are ignored. With `--log-level DEBUG` the log names each one. `sandbox` is accepted and ignored.
 
-A notice or a warning is one line on stderr that starts with `notice:` or `warning:`. It is printed once per run. It never goes to stdout and never changes the exit code.
+A notice or a warning is one line on stderr. A notice line has the form `Notice [code]: message`, e.g., `Notice [dotenv_and_config_differ]: ...`. A warning line starts with `warning:`. Each line is printed once per run. It never goes to stdout and never changes the exit code.
+
+An error that stops the credential lookup is one line on stderr in the form `Error [code]: message`, e.g., `Error [partial_source]: ...`. The code is one of the problem codes below. The tool prints this line on every command that looks up a credential, and also for an invalid profile name and for `--profile` given with `--config`. A run that writes its result to stdout, e.g., with `--output -`, prints this line first and then the JSON error envelope on the last line. Both forms come from the credentials standard. With them, a tool that runs `aa_auto_sdr` as a child process and hides its stderr can still find these lines and show them. Releases before 1.27.0 started the notice line with `notice:` and the error line with `error:`.
 
 Releases before 1.27.0 were less strict in three ways. They skipped a source that held only some of the four fields and went on to the next one. They filled in `${NAME}` in a `.env` value. They read the names in `.env` in any case. A setup that relied on one of these can now stop with an error, or use another source. `aa_auto_sdr --config-status` shows what the lookup finds.
 

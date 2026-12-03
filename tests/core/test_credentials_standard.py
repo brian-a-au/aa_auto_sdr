@@ -77,7 +77,8 @@ def test_different_dotenv_and_config_gives_a_notice_and_dotenv_wins(
     captured = capsys.readouterr()
     assert captured.out == ""
     assert captured.err == (
-        f"notice: The .env file and the config.json file in {tmp_path} hold different credentials. "
+        f"Notice [dotenv_and_config_differ]: The .env file and the config.json file in {tmp_path} hold different "
+        "credentials. "
         "This run uses the .env file.\n"
     )
 

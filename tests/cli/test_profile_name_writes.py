@@ -130,7 +130,7 @@ def test_a_write_into_an_old_profile_folder_is_refused_before_sign_in(
     code, out, err = _cli([*command, "--profile", name], capsys)
     assert code == ExitCode.CONFIG.value
     assert out == ""
-    assert err.startswith(f"error: invalid profile name '{name}': ")
+    assert err.startswith(f"Error [invalid_profile_name]: invalid profile name '{name}': ")
     assert err.count("\n") == 1
     assert _rename(home, name, SUGGESTED[name]) in err
     assert "keeps the credential and the snapshots" in err
@@ -160,7 +160,7 @@ def test_profile_import_with_overwrite_does_not_rewrite_an_old_profile(
     code, out, err = _cli(["--profile-import", "my prod", str(source), "--profile-overwrite"], capsys)
     assert code == ExitCode.CONFIG.value
     assert out == ""
-    assert err.startswith("error: invalid profile name 'my prod': ")
+    assert err.startswith("Error [invalid_profile_name]: invalid profile name 'my prod': ")
     assert _rename(home, "my prod", "my-prod") in err
     assert _tree(home.parent) == before
     assert json.loads((folder / "config.json").read_text(encoding="utf-8")) == A
@@ -175,7 +175,7 @@ def test_profile_import_into_an_old_snapshot_folder_is_refused(
     source.write_text(json.dumps(B), encoding="utf-8")
     code, _, err = _cli(["--profile-import", "my prod", str(source)], capsys)
     assert code == ExitCode.CONFIG.value
-    assert err.startswith("error: invalid profile name 'my prod': ")
+    assert err.startswith("Error [invalid_profile_name]: invalid profile name 'my prod': ")
     assert not (home / "orgs" / "my prod" / "config.json").exists()
 
 
@@ -191,7 +191,7 @@ def test_profile_add_for_an_old_profile_is_refused_before_it_asks(
     code, out, err = _cli(["--profile-add", "my prod"], capsys)
     assert code == ExitCode.CONFIG.value
     assert out == ""
-    assert err.startswith("error: invalid profile name 'my prod': ")
+    assert err.startswith("Error [invalid_profile_name]: invalid profile name 'my prod': ")
     assert json.loads((folder / "config.json").read_text(encoding="utf-8")) == A
 
 
@@ -219,7 +219,7 @@ def test_prune_run_refuses_an_old_profile_when_called_directly(home: Path, capsy
     before = _tree(home.parent)
     code = snapshots.prune_run(profile="my prod", rsid=None, keep_last=1, keep_since=None, dry_run=False)
     assert code == ExitCode.CONFIG.value
-    assert "error: invalid profile name 'my prod': " in capsys.readouterr().err
+    assert "Error [invalid_profile_name]: invalid profile name 'my prod': " in capsys.readouterr().err
     assert _tree(home.parent) == before
 
 
@@ -261,7 +261,7 @@ def test_a_read_of_an_old_profile_folder_is_refused_before_sign_in(
     code, out, err = _cli([swap.get(part, part) for part in command], capsys)
     assert code == ExitCode.CONFIG.value
     assert out == ""
-    assert err.startswith(f"error: invalid profile name '{name}': ")
+    assert err.startswith(f"Error [invalid_profile_name]: invalid profile name '{name}': ")
     assert err.count("\n") == 1
     assert _rename(home, name, SUGGESTED[name]) in err
     assert no_sign_in == []

@@ -129,7 +129,9 @@ def prune_run(
         try:
             snap_dir = snapshot_dir or profiles.snapshot_dir(profile)
         except ConfigError as exc:
-            print(f"error: {exc}", flush=True, file=sys.stderr)
+            from aa_auto_sdr.core import credentials
+
+            print(credentials.error_line(exc, default_code=None), flush=True, file=sys.stderr)
             exit_code = ExitCode.CONFIG.value
             return exit_code
 

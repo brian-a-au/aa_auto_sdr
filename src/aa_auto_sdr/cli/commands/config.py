@@ -26,7 +26,7 @@ def profile_add(name: str, *, base: Path | None = None) -> int:
         try:
             profiles.check_profile_name(name, base=base)
         except ConfigError as exc:
-            print(f"error: {exc}", flush=True, file=sys.stderr)
+            print(credentials.error_line(exc, default_code=None), flush=True, file=sys.stderr)
             exit_code = ExitCode.CONFIG.value
             return exit_code
 
@@ -169,7 +169,7 @@ def show_config(
         if as_json:
             _print_config_check_json(found)
         if found.creds is None:
-            print(f"error: {found.error}", flush=True, file=sys.stderr)
+            print(credentials.error_line(found.error), flush=True, file=sys.stderr)
             exit_code = ExitCode.CONFIG.value
             return exit_code
         if not as_json:
@@ -228,7 +228,7 @@ def validate_config(*, profile: str | None) -> int:
         try:
             credentials.validate_only(profile=profile)
         except ConfigError as exc:
-            print(f"error: {exc}", flush=True, file=sys.stderr)
+            print(credentials.error_line(exc), flush=True, file=sys.stderr)
             exit_code = ExitCode.CONFIG.value
             return exit_code
         print("config valid (shape only — no API call made)")
@@ -262,7 +262,7 @@ def config_status(*, profile: str | None, format_name: str | None = None) -> int
         if format_name == "json":
             _print_config_check_json(found)
             if found.creds is None:
-                print(f"resolution failed: {found.error}", flush=True, file=sys.stderr)
+                print(credentials.error_line(found.error), flush=True, file=sys.stderr)
                 exit_code = ExitCode.CONFIG.value
                 return exit_code
             exit_code = ExitCode.OK.value
@@ -277,7 +277,7 @@ def config_status(*, profile: str | None, format_name: str | None = None) -> int
             print(f"  {entry.priority}. {entry.source:<28}  {marker} {note}")
         print()
         if found.creds is None:
-            print(f"resolution failed: {found.error}", flush=True, file=sys.stderr)
+            print(credentials.error_line(found.error), flush=True, file=sys.stderr)
             exit_code = ExitCode.CONFIG.value
             return exit_code
         shown = found.creds.shown()
