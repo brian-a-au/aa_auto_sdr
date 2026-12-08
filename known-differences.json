@@ -1,7 +1,7 @@
 {
   "spec": "adobe-credentials/v1",
   "tool": "aa_auto_sdr",
-  "tool_version": "1.26.1",
+  "tool_version": "1.27.0",
   "not_applicable": [
     {
       "rule": "L1.1",
