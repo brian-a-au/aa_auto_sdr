@@ -76,8 +76,10 @@ force push, and it has no bypass.
 2. **Merge the PR.** `main` is protected, so the PR must pass the required
    checks first. Then merge it:
    ```bash
-   gh pr merge <PR> --merge
+   gh pr merge <PR> --squash
    ```
+   The repository allows only squash merges. The merge makes one commit on
+   `main`, and that commit is the merge commit that step 4 tags.
 
 3. **Optional dry run.** In the Actions tab, open the `release` workflow and
    click "Run workflow" on `main`. Only the `build` job runs, and nothing is

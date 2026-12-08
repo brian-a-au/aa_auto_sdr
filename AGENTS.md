@@ -854,7 +854,7 @@ uv run aa_auto_sdr $RSIDS --agent-mode --output-dir /reports
 Releasing starts only when a person asks for it; agent-mode and unattended runs never publish. The tool is read-only against Adobe Analytics, and cutting a release is the one workflow that writes outside the repo (it uploads to PyPI). See [`RELEASING.md`](RELEASING.md) for the runbook. The steps are:
 
 1. Open a PR with the version bump in `src/aa_auto_sdr/core/version.py` and `tests/test_version.py`, and a `CHANGELOG.md` section.
-2. Merge it with a merge commit. `main` is protected. RELEASING.md has the command.
+2. Merge it with a squash merge. `main` is protected. RELEASING.md has the command.
 3. Optional dry run with "Run workflow" on the `release` workflow. It uploads nothing.
 4. Get the owner's go for the merge commit. Then make a signed, annotated tag on it with `git tag -s vX.Y.Z <merge commit> -m "Release vX.Y.Z"` and push it with `git push origin vX.Y.Z`. This publishes the release.
 5. Watch the release workflow run. There is no approval step.
