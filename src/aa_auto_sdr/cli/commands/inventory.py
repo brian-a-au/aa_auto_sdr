@@ -97,7 +97,7 @@ def run(
         try:
             creds = credentials.resolve(profile=profile)
         except ConfigError as exc:
-            print(f"error: {exc}", flush=True, file=sys.stderr)
+            print(credentials.error_line(exc), flush=True, file=sys.stderr)
             exit_code = ExitCode.CONFIG.value
             return exit_code
 

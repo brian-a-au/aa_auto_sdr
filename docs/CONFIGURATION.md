@@ -86,15 +86,19 @@ Run `aa_auto_sdr --show-config` to see which source resolved for a given invocat
 ### How the lookup treats each source
 
 - **A profile or a `--config` file** must hold all four fields. If the profile is missing, or a field is missing, the run stops with exit 10. It does not fall back to another source.
-- **The environment variables, `.env` and `config.json`** are skipped when they hold some of the four fields and not all of them. The tool prints a notice on stderr that names the missing fields, and goes on to the next source. Release 1.27.0 will stop with an error here.
+- **The environment variables, `.env` and `config.json`** must each hold all four fields or none of them. The lookup uses the first of these sources that holds any of the four fields. When that source holds some of the fields and not all of them, the run stops with exit 10, and the error names the missing fields. The lookup does not go on to a lower source. To fix it, set the missing fields in that source, or remove the fields that it sets. `scopes` counts like the other three fields, and the tool has no built-in scopes.
 - **`.env` beats `config.json`.** When both files in the working directory hold a complete credential and the two differ, the tool uses `.env` and prints a notice that says so.
-- **`${NAME}` in a `.env` value** is filled in with the value of the variable `NAME`, from the environment or from another line of the file. A name that is not set becomes empty text. When the tool fills in one of the four credential fields this way, it prints a notice that names the field. Release 1.27.0 will read the value as written.
+- **A `.env` value is read as written.** The tool does not fill in `${NAME}` or `$NAME` from the environment or from another line of the file. It still removes the quotes around a value. When one of the four credential fields holds `${`, the tool prints a warning that names the field. Write the full value in the file.
 - **A `.env` file that cannot be read**, e.g., because of its permissions or because it is not UTF-8, is skipped with a warning on stderr.
-- **Names in `.env` are read in any case.** The tool reads `secret` as `SECRET`, and the same for the other three names. A later line such as `secret=...` replaces the value of `SECRET`, and a `.env` with only lower-case names is a complete source that wins over `config.json`. When a name that is not upper case gives a credential field a value that the upper-case name would not give, the tool prints a notice that names the names as written in the file. Release 1.27.0 will read only `ORG_ID`, `CLIENT_ID`, `SECRET` and `SCOPES` in `.env`. Write the names in upper case. In the environment, the tool reads only the upper-case names on Linux and macOS. On Windows the system treats environment names in any case.
+- **Only the upper-case names are read in `.env`.** The tool reads `ORG_ID`, `CLIENT_ID`, `SECRET` and `SCOPES`. A line with one of these names in another case, e.g., `secret=...`, is not read, and the tool prints a warning that names it as written in the file. In the environment, the tool also reads only the upper-case names on Linux and macOS. On Windows the system treats environment names in any case.
 - **`--config ""`**, e.g., from a shell variable that is not set, is ignored with a warning. The lookup goes on as if `--config` was not given.
 - **Unknown keys** in a JSON credential file are ignored. With `--log-level DEBUG` the log names each one. `sandbox` is accepted and ignored.
 
-A notice or a warning is one line on stderr that starts with `notice:` or `warning:`. It is printed once per run. It never goes to stdout and never changes the exit code.
+A notice or a warning is one line on stderr. A notice line has the form `Notice [code]: message`, e.g., `Notice [dotenv_and_config_differ]: ...`. A warning line starts with `warning:`. Each line is printed once per run. It never goes to stdout and never changes the exit code.
+
+An error that stops the credential lookup is one line on stderr in the form `Error [code]: message`, e.g., `Error [partial_source]: ...`. The code is one of the problem codes below. The tool prints this line on every command that looks up a credential, and also for an invalid profile name and for `--profile` given with `--config`. A run that writes its result to stdout, e.g., with `--output -`, prints this line first and then the JSON error envelope on the last line. Both forms come from the credentials standard. With them, a tool that runs `aa_auto_sdr` as a child process and hides its stderr can still find these lines and show them. Releases before 1.27.0 started the notice line with `notice:` and the error line with `error:`.
+
+Releases before 1.27.0 were less strict in three ways. They skipped a source that held only some of the four fields and went on to the next one. They filled in `${NAME}` in a `.env` value. They read the names in `.env` in any case. A setup that relied on one of these can now stop with an error, or use another source. `aa_auto_sdr --config-status` shows what the lookup finds.
 
 ### File permissions
 
@@ -107,7 +111,7 @@ When the tool reads a credential file that the group or other users can read, it
 `aa_auto_sdr --config-status` reports how the tool finds the credential. It makes no network call. It shows:
 
 - Every source in order, and which one matched.
-- A source that was skipped because it is partial, with the missing fields.
+- A source that holds only some of the four fields, with the missing fields. The sources below it are still listed.
 - The file path of the source that matched.
 - The client ID, masked as the first 4 characters, `****`, and the last 4 characters.
 - The secret as `****` when it is set. The tool never prints any character of the secret.
@@ -117,11 +121,12 @@ Add `--format json` to `--config-status` or `--show-config` for JSON on stdout. 
 
 When both `--profile` and `--config` are given, the JSON has the problem `profile_and_config_both_given` and the exit code is 2.
 
-A warning has a code too:
+A warning has a code too. `file_readable_by_others` is a code of the credentials standard. The other codes are this tool's own, which the standard allows:
 
 - `file_readable_by_others`. Other users of the computer can read a credential file.
 - `dotenv_unreadable`. The `.env` file cannot be read or is not UTF-8, so it was skipped.
-- `profile_name_breaks_rule`. The profile is read under a name that breaks the profile name rule.
+- `dotenv_name_not_read`. The `.env` file sets a credential name that is not upper case, so the tool did not read it.
+- `dotenv_value_read_as_written`. A credential field in `.env` holds `${`, and the tool read the value as written.
 - `empty_config_ignored`. `--config` was given an empty value, so it was ignored.
 
 A problem has a code. `file_unreadable` means that a file the lookup reads cannot be used: a `--config` file that does not exist, or a profile, a `--config` file or a `config.json` that is not valid JSON or does not hold one JSON object. The message names the file. The lookup stops there and does not go on to a lower source. `--profile-test --format json` reports the same code under `problems`.
@@ -169,14 +174,9 @@ Every answer must have a value; an empty answer stops the command with exit 10. 
 
 A profile name is one folder under `~/.aa/orgs/`. A name holds letters, digits, dots, underscores and hyphens only. It starts with a letter or a digit, and it is 64 characters or fewer. Every command that reads or writes a profile checks the name first and exits 10 with `error: invalid profile name '<name>'` when the name breaks the rule.
 
-A profile that already exists under a name that breaks the rule, e.g., a name with a space, is still read, with one warning. The reads are the credential lookup, `--profile-show`, `--profile-test`, and the reads of its snapshots, e.g., `--list-snapshots`, `--diff` and `--compare-with-prev`. A plain report run with such a profile works too, because it writes nothing into the profile folder. The warning names the release that will refuse to read such a profile as well.
+A profile folder that already exists under a name that breaks the rule, e.g., a name with a space, is not read and not written. Releases before 1.27.0 still read such a folder. Every command that names it exits 10 with `error: invalid profile name '<name>'`, before the tool signs in, and changes nothing. This holds for the credential lookup, `--profile-show`, `--profile-test`, `--profile-add`, `--profile-import`, and the reads and writes of its snapshots. `--profile-list` still shows the folder, so that you can see it and rename it.
 
-The tool does not write into such a folder. These commands exit 10 with `error: invalid profile name '<name>'` and write nothing:
-
-- `--profile-import NAME FILE --profile-overwrite` and `--profile-add NAME`.
-- A run with `--profile NAME` and `--snapshot`, `--auto-snapshot`, `--git-commit`, `--watch` or `--prune-snapshots`, also with `--dry-run`. The run stops before the tool signs in. With `--snapshot-dir` the snapshots go to that folder, so such a run works.
-
-The warning and the error give the command that renames the folder to a name that keeps the rule. Renaming the folder keeps the credential and the snapshots. Then use the new name with `--profile` or `AA_PROFILE`. On macOS and Linux:
+The error gives the command that renames the folder to a name that keeps the rule. Renaming the folder keeps the credential and the snapshots. Then use the new name with `--profile` or `AA_PROFILE`. On macOS and Linux:
 
 ```bash
 mv "$HOME/.aa/orgs/my prod" "$HOME/.aa/orgs/my-prod"
@@ -321,7 +321,7 @@ uv pip install 'aa-auto-sdr[notion]'
 | `NOTION_REGISTRY_DATABASE_ID` | Optional. Database ID for the SDR Registry. When set, `--format notion` and `--push-to-notion` runs also upsert one row per RSID into the named Notion database after writing the detail page. Unset = byte-identical page-only behavior. The integration must also be invited to the database. The database should have a single data source; if more than one is found, the tool uses the first and logs a `notion_registry_multi_source` warning. |
 | `NOTION_REGISTRY_COMPANY` | Optional. Company name written to the `Company` column of the registry row. When set, the registry row key becomes `(Company, RSID)` instead of RSID alone — required when one registry database holds multiple Adobe Analytics organizations. Precedence: `--notion-company` flag → this env var → the resolved Adobe global company id (generate path only); the push path uses the flag or this env var only. Unset leaves the `Company` property blank and keeps RSID-only keying. |
 
-Credentials are env vars only — they are **not** stored in profile `config.json`. The Notion commands also read these variables from a `.env` file. For these variables the file is loaded into the environment. The search starts inside the installed `aa_auto_sdr` package and goes up through the parent folders. It does not start in the working folder. So it finds a `.env` only in a folder above the place where the package is installed, e.g. the top folder of a source checkout that holds the virtual environment. This happens after the Adobe credential lookup, so it does not change which Adobe credential a run uses. The Adobe credential lookup reads `.env` in the working folder only. So a single `.env` file can hold both the Adobe keys and the Notion keys when you run the tool from a folder that is also above the installed package, e.g. the top folder of a source checkout. The variable names do not overlap. See [`CLI_REFERENCE.md`](CLI_REFERENCE.md#notion-integration) for usage examples.
+Credentials are env vars only — they are **not** stored in profile `config.json`. The Notion commands also read these variables from `.env` in the working folder, when the environment variable is not set. The tool reads that file the same way as the Adobe credential lookup does. It does not search parent folders, it does not load the file into the environment, and it reads each value as written. Releases before 1.27.0 searched for `.env` from the folder of the installed package upward and loaded it into the environment. So one `.env` file in the folder you run the tool from can hold both the Adobe keys and the Notion keys. The variable names do not overlap. See [`CLI_REFERENCE.md`](CLI_REFERENCE.md#notion-integration) for usage examples.
 
 ## See also
 

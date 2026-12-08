@@ -23,6 +23,8 @@ Python 3.11+ required. See [`README.md`](README.md) for first-time install.
 
 See [`docs/CONFIGURATION.md`](docs/CONFIGURATION.md) for the canonical no-space comma-separated scope form and the four-source resolution chain.
 
+The four credential fields come from one source. The lookup uses the first source that holds any of them. A source that holds only some of them, e.g., `ORG_ID` and `CLIENT_ID` in the environment with no `SECRET`, exits `CONFIG` (10) and names the missing fields. The lookup does not fall back to a lower source. In `.env`, only the upper-case names are read, and a value is read as written, with no `${NAME}` filled in.
+
 ### Auth: Profile Alternative
 
 ```bash
@@ -34,7 +36,7 @@ uv run aa_auto_sdr --config <path> ...      # credential from a JSON file (not w
 
 Profiles stored in `~/.aa/orgs/<name>/`. Profile overrides env vars.
 
-A profile name holds letters, digits, dots, underscores and hyphens only, starts with a letter or a digit, and is 64 characters or fewer. Every command that reads or writes a profile checks the name first. A name that breaks the rule exits `CONFIG` (10) with `error: invalid profile name '<name>'` and a short reason on stderr. A profile folder that already exists under such a name is still read, with one warning on stderr, so the credential lookup, `--profile-show`, `--profile-test`, snapshot reads and a plain report run still work. Every write into such a folder exits `CONFIG` (10) before sign-in and writes nothing: `--profile-import --profile-overwrite`, `--profile-add`, and `--profile NAME` with `--snapshot`, `--auto-snapshot`, `--git-commit`, `--watch` or `--prune-snapshots` (also with `--dry-run`, and not with `--snapshot-dir`). The warning and the error give the command that renames the folder, which keeps the credential and the snapshots. `--profile-add` also exits `CONFIG` (10) when an answer is empty, and exits `130` with `cancelled; profile not written` on stderr when you press Ctrl+C. In each of these cases nothing is written.
+A profile name holds letters, digits, dots, underscores and hyphens only, starts with a letter or a digit, and is 64 characters or fewer. Every command that reads or writes a profile checks the name first. A name that breaks the rule exits `CONFIG` (10) with `error: invalid profile name '<name>'` and a short reason on stderr. A profile folder that already exists under such a name is not read and not written: every command that names it, including the credential lookup, `--profile-show`, `--profile-test` and snapshot reads, exits `CONFIG` (10) before sign-in and changes nothing. The error gives the command that renames the folder, which keeps the credential and the snapshots. `--profile-list` still lists such a folder, so a name from that list can be refused. `--profile-add` also exits `CONFIG` (10) when an answer is empty, and exits `130` with `cancelled; profile not written` on stderr when you press Ctrl+C. In each of these cases nothing is written.
 
 ---
 
@@ -647,7 +649,7 @@ uv run aa_auto_sdr <RSID> --dry-run
 | Code | Meaning                                                     | Agent Action                                       |
 |------|-------------------------------------------------------------|----------------------------------------------------|
 | `0`  | Success                                                     | Continue; consume stdout output                    |
-| `1`  | Generic / uncategorized failure                             | Abort; read stderr (JSON error envelope or `error:` line, see Output Conventions) |
+| `1`  | Generic / uncategorized failure                             | Abort; read stderr (JSON error envelope, `Error [code]:` line or `error:` line, see Output Conventions) |
 | `2`  | Argument / usage error                                      | Abort; check `--help`                              |
 | `3`  | Diff `--warn-threshold` exceeded (diff itself ran OK)       | Notify; optionally escalate                        |
 | `10` | Bad config / missing credentials                            | Abort; run `--config-status` or `--validate-config` |
@@ -680,7 +682,8 @@ Exit code 1 takes precedence over 2 if both apply. Use `--explain-exit-code CODE
   {"error":{"code":10,"type":"ConfigError","message":"Missing credentials","hint":"..."}}
   ```
   `message` is scrubbed of secrets. `hint` is the first remediation line from `--explain-exit-code CODE`, or `""`.
-  Other commands print a plain `error:` line to stderr instead, even under `--output -`. This covers discovery, inspection, `--stats`, `--inventory-summary`, `--trending-window`, and the snapshot commands. Batch rejects `--output -` with a plain `error:` line too.
+  An error that stops the credential lookup is printed first as one line in the form `Error [code]: message`, with a problem code of the credentials standard, e.g., `partial_source`. The JSON error envelope then follows on the last line of stderr, so read the last line for the envelope. A notice line has the form `Notice [code]: message`. See `docs/CONFIGURATION.md` for the codes.
+  Other commands print a plain `error:` line to stderr instead, even under `--output -`. A credential error is the `Error [code]:` line there too. This covers discovery, inspection, `--stats`, `--inventory-summary`, `--trending-window`, and the snapshot commands. Batch rejects `--output -` with a plain `error:` line too.
 - `--run-summary-json PATH` writes a structured run summary to file or stdout (`-`). Generate / batch only — discovery, inspect, and diff routes ignore it.
 - **Mutex:** `--run-summary-json -` + `--output -` exits `OUTPUT` (15) before any work. `--agent-mode` applies the implicit `--output -`, so explicit `--run-summary-json -` triggers this on generate / batch routes.
 - **Mutex:** `--dry-run` + `--output -` on a single SDR exits `USAGE` (2) before any work, because the preview is plain text. `--agent-mode` alone does not trigger it: a single SDR under agent mode writes a file.

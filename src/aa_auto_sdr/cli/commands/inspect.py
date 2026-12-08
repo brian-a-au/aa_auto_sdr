@@ -117,7 +117,7 @@ def _bootstrap(
     try:
         creds = credentials.resolve(profile=profile)
     except ConfigError as e:
-        print(f"error: {e}", flush=True, file=sys.stderr)
+        print(credentials.error_line(e), flush=True, file=sys.stderr)
         return None, ExitCode.CONFIG.value
 
     try:
