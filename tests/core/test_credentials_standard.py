@@ -77,7 +77,8 @@ def test_different_dotenv_and_config_gives_a_notice_and_dotenv_wins(
     captured = capsys.readouterr()
     assert captured.out == ""
     assert captured.err == (
-        f"notice: The .env file and the config.json file in {tmp_path} hold different credentials. "
+        f"Notice [dotenv_and_config_differ]: The .env file and the config.json file in {tmp_path} hold different "
+        "credentials. "
         "This run uses the .env file.\n"
     )
 
@@ -100,27 +101,31 @@ def test_partial_config_beside_a_complete_dotenv_gives_no_notice(
     assert capsys.readouterr().err == ""
 
 
-def test_partial_environment_gives_a_notice_that_names_the_variables(
+def test_partial_environment_is_an_error_that_names_the_variables(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:
     monkeypatch.setenv("ORG_ID", A["org_id"])
     monkeypatch.setenv("CLIENT_ID", A["client_id"])
     _write(tmp_path / "config.json", B)
-    assert _resolve(tmp_path).source == "config.json"
-    err = capsys.readouterr().err
-    assert err.count("\n") == 1
-    assert err.startswith("notice: The environment variables set some credential fields and not SECRET, SCOPES,")
+    with pytest.raises(ConfigError) as caught:
+        _resolve(tmp_path)
+    assert caught.value.code == "partial_source"
+    assert caught.value.missing == ("secret", "scopes")
+    assert str(caught.value) == (
+        "The environment variables set some credential fields and not SECRET, SCOPES. The four fields must "
+        "come from one source. Set the missing fields in this source, or remove the fields that it sets."
+    )
+    assert capsys.readouterr().err == ""  # the command prints the error, and there is no notice
 
 
-def test_partial_dotenv_gives_a_notice(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
+def test_partial_dotenv_is_an_error(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
     _dotenv(tmp_path, {"org_id": A["org_id"]})
     _write(tmp_path / "config.json", B)
     found = _lookup(tmp_path)
-    assert found.creds is not None
-    assert found.creds.source == "config.json"
-    assert [(n.code, n.missing) for n in found.notices] == [
-        ("partial_source_skipped", ("client_id", "secret", "scopes"))
-    ]
+    assert found.creds is None
+    assert found.notices == []
+    assert [(p.code, p.missing) for p in found.problems] == [("partial_source", ("client_id", "secret", "scopes"))]
+    assert [s.kind for s in found.sources] == ["dotenv"]  # config.json is not read
     assert capsys.readouterr().err == ""  # lookup() reports, and only announce() prints
 
 
@@ -133,9 +138,7 @@ def test_dotenv_with_no_credential_field_is_not_a_source(tmp_path: Path, capsys:
     assert found.warnings == []
 
 
-def test_lookup_that_fails_names_the_partial_sources_in_the_error(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
+def test_lookup_stops_at_the_first_partial_source(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setenv("SECRET", A["secret"])
     _write(tmp_path / "config.json", {k: v for k, v in A.items() if k != "scopes"})
     found = _lookup(tmp_path)
@@ -143,12 +146,40 @@ def test_lookup_that_fails_names_the_partial_sources_in_the_error(
     assert found.error is not None
     assert found.error.code == "partial_source"
     assert found.error.missing == ("org_id", "client_id", "scopes")
-    message = str(found.error)
-    assert message.startswith("No credentials found.")
-    assert "environment variables has no org_id, client_id, scopes" in message
-    assert "config.json has no scopes" in message
+    assert str(found.error).startswith(
+        "The environment variables set some credential fields and not ORG_ID, CLIENT_ID, SCOPES."
+    )
+    assert A["secret"] not in str(found.error)
     assert found.notices == []
     assert [p.code for p in found.problems] == ["partial_source"]
+
+
+def test_the_config_check_lists_the_sources_below_a_partial_source(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv("SECRET", A["secret"])
+    _dotenv(tmp_path, B)
+    _write(tmp_path / "config.json", B)
+    found = _lookup(tmp_path, scan_all=True)
+    assert found.creds is None
+    assert [p.code for p in found.problems] == ["partial_source"]
+    assert [(s.kind, s.used, s.skipped) for s in found.sources] == [
+        ("environment", False, "partial"),
+        ("dotenv", False, "lower_priority"),
+        ("default_config", False, "lower_priority"),
+    ]
+
+
+def test_the_config_check_lists_config_json_below_a_partial_dotenv(tmp_path: Path) -> None:
+    _dotenv(tmp_path, {"org_id": A["org_id"]})
+    _write(tmp_path / "config.json", B)
+    found = _lookup(tmp_path, scan_all=True)
+    assert found.creds is None
+    assert [p.code for p in found.problems] == ["partial_source"]
+    assert [(s.kind, s.used, s.skipped) for s in found.sources] == [
+        ("dotenv", False, "partial"),
+        ("default_config", False, "lower_priority"),
+    ]
 
 
 def test_unknown_key_in_a_file_gives_one_debug_line(tmp_path: Path, caplog: pytest.LogCaptureFixture) -> None:
@@ -371,20 +402,22 @@ def test_name_outside_the_profiles_folder_is_refused_even_when_a_file_is_there(t
 
 
 @pytest.mark.parametrize("name", ["my profile", ".hidden", "-x", "kunde-münchen"])
-def test_existing_profile_with_an_old_style_name_is_read_with_one_warning_and_not_written(
+def test_existing_profile_with_an_old_style_name_is_not_read_and_not_written(
     tmp_path: Path, capsys: pytest.CaptureFixture[str], name: str
 ) -> None:
-    _write(tmp_path / ".aa" / "orgs" / name / "config.json", A)
-    creds = _resolve(tmp_path, profile=name)
-    assert creds.source == f"profile:{name}"
-    assert profiles.read_profile(name, base=tmp_path / ".aa")["client_id"] == A["client_id"]
-    with pytest.raises(ConfigError) as caught:
-        profiles.write_profile(name, B, base=tmp_path / ".aa")
-    assert caught.value.code == "invalid_profile_name"
-    assert profiles.read_profile(name, base=tmp_path / ".aa")["client_id"] == A["client_id"]
-    err = capsys.readouterr().err
-    assert err.count("\n") == 1
-    assert err.startswith(f"warning: profile name '{name}' breaks the profile name rule")
+    path = _write(tmp_path / ".aa" / "orgs" / name / "config.json", A)
+    before = path.read_bytes()
+    for call in (
+        lambda: _resolve(tmp_path, profile=name),
+        lambda: profiles.read_profile(name, base=tmp_path / ".aa"),
+        lambda: profiles.write_profile(name, B, base=tmp_path / ".aa"),
+    ):
+        with pytest.raises(ConfigError) as caught:
+            call()
+        assert caught.value.code == "invalid_profile_name"
+        assert "To rename it, run: " in str(caught.value)
+    assert path.read_bytes() == before
+    assert capsys.readouterr().err == ""
 
 
 @pytest.mark.parametrize("name", ["my profile", ".hidden", "a" * 65])
@@ -494,11 +527,12 @@ def test_scan_lists_the_profile_variable_below_a_profile_flag(tmp_path: Path, mo
     assert [s.kind for s in _lookup(tmp_path, profile="prod").sources] == ["flag_profile"]
 
 
-@pytest.mark.parametrize("name", ["missing", "../x"])
+@pytest.mark.parametrize("name", ["missing", "../x", "old name"])
 def test_scan_leaves_out_a_profile_variable_that_cannot_be_read(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, name: str
 ) -> None:
     _write(tmp_path / ".aa" / "orgs" / "prod" / "config.json", A)
+    _write(tmp_path / ".aa" / "orgs" / "old name" / "config.json", B)
     monkeypatch.setenv("AA_PROFILE", name)
     found = _lookup(tmp_path, profile="prod", scan_all=True)
     assert found.error is None
@@ -507,16 +541,17 @@ def test_scan_leaves_out_a_profile_variable_that_cannot_be_read(
     assert found.warnings == []
 
 
-def test_old_style_profile_name_warning_is_in_the_lookup_result(
+def test_old_style_profile_name_is_a_problem_in_the_lookup_result(
     tmp_path: Path, capsys: pytest.CaptureFixture[str]
 ) -> None:
     _write(tmp_path / ".aa" / "orgs" / "my profile" / "config.json", A)
     found = _lookup(tmp_path, profile="my profile")
+    assert found.creds is None
+    assert found.warnings == []
+    assert found.sources == []  # the file is not opened
+    assert [p.code for p in found.problems] == ["invalid_profile_name"]
+    assert found.problems[0].message.startswith("invalid profile name 'my profile': ")
     assert capsys.readouterr().err == ""
-    assert [w.code for w in found.warnings] == ["profile_name_breaks_rule"]
-    assert found.warnings[0].message.startswith("profile name 'my profile' breaks the profile name rule")
-    found.announce()
-    assert capsys.readouterr().err.count("\n") == 1
 
 
 def test_scrub_removes_the_secret_and_masks_the_client_id() -> None:
@@ -532,7 +567,7 @@ def test_scrub_leaves_a_very_short_value_alone() -> None:
     assert credentials.scrub("ConnectionError: Socket closed", creds) == "ConnectionError: Socket closed"
 
 
-# --- ${NAME} in a .env value (rule L3.4, notice dotenv_value_replaced) ------
+# --- ${NAME} in a .env value is read as written (rule L3.4) ----------------
 
 
 def _dotenv_lines(folder: Path, lines: list[str]) -> None:
@@ -545,50 +580,63 @@ def _lines(cred: dict[str, str], **override: str) -> list[str]:
     return [f"{k.upper()}={override.get(k, v)}" for k, v in cred.items()]
 
 
-def test_dotenv_value_that_is_filled_in_gives_a_notice_and_keeps_the_value(
+def test_dotenv_value_is_read_as_written_with_a_warning(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:
     monkeypatch.setenv("EXTRA_SCOPE", "additional_info.projectedProductContext")
     _dotenv_lines(tmp_path, _lines(A, scopes="openid,AdobeID,${EXTRA_SCOPE}"))
     found = _lookup(tmp_path)
-    # The value is still filled in. Release 1.27.0 reads it as written.
     assert found.creds is not None
-    assert found.creds.scopes == A["scopes"]
-    assert [(n.code, n.message) for n in found.notices] == [
+    assert found.creds.scopes == "openid,AdobeID,${EXTRA_SCOPE}"
+    assert found.notices == []
+    assert [(w.code, w.message) for w in found.warnings] == [
         (
-            "dotenv_value_replaced",
+            "dotenv_value_read_as_written",
             (
-                "The .env file sets SCOPES with ${NAME}, and this release fills it in from a variable. "
-                "Release 1.27.0 will read the value as written."
+                "The .env file sets SCOPES with ${NAME} in the value. The tool reads the value as written "
+                "and does not fill it in from a variable. Write the full value in the file."
             ),
         )
     ]
     assert capsys.readouterr().err == ""
     found.announce()
-    assert capsys.readouterr().err == f"notice: {found.notices[0].message}\n"
+    assert capsys.readouterr().err == f"warning: {found.warnings[0].message}\n"
 
 
-def test_dotenv_value_with_a_variable_that_is_not_set_gives_a_notice(tmp_path: Path) -> None:
+def test_dotenv_value_with_a_variable_that_is_not_set_is_read_as_written(tmp_path: Path) -> None:
     _dotenv_lines(tmp_path, _lines(A, scopes="openid,AdobeID,${EXTRA_SCOPE}"))
     found = _lookup(tmp_path)
     assert found.creds is not None
-    assert found.creds.scopes == "openid,AdobeID,"
-    assert [n.code for n in found.notices] == ["dotenv_value_replaced"]
+    assert found.creds.scopes == "openid,AdobeID,${EXTRA_SCOPE}"
+    assert [w.code for w in found.warnings] == ["dotenv_value_read_as_written"]
 
 
-def test_dotenv_notice_names_every_field_and_no_part_of_the_secret(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+@pytest.mark.parametrize("value", ['"openid,${EXTRA_SCOPE}"', "'openid,${EXTRA_SCOPE}'", "openid,$EXTRA_SCOPE"])
+def test_dotenv_value_in_quotes_or_with_a_bare_dollar_is_read_as_written(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, value: str
 ) -> None:
-    # The secret comes from a variable, so the filled-in value is the secret itself.
-    monkeypatch.setenv("SECRET_PART", A["secret"][4:])
-    _dotenv_lines(tmp_path, _lines(A, secret=A["secret"][:4] + "${SECRET_PART}", org_id="${ORG_PART}@AdobeOrg"))
-    monkeypatch.setenv("ORG_PART", A["org_id"].removesuffix("@AdobeOrg"))
+    monkeypatch.setenv("EXTRA_SCOPE", "x")
+    _dotenv_lines(tmp_path, _lines(A, scopes=value))
     found = _lookup(tmp_path)
     assert found.creds is not None
-    assert found.creds.secret == A["secret"]
-    assert [n.code for n in found.notices] == ["dotenv_value_replaced"]
-    message = found.notices[0].message
-    assert message.startswith("The .env file sets ORG_ID, SECRET with ${NAME},")
+    assert found.creds.scopes == value.strip("\"'")
+    # The warning is for `${`. A bare `$NAME` was never filled in, so it gets none.
+    assert [w.code for w in found.warnings] == (["dotenv_value_read_as_written"] if "${" in value else [])
+
+
+def test_dotenv_warning_names_every_field_and_no_part_of_the_secret(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv("SECRET_PART", A["secret"][4:])
+    monkeypatch.setenv("ORG_PART", A["org_id"].removesuffix("@AdobeOrg"))
+    _dotenv_lines(tmp_path, _lines(A, secret=A["secret"][:4] + "${SECRET_PART}", org_id="${ORG_PART}@AdobeOrg"))
+    found = _lookup(tmp_path)
+    assert found.creds is not None
+    assert found.creds.secret == A["secret"][:4] + "${SECRET_PART}"
+    assert found.creds.org_id == "${ORG_PART}@AdobeOrg"
+    assert [w.code for w in found.warnings] == ["dotenv_value_read_as_written"]
+    message = found.warnings[0].message
+    assert message.startswith("The .env file sets ORG_ID, SECRET with ${NAME} in the value.")
     for i in range(len(A["secret"]) - 3):
         assert A["secret"][i : i + 4] not in message
     assert "SECRET_PART" not in message
@@ -627,13 +675,13 @@ def test_dotenv_below_the_winning_source_gives_no_notice(tmp_path: Path, monkeyp
         assert found.notices == []
 
 
-def test_partial_dotenv_with_a_filled_in_value_gives_both_notices(
+def test_partial_dotenv_with_a_dollar_value_gives_the_error_and_the_warning(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     monkeypatch.setenv("EXTRA_SCOPE", "x")
     _dotenv_lines(tmp_path, [f"ORG_ID={A['org_id']}", "SCOPES=openid,${EXTRA_SCOPE}"])
     _write(tmp_path / "config.json", B)
     found = _lookup(tmp_path)
-    assert found.creds is not None
-    assert found.creds.source == "config.json"
-    assert sorted(n.code for n in found.notices) == ["dotenv_value_replaced", "partial_source_skipped"]
+    assert found.creds is None
+    assert [p.code for p in found.problems] == ["partial_source"]
+    assert [w.code for w in found.warnings] == ["dotenv_value_read_as_written"]

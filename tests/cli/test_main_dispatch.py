@@ -32,7 +32,7 @@ def test_profile_add_with_an_empty_name_is_a_config_error(
     monkeypatch.setattr("builtins.input", no_prompt)
     rc = run(["--profile-add", ""])
     assert rc == 10
-    assert "error: invalid profile name ''" in capsys.readouterr().err
+    assert "Error [invalid_profile_name]: invalid profile name ''" in capsys.readouterr().err
     assert list(tmp_path.rglob("config.json")) == []
 
 
