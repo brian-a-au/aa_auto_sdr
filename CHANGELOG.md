@@ -2,7 +2,7 @@
 
 All notable changes to this project will be documented in this file. Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
-## [Unreleased]
+## [1.27.0] — 2026-12-08
 
 **This release can change which credential the tool uses.** It applies Level 3 of the Adobe credentials standard, which makes the credential lookup strict. A setup that worked before can now stop with an error, or use another source. Releases 1.26.0 and 1.26.1 printed a notice or a warning in each of these situations, and those messages named this release. Run `aa_auto_sdr --config-status` to see what the lookup finds.
 
