@@ -2,6 +2,12 @@
 
 All notable changes to this project will be documented in this file. Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
+## [Unreleased]
+
+### Changed
+
+- **The tool requires `aanalytics2` 0.5.7 or later.** Before, it allowed 0.5.5 and later. Releases before 0.5.7 required `mcp`, `pytest` and `pathlib`, which the tool never uses. In 0.5.7 they are optional. In this repo's lock file, the move to 0.5.7 removed 18 packages, e.g., `mcp`. Before, a person who already had 0.5.5 or 0.5.6 kept it when they upgraded `aa-auto-sdr`, and kept those packages too. They now get 0.5.7.
+
 ## [1.27.0] — 2026-12-08
 
 **This release can change which credential the tool uses.** It applies Level 3 of the Adobe credentials standard, which makes the credential lookup strict. A setup that worked before can now stop with an error, or use another source. Releases 1.26.0 and 1.26.1 printed a notice or a warning in each of these situations, and those messages named this release. Run `aa_auto_sdr --config-status` to see what the lookup finds.

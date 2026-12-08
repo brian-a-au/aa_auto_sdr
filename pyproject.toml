@@ -32,11 +32,12 @@ classifiers = [
     "Topic :: Office/Business",
 ]
 dependencies = [
-    # 0.5.4 first supports raw dimensions AND metrics without column loss, but
-    # every 0.5.4 release is yanked on PyPI, so 0.5.5 is the real floor. It
-    # also stays clear of 0.5.3, which crashed at import with
-    # `ModuleNotFoundError: No module named 'jwt'` (upstream issue #116).
-    "aanalytics2>=0.5.5",
+    # 0.5.7 is the first release that does not require `mcp`, `pytest` and
+    # `pathlib`, which the tool never imports (upstream issue #117). Older
+    # releases also had other faults: every 0.5.4 release is yanked, and 0.5.3
+    # crashed at import with `ModuleNotFoundError: No module named 'jwt'`
+    # (upstream issue #116).
+    "aanalytics2>=0.5.7",
     "openpyxl>=3.1.0",
     "pandas>=2.3.3,<4",
     # Reads a `.env` file in the working folder as a credential source.
