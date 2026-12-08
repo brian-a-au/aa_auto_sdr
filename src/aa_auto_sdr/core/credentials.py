@@ -7,7 +7,7 @@ returns the credential or raises ConfigError.
 Order (highest first): `--config <path>` or `--profile <name>`, the
 `AA_PROFILE` variable, the environment variables, `.env` in the working
 folder, `config.json` in the working folder. The four fields always come from
-one source.
+one source, and the first source that holds any of them must hold all four.
 """
 
 from __future__ import annotations
@@ -27,10 +27,7 @@ _REQUIRED_FIELDS = ("org_id", "client_id", "secret", "scopes")
 # Keys a credential file may hold. `sandbox` is accepted and ignored.
 _KNOWN_FILE_KEYS = (*_REQUIRED_FIELDS, "sandbox")
 
-# The release that applies the Level 3 rules of the credentials standard, and
-# that refuses to read a profile whose name breaks rule L1.4. The notices
-# about those rules name it.
-STRICT_LOOKUP_RELEASE = "1.27.0"
+_ENV_NAMES = tuple(f.upper() for f in _REQUIRED_FIELDS)
 
 MASK = "****"
 _SCRUB_MIN_LENGTH = 8
@@ -151,35 +148,28 @@ def _from_dotenv(working_dir: Path) -> tuple[Credentials, list[str], list[str]] 
     searched. Returns None when there is no file. Raises ConfigError when the
     file cannot be read; `lookup()` turns that into a warning and goes on.
 
-    python-dotenv fills in `${NAME}` in a value. This release keeps doing so,
-    and also returns the credential fields whose value was filled in, for the
-    notice `dotenv_value_replaced` (rule L3.4 of the credentials standard).
+    Each value is read as written: `${NAME}` in a value is not filled in from
+    a variable (rule L3.4 of the credentials standard). Only the upper-case
+    names `ORG_ID`, `CLIENT_ID`, `SECRET` and `SCOPES` are read (rule L2.2).
 
-    The credential names are read in any case, e.g. `secret` for `SECRET`.
-    This release keeps doing so. The third item is the names, as written in
-    the file, that are not upper case and that gave a field a value other than
-    the upper-case name gives. Release 1.27.0 reads only the upper-case names
-    (rule L2.2), so these names are the ones that change the result. They are
-    for the notice `variable_name_case`."""
+    The second item is the credential names that the file writes in another
+    case, e.g. `secret`. They are not read. The third item is the fields
+    whose value holds `${`. Both are for warnings, and neither holds a value."""
     from dotenv import dotenv_values
 
     path = working_dir / ".env"
     if not os.path.exists(path):
         return None
-    # .env files use the UPPERCASE env-var contract (ORG_ID, ...) per .env.example;
-    # normalize to the lowercase keys `_from_dict` expects, mirroring `_from_env`.
     try:
-        raw = dotenv_values(path)
-        values = {k.lower(): v for k, v in raw.items()}
-        as_written = {k.lower(): v for k, v in dotenv_values(path, interpolate=False).items()}
+        raw = dotenv_values(path, interpolate=False)
     except OSError as exc:
         raise ConfigError(f".env: could not read {path}: {exc.strerror or exc}") from exc
     except UnicodeDecodeError as exc:
         raise ConfigError(f".env: {path} is not valid UTF-8: {exc}") from exc
-    replaced = [f for f in _REQUIRED_FIELDS if values.get(f) != as_written.get(f)]
-    changed = [f for f in _REQUIRED_FIELDS if _text(values.get(f)) != _text(raw.get(f.upper()))]
-    other_case = [k for k in raw if k.lower() in changed and k != k.lower().upper()]
-    return _from_dict(values, source=".env"), replaced, other_case
+    values = {name.lower(): raw.get(name) for name in _ENV_NAMES}
+    other_case = [k for k in raw if k.upper() in _ENV_NAMES and k not in _ENV_NAMES]
+    not_filled = [f for f in _REQUIRED_FIELDS if "${" in (values[f] or "")]
+    return _from_dict(values, source=".env"), other_case, not_filled
 
 
 def _read_json_source(path: Path, label: str, source: str) -> tuple[Credentials, bool]:
@@ -264,7 +254,19 @@ class Lookup:
         for warning in self.warnings:
             notices.say("warning", warning.message)
         for notice in self.notices:
-            notices.say("notice", notice.message)
+            notices.say("notice", notice.message, code=notice.code)
+
+
+def error_line(error: ConfigError, *, default_code: str | None = "no_credential") -> str:
+    """The stderr line for a credential error: `Error [code]: message`.
+
+    This is the form of the credentials standard, so a tool that runs this
+    one as a child process and hides its stderr can find the line and show
+    it. An error of the lookup that has no code is `no_credential`, as in the
+    config check. With `default_code=None`, an error with no code keeps the
+    plain `error: message` form."""
+    code = error.code or default_code
+    return f"Error [{code}]: {error}" if code else f"error: {error}"
 
 
 _config_path: Path | None = None
@@ -351,18 +353,23 @@ _PARTIAL_NAMES = {
 }
 
 
-def _skip_partial(out: Lookup, report: SourceReport) -> None:
-    """Record a source that holds some of the four fields and not all of them."""
+def _fail_partial(out: Lookup, report: SourceReport) -> None:
+    """Stop the lookup at a source that holds some of the four fields and not all of them.
+
+    The four fields come from one source (rule L3.2), so the lookup does not
+    go on to a lower source."""
     report.skipped = "partial"
     upper = report.kind in ("environment", "dotenv")
     names = ", ".join(f.upper() if upper else f for f in report.missing)
-    out.notices.append(
-        Message(
-            "partial_source_skipped",
-            f"{_PARTIAL_NAMES[report.kind]} set some credential fields and not {names}, so this source "
-            f"was skipped. Release {STRICT_LOOKUP_RELEASE} will stop with an error in this situation.",
-            tuple(report.missing),
-        )
+    _fail(
+        out,
+        _error(
+            f"{_PARTIAL_NAMES[report.kind]} set some credential fields and not {names}. The four fields "
+            "must come from one source. Set the missing fields in this source, or remove the fields that "
+            "it sets.",
+            "partial_source",
+            list(report.missing),
+        ),
     )
 
 
@@ -389,12 +396,10 @@ def _lookup_profile(out: Lookup, name: str, kind: str, profiles_base: Path | Non
     logger.debug("resolve attempt source=profile:%s", name)
     out.profile = name
     try:
-        warning = profiles.profile_name_warning(name, base=profiles_base)
+        profiles.check_profile_name(name, base=profiles_base)
     except ConfigError as exc:
         _fail(out, exc)
         return
-    if warning:
-        out.warnings.append(Message("profile_name_breaks_rule", warning))
     path = profiles.profile_config_path(name, base=profiles_base)
     if not os.path.exists(path):
         _fail(out, _error(f"Profile '{name}' not found at {path}", "profile_not_found"))
@@ -438,28 +443,28 @@ def _read_dotenv(out: Lookup, working_dir: Path, *, quiet: bool = False) -> tupl
         return None
     if read is None:
         return None
-    creds, replaced, other_case = read
+    creds, other_case, not_filled = read
     report = _report(out, "dotenv", ".env", path, creds)
     if other_case and not quiet:
-        # The notice names the names as written. It never holds a value.
+        # The warning names the names as written. It never holds a value.
         names = ", ".join(other_case)
-        what, it = ("a name that is", "it") if len(other_case) == 1 else ("names that are", "them")
-        out.notices.append(
+        is_are, it = ("is", "it") if len(other_case) == 1 else ("are", "them")
+        out.warnings.append(
             Message(
-                "variable_name_case",
-                f"The .env file sets a credential field with {names}, {what} not upper case, and this release "
-                f"reads {it}. Release {STRICT_LOOKUP_RELEASE} will read only the names ORG_ID, CLIENT_ID, SECRET "
-                "and SCOPES in .env, so the result can change. Write the names in upper case.",
+                "dotenv_name_not_read",
+                f"The .env file sets {names}, which {is_are} not upper case, so the tool does not read {it}. "
+                "The tool reads only the names ORG_ID, CLIENT_ID, SECRET and SCOPES in .env. "
+                "Write the names in upper case.",
             )
         )
-    if replaced and not quiet:
-        # The notice names the fields only. A value can hold the secret.
-        out.notices.append(
+    if not_filled and not quiet:
+        # The warning names the fields only. A value can hold the secret.
+        out.warnings.append(
             Message(
-                "dotenv_value_replaced",
-                f"The .env file sets {', '.join(f.upper() for f in replaced)} with ${{NAME}}, and this "
-                f"release fills it in from a variable. Release {STRICT_LOOKUP_RELEASE} will read the value "
-                "as written.",
+                "dotenv_value_read_as_written",
+                f"The .env file sets {', '.join(f.upper() for f in not_filled)} with ${{NAME}} in the value. "
+                "The tool reads the value as written and does not fill it in from a variable. "
+                "Write the full value in the file.",
             )
         )
     return (report, creds)
@@ -489,7 +494,9 @@ def _same_credential(a: Credentials, b: Credentials) -> bool:
 def _lookup_ambient(out: Lookup, working_dir: Path, *, scan_all: bool, explicit_won: bool) -> None:
     """The environment variables, then .env, then config.json.
 
-    The first complete source wins. A partial source is skipped with a notice.
+    The first source that holds any of the four fields wins, and it must hold
+    all four. A source that holds only some of them stops the lookup with an
+    error. With `scan_all` the sources below it are still listed.
     When `explicit_won` is true a profile or a --config file already gave the
     credential, and these sources are only listed for the config check."""
     found = explicit_won
@@ -504,7 +511,9 @@ def _lookup_ambient(out: Lookup, working_dir: Path, *, scan_all: bool, explicit_
         _use(out, env_report, env_creds)
         found = True
     elif env_report.fields:
-        _skip_partial(out, env_report)
+        # The lookup stops here. The config check still lists the sources below.
+        _fail_partial(out, env_report)
+        found = True
     if found and not scan_all:
         return
 
@@ -520,7 +529,10 @@ def _lookup_ambient(out: Lookup, working_dir: Path, *, scan_all: bool, explicit_
             _use(out, report, creds)
             found = dotenv_won = True
         elif report.fields:
-            _skip_partial(out, report)
+            _fail_partial(out, report)
+            if not scan_all:
+                return
+            found = True
 
     # Reached when nothing won yet, when .env won (config.json is read to
     # compare the two), or for the config check.
@@ -547,24 +559,19 @@ def _lookup_ambient(out: Lookup, working_dir: Path, *, scan_all: bool, explicit_
             _use(out, report, creds)
             found = True
         elif _holds_credential_field(report):
-            _skip_partial(out, report)
+            _fail_partial(out, report)
+            return
 
     if not found:
         logger.error("creds_not_found", extra={"error_class": "ConfigError"})
-        partial = [s for s in out.sources if s.skipped == "partial"]
-        message = (
-            "No credentials found. Set ORG_ID/CLIENT_ID/SECRET/SCOPES env vars, "
-            "create a profile (--profile-add), or place a config.json in the working directory."
+        _fail(
+            out,
+            _error(
+                "No credentials found. Set ORG_ID/CLIENT_ID/SECRET/SCOPES env vars, "
+                "create a profile (--profile-add), or place a config.json in the working directory.",
+                "no_credential",
+            ),
         )
-        if partial:
-            # The run stops here, so the missing fields go in the error and
-            # the "release 1.27.0 will stop" notices are dropped.
-            out.notices = [n for n in out.notices if n.code != "partial_source_skipped"]
-            details = "; ".join(f"{s.name} has no {', '.join(s.missing)}" for s in partial)
-            missing = [f for f in _REQUIRED_FIELDS if any(f in s.missing for s in partial)]
-            _fail(out, _error(f"{message} Incomplete sources: {details}.", "partial_source", missing))
-        else:
-            _fail(out, _error(message, "no_credential"))
 
 
 def lookup(
@@ -646,7 +653,7 @@ class ResolutionEntry:
     priority: int  # 1 (highest) → N (lowest)
     source: str  # human label
     matched: bool  # True if this source produced the resolved value
-    missing: tuple[str, ...] = ()  # for a source skipped as partial, the fields it lacks
+    missing: tuple[str, ...] = ()  # for a source that holds only some of the four fields, the fields it lacks
 
 
 def validate_only(
@@ -710,8 +717,10 @@ def resolution_chain(
       3. .env (cwd)         (when .env exists in cwd AND fills the four vars)
       4. config.json (cwd)  (when ./config.json exists and fills the four fields)
 
-    The first source that fully populates the four required fields wins.
-    Subsequent entries are reported with `matched=False`. A profile or a
+    The first source that holds any of the four fields wins, and it must
+    hold all four. A source that holds only some stops the lookup, and its
+    entry has the missing fields. Later entries are reported with
+    `matched=False`. A profile or a
     --config file halts the lookup, so no later source matches even when the
     profile itself cannot resolve."""
     found = lookup(profile=profile, config=config, profiles_base=profiles_base, working_dir=working_dir, scan_all=True)

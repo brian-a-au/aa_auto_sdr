@@ -124,7 +124,7 @@ class TestProfileOverwrite:
         src = _make_creds_file(tmp_path)
         rc = cmd.import_run(name, str(src), base=aa_base, overwrite=True)
         assert rc == ExitCode.CONFIG.value
-        assert f"error: invalid profile name '{name}'" in capsys.readouterr().err
+        assert f"Error [invalid_profile_name]: invalid profile name '{name}'" in capsys.readouterr().err
         assert sorted(p for p in tmp_path.rglob("config.json")) == []
 
     def test_import_still_refuses_dangling_config_symlink(self, aa_base: Path, tmp_path: Path) -> None:

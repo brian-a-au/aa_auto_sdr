@@ -522,7 +522,7 @@ Retries fire only on transient failures; permanent errors (auth, validation, unk
 | Command | Purpose |
 |---|---|
 | `aa_auto_sdr --show-config [--format json]` | Show which credential source resolved (env / profile / `--config` file / .env / config.json), the masked client ID, the secret as `****`, and the scopes. `--format json` prints the `adobe-credentials/v1/config-check` JSON. |
-| `aa_auto_sdr --config-status [--format json]` | Print the full credential resolution chain, with every source checked, which one matched, and the missing fields of a source skipped as partial. Makes no network call. `--format json` prints the `adobe-credentials/v1/config-check` JSON. Exit 0 when a credential was found, 10 when not. |
+| `aa_auto_sdr --config-status [--format json]` | Print the full credential resolution chain, with every source checked, which one matched, and the missing fields of a source that holds only some of the four fields. Makes no network call. `--format json` prints the `adobe-credentials/v1/config-check` JSON. Exit 0 when a credential was found, 10 when not. |
 | `aa_auto_sdr --validate-config` | Resolve and validate credential shape **without** calling Adobe. Exit 0 on valid, 10 on missing fields or malformed `org_id`. |
 | `aa_auto_sdr --sample-config` | Emit a `config.json` template to stdout. |
 

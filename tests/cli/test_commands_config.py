@@ -114,7 +114,7 @@ def test_profile_add_rejects_an_unsafe_name_before_prompting(
     rc = cmd.profile_add(name, base=base)
     assert rc == 10
     captured = capsys.readouterr()
-    assert f"error: invalid profile name '{name}'" in captured.err
+    assert f"Error [invalid_profile_name]: invalid profile name '{name}'" in captured.err
     assert prompts == []
     assert captured.out == ""
     assert list(tmp_path.rglob("config.json")) == []

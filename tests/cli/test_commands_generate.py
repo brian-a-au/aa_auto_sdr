@@ -326,20 +326,22 @@ def test_generate_pipe_no_creds_emits_envelope_to_stderr(
     assert rc == 10
     captured = capsys.readouterr()
     assert captured.out == ""  # stdout silent
-    payload = json.loads(captured.err.strip())
+    error_line, envelope_line = captured.err.splitlines()
+    assert error_line.startswith("Error [no_credential]: ")
+    payload = json.loads(envelope_line)
     assert payload["error"]["code"] == 10
     assert payload["error"]["type"] == "ConfigError"
 
 
 def test_generate_non_pipe_no_creds_prints_to_stderr(monkeypatch: pytest.MonkeyPatch, tmp_path: Path, capsys) -> None:
-    """Non-pipe path keeps the legacy human-readable error on stdout."""
+    """Non-pipe path prints the error line of the credentials standard on stderr."""
     for v in ("ORG_ID", "CLIENT_ID", "SECRET", "SCOPES", "AA_PROFILE"):
         monkeypatch.delenv(v, raising=False)
     monkeypatch.chdir(tmp_path)
     rc = cmd.run(rsid="demo.prod", output_dir=tmp_path, format_name="json", profile=None)
     assert rc == 10
     captured = capsys.readouterr()
-    assert "error:" in captured.err
+    assert captured.err.startswith("Error [no_credential]: ")
 
 
 @patch("aa_auto_sdr.cli.commands.generate.AaClient")

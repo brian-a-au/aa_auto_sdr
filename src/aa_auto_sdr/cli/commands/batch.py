@@ -306,7 +306,7 @@ def _run_impl(
     try:
         creds = credentials.resolve(profile=profile)
     except ConfigError as e:
-        print(f"error: {e}", file=sys.stderr, flush=True)
+        print(credentials.error_line(e), file=sys.stderr, flush=True)
         return ExitCode.CONFIG.value
 
     try:

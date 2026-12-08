@@ -746,32 +746,21 @@ def run(argv: list[str]) -> int:
         credentials.set_config_path(None)
 
 
-def _writes_into_profile_folder(ns: argparse.Namespace) -> bool:
-    """True when the command writes into the folder of `--profile`.
-
-    These commands write snapshots into `<profile>/snapshots`, or delete them
-    there: `--snapshot`, `--auto-snapshot`, `--git-commit`, `--watch` and
-    `--prune-snapshots`. A dry run counts too, so that it ends the same way as
-    the run it previews. With `--snapshot-dir` the snapshots go to that folder
-    and not into the profile folder. A plain report run writes nothing there."""
-    if getattr(ns, "snapshot_dir", None):
-        return False
-    return any(
-        getattr(ns, flag, False) for flag in ("snapshot", "auto_snapshot", "git_commit", "watch", "prune_snapshots")
-    )
-
-
-def _early_error(ns: argparse.Namespace, message: str, exit_code: int) -> int:
+def _early_error(ns: argparse.Namespace, message: str, exit_code: int, *, code: str | None = None) -> int:
     """Report an error found before any command runs. Returns `exit_code`.
 
     A run that writes its result to stdout gets the JSON error envelope on
-    stderr, like every later error of such a run."""
+    stderr, like every later error of such a run. An error with a code of the
+    credentials standard is first printed as `Error [code]: message`, so that
+    a tool that runs this one as a child process can find it."""
+    if code:
+        print(f"Error [{code}]: {message}", file=sys.stderr, flush=True)
     if is_stdout_path(getattr(ns, "output", None)):
         from aa_auto_sdr.output.error_envelope import emit_error_envelope
 
         error_class = ValueError if exit_code == ExitCode.USAGE.value else ConfigError
         emit_error_envelope(error_class(message), exit_code)
-    else:
+    elif not code:
         print(f"error: {message}", file=sys.stderr)
     return exit_code
 
@@ -821,12 +810,12 @@ def _run(argv: list[str]) -> int:
             from aa_auto_sdr.cli.commands import config as config_cmd
 
             config_cmd.print_config_check_json(profile=ns.profile, config=ns.config)
-        return _early_error(ns, message, ExitCode.USAGE.value)
+        return _early_error(ns, message, ExitCode.USAGE.value, code="profile_and_config_both_given")
     # --profile-test names a profile too, so the message names the option the person typed.
     # An empty name still counts as the option being given.
     if ns.config and ns.profile_test is not None:
         message = "--profile-test and --config cannot be used together. Give one of them."
-        return _early_error(ns, message, ExitCode.USAGE.value)
+        return _early_error(ns, message, ExitCode.USAGE.value, code="profile_and_config_both_given")
     from aa_auto_sdr.core import credentials
 
     credentials.set_config_path(ns.config)
@@ -834,15 +823,13 @@ def _run(argv: list[str]) -> int:
     # The profile name also selects the snapshot folder, so it is checked
     # before any command builds a path from it. The two config check commands
     # are left out: they report an invalid name themselves, also as JSON.
-    # A command that writes into the profile folder is checked for writing,
-    # so that it stops here, before sign-in, and not at the end of a long run.
     if ns.profile is not None and not (ns.show_config or ns.config_status):
         from aa_auto_sdr.core import profiles
 
         try:
-            profiles.check_profile_name(ns.profile, write=_writes_into_profile_folder(ns))
+            profiles.check_profile_name(ns.profile)
         except ConfigError as exc:
-            return _early_error(ns, str(exc), ExitCode.CONFIG.value)
+            return _early_error(ns, str(exc), ExitCode.CONFIG.value, code=exc.code)
 
     # v1.10.0 — sampling flag mode-scoping. Uses raise SystemExit (not return)
     # so the exit happens before setup_logging/run_start fire — matches argparse's
