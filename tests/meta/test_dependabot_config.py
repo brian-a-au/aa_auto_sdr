@@ -93,3 +93,14 @@ def test_every_required_workflow_is_listed_for_the_auto_merge_trigger() -> None:
     assert required == re.findall(r'--required-check "([^"]+)"', POLICY)
     assert "dependabot-policy" in required
     assert "dependency-review" in required
+
+
+def test_caches_are_off_and_only_auto_merge_applies() -> None:
+    for text in (POLICY, AUTO_MERGE):
+        assert "enable-cache: false" in text
+    assert "--apply" in AUTO_MERGE
+    assert "--apply" not in POLICY
+    assert "\n  pull_request:" not in AUTO_MERGE
+    assert "persist-credentials: false" in AUTO_MERGE
+    assert "github.event.workflow_run.head_repository.full_name == github.repository" in AUTO_MERGE
+    assert "github.event.workflow_run.conclusion == 'success'" in AUTO_MERGE
