@@ -3,8 +3,9 @@
 The PyPI trusted publisher is registered for workflow `release.yml` and
 environment `pypi`. A signed tag push is the release decision: it builds,
 publishes, creates the GitHub Release and checks what was published, with no
-approval step. Every gate is in the build job, and publish needs it. A manual
-run is a dry run of the build job only. These tests read the
+approval step. Every gate is in the checks, build or check-dist job, and
+publish needs the last two. The build job installs no development package. A
+manual run is a dry run of those three jobs. These tests read the
 workflow as text, since the project has no YAML dependency.
 """
 
@@ -62,41 +63,203 @@ def test_triggers_are_tag_push_and_manual_dry_run() -> None:
 
 
 def test_jobs_are_build_publish_github_release_verify_release() -> None:
-    assert list(_jobs()) == ["build", "publish", "github-release", "verify-release"]
+    assert list(_jobs()) == ["checks", "build", "check-dist", "publish", "github-release", "verify-release"]
 
 
-def test_build_runs_for_every_trigger_with_read_only_contents() -> None:
-    lines = _job_lines("build")
-    assert not any(line.startswith("if:") for line in lines)
-    assert "environment: pypi" not in lines
-    assert re.search(r"^    permissions:\n      contents: read\n    \S", _jobs()["build"], re.MULTILINE)
+def test_checks_and_build_run_for_every_trigger_with_read_only_contents() -> None:
+    for job in ("checks", "build", "check-dist"):
+        lines = _job_lines(job)
+        assert not any(line.startswith("if:") for line in lines)
+        assert "environment: pypi" not in lines
+        assert re.search(r"^    permissions:\n      contents: read\n    \S", _jobs()[job], re.MULTILINE)
 
 
-def test_build_keeps_every_release_check() -> None:
+def test_every_release_check_still_runs_before_publish() -> None:
+    """Each check that the build job ran before now runs in checks, build or check-dist."""
+    jobs = _jobs()
+    expected = {
+        "checks": (
+            "ruff check",
+            "ruff format --check",
+            "uv lock --check",
+            "scripts/check_version_sync.py",
+            "pytest",
+        ),
+        "build": (
+            "- name: Verify tag matches package version",
+            "- name: Verify tagged commit is on main",
+            "- name: Verify tag is signed and annotated",
+            "scripts/extract_release_notes.py",
+            "uv build",
+            "sha256sum",
+            "actions/upload-artifact@",
+        ),
+        "check-dist": (
+            "sha256sum -c",
+            "scripts/check_distribution_readme_links.py",
+            "--help",
+            '"$venv/bin/aa_auto_sdr" -V',
+        ),
+    }
+    for job, needles in expected.items():
+        for needle in needles:
+            assert needle in jobs[job], f"{job} job lost `{needle}`"
+
+
+def test_build_job_installs_no_development_package() -> None:
     build = _jobs()["build"]
-    for needle in (
-        "ruff check",
-        "ruff format --check",
-        "uv lock --check",
-        "scripts/check_version_sync.py",
+    for word in (
+        "--dev",
+        "--all-extras",
+        "--extra",
+        "uvx",
+        "--group dev",
+        "--only-dev",
+        "--all-groups",
+        "pip install",
+        "ruff",
         "pytest",
-        "scripts/extract_release_notes.py",
-        "uv build",
-        "scripts/check_distribution_readme_links.py",
-        "--help",
-        '"$venv/bin/aa_auto_sdr" -V',
-        "- name: Verify tag matches package version",
-        "- name: Verify tagged commit is on main",
-        "- name: Verify tag is signed and annotated",
-        "sha256sum",
-        "actions/upload-artifact@",
     ):
-        assert needle in build, f"build job lost `{needle}`"
+        assert word not in build, f"build job has `{word}`"
+    assert "uv sync --locked --only-group build --no-install-project" in build
+    assert "uv build --no-build-isolation --out-dir dist/packages" in build
+    assert "enable-cache: false" in build
+    for line in build.splitlines():
+        if "uv run" in line:
+            assert "--no-project" in line, line
+    assert re.search(r'^          version: "?0\.13\.6"?$', build, re.MULTILINE)
+    assert "enable-cache: true" not in build
+
+
+BUILD_UV_COMMANDS = (
+    "uv sync --locked --only-group build --no-install-project",
+    'uv run --no-project python scripts/extract_release_notes.py "$VERSION" dist/RELEASE_NOTES.md',
+    "uv build --no-build-isolation --out-dir dist/packages",
+)
+
+
+def _step_names(job: str) -> list[str]:
+    steps = re.split(r"^      - ", _jobs()[job], flags=re.MULTILINE)[1:]
+    return [
+        re.match(r"name: (.+)", step).group(1) if step.startswith("name:") else step.split("\n")[0] for step in steps
+    ]
+
+
+def test_build_job_runs_only_the_allowed_uv_commands() -> None:
+    """Each uv or uvx command in build is one of the allowed lines, so no option can add a package."""
+    commands = []
+    for line in _jobs()["build"].splitlines():
+        body = line.strip().removeprefix("run: ")
+        if re.search(r"(^|[\s;&|($`])uvx?(\s|$)", body):
+            commands.append(body)
+    assert sorted(commands) == sorted(BUILD_UV_COMMANDS)
+
+
+def test_every_setup_uv_step_pins_uv() -> None:
+    found = 0
+    for job, text in _jobs().items():
+        for step in re.split(r"^      - ", text, flags=re.MULTILINE)[1:]:
+            if "astral-sh/setup-uv@" in step:
+                found += 1
+                assert re.search(r'^          version: "0\.13\.6"$', step, re.MULTILINE), job
+                if job in ("build", "check-dist"):
+                    assert re.search(r"^          enable-cache: false$", step, re.MULTILINE), job
+    assert found >= 3
+
+
+@pytest.mark.parametrize(
+    ("job", "upload"),
+    [("publish", "Upload distributions to PyPI"), ("github-release", "Create GitHub release")],
+)
+def test_upload_jobs_verify_the_files_before_the_upload(job: str, upload: str) -> None:
+    names = _step_names(job)
+    assert names.index("Fetch distributions") < names.index("Verify distribution digests") < names.index(upload)
+
+
+def test_build_group_holds_only_the_build_backend() -> None:
+    text = (ROOT / "pyproject.toml").read_text(encoding="utf-8")
+    assert re.search(r'^build = \["hatchling"\]$', text, re.MULTILINE)
+
+
+def test_nothing_follows_the_build_but_the_hashes_and_the_upload() -> None:
+    steps = re.split(r"^      - ", _jobs()["build"], flags=re.MULTILINE)[1:]
+    names = [
+        re.match(r"name: (.+)", step).group(1) if step.startswith("name:") else step.split("\n")[0] for step in steps
+    ]
+    after = names[names.index("Build sdist and wheel") + 1 :]
+    assert after == ["Generate SHA256SUMS", "Store verified distributions"]
+
+
+def test_check_dist_checks_the_files_of_the_build_job() -> None:
+    lines = _job_lines("check-dist")
+    assert [line for line in lines if line.startswith("needs:")] == ["needs: build"]
+    assert re.search(r"^    permissions:\n      contents: read\n    \S", _jobs()["check-dist"], re.MULTILINE)
+    check = _jobs()["check-dist"]
+    assert check.index("sha256sum -c") < check.index("check_distribution_readme_links.py")
+    assert check.index("sha256sum -c") < check.index("Smoke test the installed wheel")
+    assert "uv build" not in check
+    assert "id-token" not in check
+
+
+def test_readme_check_group_holds_only_what_the_check_needs() -> None:
+    text = (ROOT / "pyproject.toml").read_text(encoding="utf-8")
+    assert re.search(r'^readme-check = \["markdown-it-py>=4\.0"\]$', text, re.MULTILINE)
+    assert "--only-group dev" not in _jobs()["check-dist"]
+    assert "uv run --locked --only-group readme-check" in _jobs()["check-dist"]
+
+
+def test_publish_and_github_release_check_the_hash_of_sha256sums_from_build() -> None:
+    build = _jobs()["build"]
+    assert "sums_sha256: ${{ steps.sums.outputs.sums_sha256 }}" in build
+    assert "sums=\"$(sha256sum ../SHA256SUMS | cut -d' ' -f1)\"" in build
+    assert 'echo "sums_sha256=$sums" >> "$GITHUB_OUTPUT"' in build
+    for job in ("publish", "github-release"):
+        assert "needs.build.outputs.sums_sha256" in _jobs()[job]
+        step = _step(job, "Verify distribution digests")
+        assert "SUMS_SHA256: ${{ needs.build.outputs.sums_sha256 }}" in step
+        assert '[ "$got" != "$SUMS_SHA256" ]' in step
+        assert step.index('"$got" != "$SUMS_SHA256"') < step.index("sha256sum -c ../SHA256SUMS")
+        assert '[ -z "$SUMS_SHA256" ]' in step
+        assert "(cd dist/packages && find . -mindepth 1 -printf '%P\\n' | sort) > all-files.txt" in step
+        assert "awk '{print $2}' dist/SHA256SUMS | sort > listed.txt" in step
+        assert "cmp -s all-files.txt listed.txt" in step
+        assert step.index("cmp -s all-files.txt listed.txt") < step.index("sha256sum -c ../SHA256SUMS")
+        needs = [line for line in _job_lines(job) if line.startswith("needs:")]
+        assert len(needs) == 1
+        assert re.search(r"[\[ ]build[,\]]", needs[0] + "]")
+    assert "needs: [build, publish]" in _job_lines("github-release")
+
+
+def test_jobs_that_run_development_packages_have_only_contents_read() -> None:
+    for job in ("checks", "check-dist"):
+        text = _jobs()[job]
+        assert re.search(r"^    permissions:\n      contents: read\n    \S", text, re.MULTILINE), job
+        for scope in ("id-token", "actions:", "contents: write"):
+            assert scope not in text, f"{job} has {scope}"
+
+
+def test_github_release_checks_the_hash_of_the_release_notes() -> None:
+    assert "notes_sha256: ${{ steps.sums.outputs.notes_sha256 }}" in _jobs()["build"]
+    step = _step("github-release", "Verify release notes")
+    assert "NOTES_SHA256: ${{ needs.build.outputs.notes_sha256 }}" in step
+    assert '[ -z "$NOTES_SHA256" ] || [ "$got" != "$NOTES_SHA256" ]' in step
+    text = _jobs()["github-release"]
+    assert text.index("Verify release notes") < text.index("Create GitHub release")
+
+
+def test_checks_job_gives_nothing_to_the_build() -> None:
+    """The job that runs development packages has no output, and no job reads one from it."""
+    assert "outputs:" not in _jobs()["checks"]
+    assert "needs.checks" not in _text()
+
+
+def test_build_needs_the_checks_job() -> None:
+    lines = _job_lines("build")
+    assert "needs: checks" in lines
+    assert not any(line.startswith("if:") for line in lines)
 
 
 def test_tag_check_runs_only_for_a_tag_push() -> None:
-    build = _jobs()["build"]
-    assert "Verify tag matches package version" in build
     step = _step("build", "Verify tag matches package version")
     assert "if: github.event_name == 'push'" in step
     assert '"$GITHUB_REF_NAME" != "v$VERSION"' in step
@@ -146,32 +309,32 @@ def test_tag_must_be_signed_and_annotated() -> None:
     assert step.count("exit 1") == 4
 
 
-def test_publish_needs_the_build_job_with_every_gate() -> None:
-    """The upload runs only when the build job passed, and the build job holds every gate.
+def test_publish_needs_the_build_and_check_dist_jobs() -> None:
+    """The upload runs only when every earlier job passed.
 
-    Removing `needs: build`, or a condition that lets publish run when build
+    Removing a `needs:` entry, or a condition that lets publish run when a job
     failed or was skipped, fails this test."""
     lines = _job_lines("publish")
-    assert [line for line in lines if line.startswith("needs:")] == ["needs: build"]
+    assert [line for line in lines if line.startswith("needs:")] == ["needs: [build, check-dist]"]
     assert [line for line in lines if line.startswith("if:")] == [TAG_PUSH_ONLY]
     for word in ("always()", "failure()", "cancelled()", "continue-on-error"):
-        assert word not in _jobs()["publish"]
-        assert word not in _jobs()["build"]
-    for gate in (
-        "Verify tag matches package version",
-        "Verify tagged commit is on main",
-        "Verify tag is signed and annotated",
-        "Extract release notes",
-        "Test",
-        "Build sdist and wheel",
-        "Smoke test the installed wheel",
+        for job in _jobs().values():
+            assert word not in job
+    for job, gate in (
+        ("build", "Verify tag matches package version"),
+        ("build", "Verify tagged commit is on main"),
+        ("build", "Verify tag is signed and annotated"),
+        ("checks", "Test"),
+        ("build", "Extract release notes"),
+        ("build", "Build sdist and wheel"),
+        ("check-dist", "Smoke test the installed wheel"),
     ):
-        _step("build", gate)
+        _step(job, gate)
 
 
 def test_publish_runs_only_for_a_tag_push_in_pypi_environment() -> None:
     lines = _job_lines("publish")
-    assert "needs: build" in lines
+    assert "needs: [build, check-dist]" in lines
     assert TAG_PUSH_ONLY in lines
     assert "environment: pypi" in lines
     publish = _jobs()["publish"]
@@ -183,7 +346,7 @@ def test_publish_runs_only_for_a_tag_push_in_pypi_environment() -> None:
 
 def test_github_release_runs_only_after_publish_for_a_tag_push() -> None:
     lines = _job_lines("github-release")
-    assert "needs: publish" in lines
+    assert "needs: [build, publish]" in lines
     assert TAG_PUSH_ONLY in lines
     release = _jobs()["github-release"]
     assert re.search(r"^    permissions:\n      contents: write\n    \S", release, re.MULTILINE)
@@ -238,7 +401,9 @@ def test_release_docs_name_no_approval_step() -> None:
 
 def test_only_publish_gets_an_id_token() -> None:
     jobs = _jobs()
+    assert "id-token" not in jobs["checks"]
     assert "id-token" not in jobs["build"]
+    assert "id-token" not in jobs["check-dist"]
     assert "id-token" not in jobs["github-release"]
     assert "id-token" not in jobs["verify-release"]
     assert re.search(r"^permissions: \{\}$", _text(), re.MULTILINE)
@@ -309,7 +474,7 @@ def test_readme_link_check_runs_with_the_locked_dev_group() -> None:
 
     `--no-project` with no synced environment would run it without that
     package, so both workflows must run it from the lockfile."""
-    step = _step("build", "Verify packaged README links")
-    assert "uv run --locked python scripts/check_distribution_readme_links.py" in step
+    step = _step("check-dist", "Verify packaged README links")
+    assert "uv run --locked --only-group readme-check python scripts/check_distribution_readme_links.py" in step
     gate = (ROOT / ".github" / "workflows" / "release-gate.yml").read_text(encoding="utf-8")
     assert "uv run --locked --only-group dev python scripts/check_distribution_readme_links.py" in gate

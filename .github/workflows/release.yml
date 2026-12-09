@@ -10,11 +10,14 @@ name: release
 #
 # A pushed tag vX.Y.Z runs every job, and the push is the release decision:
 # the pypi environment has no required reviewer, so nothing waits for a
-# person. The build job holds every gate, and publish needs it. After the
+# person. The checks job holds lint and tests. The build job installs no
+# development package: it runs the tag gates, syncs only the build group and
+# builds the files. The check-dist job then checks the hashes and runs every check
+# that needs the built files. Publish needs build and check-dist. After the
 # upload, github-release creates the GitHub Release and verify-release checks
 # what PyPI and the release hold. "Run workflow" (workflow_dispatch) is a dry
-# run: it runs the build job only, and the other jobs are skipped, so nothing
-# is uploaded.
+# run: it runs checks, build and check-dist only, and the other jobs are
+# skipped, so nothing is uploaded.
 on:
   push:
     tags:
@@ -25,7 +28,10 @@ on:
 permissions: {}
 
 jobs:
-  build:
+  # Lint and tests. These run before the build, so the build job needs no
+  # development package. Nothing from this job reaches the build or the
+  # release: no output, no file.
+  checks:
     runs-on: ubuntu-latest
     timeout-minutes: 40
     permissions:
@@ -35,6 +41,7 @@ jobs:
 
       - uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d # v10.4.0
         with:
+          version: "0.13.6"
           enable-cache: true
           # The default (true) strips pre-built wheels from the saved cache,
           # so every run re-downloads them from PyPI despite a cache hit.
@@ -64,6 +71,33 @@ jobs:
       - name: Test
         run: uv run --locked pytest -q -n auto
 
+  # Builds the files. The cache is off because the checks job writes it with
+  # development packages in it. The only group that is synced is `build`. No
+  # step runs after the build except the hashes and the upload.
+  build:
+    needs: checks
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    permissions:
+      contents: read
+    # The hash of SHA256SUMS, as the build job wrote it. A later job cannot
+    # change this value, so publish and github-release compare the downloaded
+    # SHA256SUMS against it.
+    outputs:
+      version: ${{ steps.version.outputs.version }}
+      sums_sha256: ${{ steps.sums.outputs.sums_sha256 }}
+      notes_sha256: ${{ steps.sums.outputs.notes_sha256 }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+
+      - uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d # v10.4.0
+        with:
+          version: "0.13.6"
+          enable-cache: false
+          python-version: "3.14"
+
+      # The version and the tag gates run here, in a job with no development
+      # package, so no such package can skip them.
       # version.py is the single version source. check_version_sync.py above
       # already keeps pyproject.toml and the top CHANGELOG heading in line
       # with it.
@@ -162,6 +196,11 @@ jobs:
           fi
           echo "tag $GITHUB_REF_NAME is signed, annotated and verified"
 
+      # Only the build backend, from uv.lock. The project and the groups dev
+      # and extras are not installed.
+      - name: Install the build backend
+        run: uv sync --locked --only-group build --no-install-project
+
       # Fails when CHANGELOG.md has no section for this version. The section
       # becomes the GitHub Release body.
       - name: Extract release notes
@@ -170,21 +209,68 @@ jobs:
         run: uv run --no-project python scripts/extract_release_notes.py "$VERSION" dist/RELEASE_NOTES.md
 
       - name: Build sdist and wheel
-        run: uv build --out-dir dist/packages
+        run: uv build --no-build-isolation --out-dir dist/packages
+
+      - name: Generate SHA256SUMS
+        id: sums
+        run: |
+          set -euo pipefail
+          cd dist/packages && sha256sum -- *.whl *.tar.gz > ../SHA256SUMS
+          sums="$(sha256sum ../SHA256SUMS | cut -d' ' -f1)"
+          notes="$(sha256sum ../RELEASE_NOTES.md | cut -d' ' -f1)"
+          echo "sums_sha256=$sums" >> "$GITHUB_OUTPUT"
+          echo "notes_sha256=$notes" >> "$GITHUB_OUTPUT"
+
+      - name: Store verified distributions
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: dist
+          path: |
+            dist/packages/*.whl
+            dist/packages/*.tar.gz
+            dist/SHA256SUMS
+            dist/RELEASE_NOTES.md
+          if-no-files-found: error
+
+  # Runs the checks that need the built files, after their hashes match. This
+  # job may install packages from PyPI; it cannot change the files.
+  check-dist:
+    needs: build
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    permissions:
+      contents: read
+    env:
+      VERSION: ${{ needs.build.outputs.version }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+
+      - uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d # v10.4.0
+        with:
+          version: "0.13.6"
+          enable-cache: false
+          python-version: "3.14"
+
+      - name: Fetch distributions
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: dist
+          path: dist
+
+      - name: Verify distribution digests
+        run: cd dist/packages && sha256sum -c ../SHA256SUMS
 
       # PyPI shows the long description outside the repository, so relative
       # README links would point at pypi.org instead of GitHub. The check
-      # parses the README with markdown-it-py from the locked dev group.
+      # parses the README with markdown-it-py from the small readme-check group.
       - name: Verify packaged README links
-        run: uv run --locked python scripts/check_distribution_readme_links.py dist/packages/*.whl dist/packages/*.tar.gz
+        run: uv run --locked --only-group readme-check python scripts/check_distribution_readme_links.py dist/packages/*.whl dist/packages/*.tar.gz
 
       # Install the wheel into a new environment on every supported Python.
       # --seed puts pip in the venv so pip resolves the dependencies, as it
       # would for a user, instead of uv.lock. Keep this list in sync with the
       # pyproject classifiers; tests/meta/test_python_version_matrix.py checks it.
       - name: Smoke test the installed wheel
-        env:
-          VERSION: ${{ steps.version.outputs.version }}
         run: |
           set -euo pipefail
           for py in 3.11 3.12 3.13 3.14 3.15; do
@@ -202,22 +288,9 @@ jobs:
             fi
           done
 
-      - name: Generate SHA256SUMS
-        run: cd dist/packages && sha256sum -- *.whl *.tar.gz > ../SHA256SUMS
-
-      - name: Store verified distributions
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        with:
-          name: dist
-          path: |
-            dist/packages/*.whl
-            dist/packages/*.tar.gz
-            dist/SHA256SUMS
-            dist/RELEASE_NOTES.md
-          if-no-files-found: error
 
   publish:
-    needs: build
+    needs: [build, check-dist]
     if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')
     runs-on: ubuntu-latest
     timeout-minutes: 15
@@ -234,8 +307,26 @@ jobs:
           name: dist
           path: dist
 
+      # A job after the build, e.g., check-dist, must not be able to replace
+      # both the files and SHA256SUMS. The hash from the build job decides.
       - name: Verify distribution digests
-        run: cd dist/packages && sha256sum -c ../SHA256SUMS
+        env:
+          SUMS_SHA256: ${{ needs.build.outputs.sums_sha256 }}
+        run: |
+          set -euo pipefail
+          got="$(sha256sum dist/SHA256SUMS | cut -d' ' -f1)"
+          if [ -z "$SUMS_SHA256" ] || [ "$got" != "$SUMS_SHA256" ]; then
+            echo "::error::SHA256SUMS differs from the file the build job wrote"
+            exit 1
+          fi
+          # Every file in dist/packages must be listed in SHA256SUMS.
+          (cd dist/packages && find . -mindepth 1 -printf '%P\n' | sort) > all-files.txt
+          awk '{print $2}' dist/SHA256SUMS | sort > listed.txt
+          if ! cmp -s all-files.txt listed.txt; then
+            echo "::error::dist/packages holds files that differ from the names in SHA256SUMS"
+            exit 1
+          fi
+          cd dist/packages && sha256sum -c ../SHA256SUMS
 
       # Pinned by commit SHA because this job holds id-token: write.
       - name: Upload distributions to PyPI
@@ -244,7 +335,7 @@ jobs:
           packages-dir: dist/packages/
 
   github-release:
-    needs: publish
+    needs: [build, publish]
     if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')
     runs-on: ubuntu-latest
     timeout-minutes: 10
@@ -257,8 +348,39 @@ jobs:
           name: dist
           path: dist
 
+      # A job after the build, e.g., check-dist, must not be able to replace
+      # both the files and SHA256SUMS. The hash from the build job decides.
       - name: Verify distribution digests
-        run: cd dist/packages && sha256sum -c ../SHA256SUMS
+        env:
+          SUMS_SHA256: ${{ needs.build.outputs.sums_sha256 }}
+        run: |
+          set -euo pipefail
+          got="$(sha256sum dist/SHA256SUMS | cut -d' ' -f1)"
+          if [ -z "$SUMS_SHA256" ] || [ "$got" != "$SUMS_SHA256" ]; then
+            echo "::error::SHA256SUMS differs from the file the build job wrote"
+            exit 1
+          fi
+          # Every file in dist/packages must be listed in SHA256SUMS.
+          (cd dist/packages && find . -mindepth 1 -printf '%P\n' | sort) > all-files.txt
+          awk '{print $2}' dist/SHA256SUMS | sort > listed.txt
+          if ! cmp -s all-files.txt listed.txt; then
+            echo "::error::dist/packages holds files that differ from the names in SHA256SUMS"
+            exit 1
+          fi
+          cd dist/packages && sha256sum -c ../SHA256SUMS
+
+      # RELEASE_NOTES.md is not in SHA256SUMS, so its hash comes from the build
+      # job too.
+      - name: Verify release notes
+        env:
+          NOTES_SHA256: ${{ needs.build.outputs.notes_sha256 }}
+        run: |
+          set -euo pipefail
+          got="$(sha256sum dist/RELEASE_NOTES.md | cut -d' ' -f1)"
+          if [ -z "$NOTES_SHA256" ] || [ "$got" != "$NOTES_SHA256" ]; then
+            echo "::error::RELEASE_NOTES.md differs from the file the build job wrote"
+            exit 1
+          fi
 
       - name: Create GitHub release
         uses: softprops/action-gh-release@88b783939ccdbabad21b9a37510aed7fad5f2e60 # v3.0.5

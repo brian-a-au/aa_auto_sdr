@@ -8,6 +8,10 @@ All notable changes to this project will be documented in this file. Format foll
 
 - **The tool requires `aanalytics2` 0.5.7 or later.** Before, it allowed 0.5.5 and later. Releases before 0.5.7 required `mcp`, `pytest` and `pathlib`, which the tool never uses. In 0.5.7 they are optional. In this repo's lock file, the move to 0.5.7 removed 18 packages, e.g., `mcp`. Before, a person who already had 0.5.5 or 0.5.6 kept it when they upgraded `aa-auto-sdr`, and kept those packages too. They now get 0.5.7.
 
+### Fixed
+
+- **The release workflow builds the package with no development packages.** The `build` job used to install every development package and extra, and it ran lint, tests and the wheel smoke test. Now a `checks` job runs lint, the lockfile and version checks, and the tests. The `build` job runs the tag checks, because no development package is installed there. It syncs only the new `build` group, which holds `hatchling`, and builds with `uv build --no-build-isolation`. A `check-dist` job then checks the file hashes, the README links and the wheel install. `publish` needs `build` and `check-dist`. The built files are the same as before.
+
 ## [1.27.0] — 2026-12-08
 
 **This release can change which credential the tool uses.** It applies Level 3 of the Adobe credentials standard, which makes the credential lookup strict. A setup that worked before can now stop with an error, or use another source. Releases 1.26.0 and 1.26.1 printed a notice or a warning in each of these situations, and those messages named this release. Run `aa_auto_sdr --config-status` to see what the lookup finds.
