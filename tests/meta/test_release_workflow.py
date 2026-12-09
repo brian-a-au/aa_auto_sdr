@@ -84,11 +84,11 @@ def test_every_release_check_still_runs_before_publish() -> None:
             "uv lock --check",
             "scripts/check_version_sync.py",
             "pytest",
+        ),
+        "build": (
             "- name: Verify tag matches package version",
             "- name: Verify tagged commit is on main",
             "- name: Verify tag is signed and annotated",
-        ),
-        "build": (
             "scripts/extract_release_notes.py",
             "uv build",
             "sha256sum",
@@ -108,11 +108,25 @@ def test_every_release_check_still_runs_before_publish() -> None:
 
 def test_build_job_installs_no_development_package() -> None:
     build = _jobs()["build"]
-    for word in ("--dev", "--all-extras", "--extra", "uvx", "--group dev", "ruff", "pytest"):
+    for word in (
+        "--dev",
+        "--all-extras",
+        "--extra",
+        "uvx",
+        "--group dev",
+        "--only-dev",
+        "--all-groups",
+        "pip install",
+        "ruff",
+        "pytest",
+    ):
         assert word not in build, f"build job has `{word}`"
     assert "uv sync --locked --only-group build --no-install-project" in build
     assert "uv build --no-build-isolation --out-dir dist/packages" in build
     assert "enable-cache: false" in build
+    for line in build.splitlines():
+        if "uv run" in line:
+            assert "--no-project" in line, line
     assert re.search(r'^          version: "?0\.13\.6"?$', build, re.MULTILINE)
     assert "enable-cache: true" not in build
 
@@ -123,14 +137,17 @@ def test_build_group_holds_only_the_build_backend() -> None:
 
 
 def test_nothing_follows_the_build_but_the_hashes_and_the_upload() -> None:
-    names = re.findall(r"^      - name: (.+)$", _jobs()["build"], re.MULTILINE)
+    steps = re.split(r"^      - ", _jobs()["build"], flags=re.MULTILINE)[1:]
+    names = [
+        re.match(r"name: (.+)", step).group(1) if step.startswith("name:") else step.split("\n")[0] for step in steps
+    ]
     after = names[names.index("Build sdist and wheel") + 1 :]
     assert after == ["Generate SHA256SUMS", "Store verified distributions"]
 
 
 def test_check_dist_checks_the_files_of_the_build_job() -> None:
     lines = _job_lines("check-dist")
-    assert [line for line in lines if line.startswith("needs:")] == ["needs: [checks, build]"]
+    assert [line for line in lines if line.startswith("needs:")] == ["needs: build"]
     assert re.search(r"^    permissions:\n      contents: read\n    \S", _jobs()["check-dist"], re.MULTILINE)
     check = _jobs()["check-dist"]
     assert check.index("sha256sum -c") < check.index("check_distribution_readme_links.py")
@@ -143,12 +160,14 @@ def test_readme_check_group_holds_only_what_the_check_needs() -> None:
     text = (ROOT / "pyproject.toml").read_text(encoding="utf-8")
     assert re.search(r'^readme-check = \["markdown-it-py>=4\.0"\]$', text, re.MULTILINE)
     assert "--only-group dev" not in _jobs()["check-dist"]
+    assert "uv run --locked --only-group readme-check" in _jobs()["check-dist"]
 
 
 def test_publish_and_github_release_check_the_hash_of_sha256sums_from_build() -> None:
     build = _jobs()["build"]
     assert "sums_sha256: ${{ steps.sums.outputs.sums_sha256 }}" in build
-    assert 'echo "sums_sha256=$(sha256sum ../SHA256SUMS | cut -d\' \' -f1)" >> "$GITHUB_OUTPUT"' in build
+    assert "sums=\"$(sha256sum ../SHA256SUMS | cut -d' ' -f1)\"" in build
+    assert 'echo "sums_sha256=$sums" >> "$GITHUB_OUTPUT"' in build
     for job in ("publish", "github-release"):
         assert "needs.build.outputs.sums_sha256" in _jobs()[job]
         step = _step(job, "Verify distribution digests")
@@ -183,6 +202,12 @@ def test_github_release_checks_the_hash_of_the_release_notes() -> None:
     assert text.index("Verify release notes") < text.index("Create GitHub release")
 
 
+def test_checks_job_gives_nothing_to_the_build() -> None:
+    """The job that runs development packages has no output, and no job reads one from it."""
+    assert "outputs:" not in _jobs()["checks"]
+    assert "needs.checks" not in _text()
+
+
 def test_build_needs_the_checks_job() -> None:
     lines = _job_lines("build")
     assert "needs: checks" in lines
@@ -190,7 +215,7 @@ def test_build_needs_the_checks_job() -> None:
 
 
 def test_tag_check_runs_only_for_a_tag_push() -> None:
-    step = _step("checks", "Verify tag matches package version")
+    step = _step("build", "Verify tag matches package version")
     assert "if: github.event_name == 'push'" in step
     assert '"$GITHUB_REF_NAME" != "v$VERSION"' in step
 
@@ -204,7 +229,7 @@ def _step(job: str, name: str) -> str:
 
 
 def test_tagged_commit_must_be_on_main() -> None:
-    step = _step("checks", "Verify tagged commit is on main")
+    step = _step("build", "Verify tagged commit is on main")
     assert "if: github.event_name == 'push'" in step
     assert 'compare/$GITHUB_SHA...main" --jq .status' in step
     assert '"$status" != "identical" ] && [ "$status" != "ahead"' in step
@@ -222,7 +247,7 @@ def test_tag_must_be_signed_and_annotated() -> None:
 
     It runs on every tag push: its only condition is the tag push, and it has
     no `continue-on-error`. A commented-out step is not found by `_step`."""
-    step = _step("checks", "Verify tag is signed and annotated")
+    step = _step("build", "Verify tag is signed and annotated")
     conditions = [line.strip() for line in step.splitlines() if line.strip().startswith("if:")]
     assert conditions == ["if: github.event_name == 'push'"]
     assert "continue-on-error" not in step
@@ -251,9 +276,9 @@ def test_publish_needs_the_build_and_check_dist_jobs() -> None:
         for job in _jobs().values():
             assert word not in job
     for job, gate in (
-        ("checks", "Verify tag matches package version"),
-        ("checks", "Verify tagged commit is on main"),
-        ("checks", "Verify tag is signed and annotated"),
+        ("build", "Verify tag matches package version"),
+        ("build", "Verify tagged commit is on main"),
+        ("build", "Verify tag is signed and annotated"),
         ("checks", "Test"),
         ("build", "Extract release notes"),
         ("build", "Build sdist and wheel"),
