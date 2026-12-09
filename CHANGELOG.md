@@ -6,6 +6,7 @@ All notable changes to this project will be documented in this file. Format foll
 
 ### Changed
 
+- **Dependabot follows version 1 of the Dependabot standard.** Only minor and patch updates of `ruff`, `pytest`, `pytest-cov` and `pytest-xdist` can merge with no person, and only when the shared review script allows it. The groups are now `dev-minor-and-patch`, `runtime-minor-and-patch` and `actions-minor-and-patch`. `uv` updates run on Monday after a wait of 4 days, and GitHub Actions updates run on Wednesday after a wait of 7 days. Before, the tool group took patch updates only, and every update ran on one day with no stated wait. The review script is now a copy of the shared one. It also checks that Dependabot made every commit and that each new file is at least 3 days old on PyPI. The auto-merge workflow only starts for `dependabot/uv/` branches. `docs/DEPENDABOT_AUTOMATION.md` describes the rules.
 - **The tool requires `aanalytics2` 0.5.7 or later.** Before, it allowed 0.5.5 and later. Releases before 0.5.7 required `mcp`, `pytest` and `pathlib`, which the tool never uses. In 0.5.7 they are optional. In this repo's lock file, the move to 0.5.7 removed 18 packages, e.g., `mcp`. Before, a person who already had 0.5.5 or 0.5.6 kept it when they upgraded `aa-auto-sdr`, and kept those packages too. They now get 0.5.7.
 
 ### Fixed

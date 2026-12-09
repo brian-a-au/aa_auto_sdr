@@ -1,33 +1,57 @@
+# Version 1 of the Dependabot standard (standards/dependabot-v1.md in bau-claude-skills).
 # setup-uv is pinned by commit SHA (its v8 line stopped publishing floating
 # major tags), so without Dependabot the pin would silently go stale.
 # Dependabot bumps the SHA and the trailing version comment together.
 #
-# Groups cut the weekly PR count: every uv PR changes uv.lock, which runs the
-# 9-job PR test matrix and invalidates the uv caches. A package joins the first
-# group it matches, and major updates match no group, so each still gets its
-# own PR.
+# Dependabot opens one pull request each week for the minor and patch updates
+# of each group. A major update gets its own pull request. The review script
+# (scripts/dependabot_review.py) merges the group of trusted tools with no
+# person when its rules hold. The owner merges every other update. Keep the
+# names in dev-minor-and-patch the same as the --trusted arguments of the two
+# dependabot workflows.
+# No docker or pip ecosystem: the repo has no Dockerfile and no pip manifest.
 version: 2
 updates:
-  - package-ecosystem: "uv"
-    directory: "/"
+  - package-ecosystem: uv
+    directory: /
     schedule:
-      interval: "weekly"
+      interval: weekly
+      day: monday
+    cooldown:
+      default-days: 4
     groups:
-      # Keep exactly the auto-merge allowlist in scripts/dependabot_review.py,
-      # patches only, so this group's PR stays eligible for auto-merge. A
-      # package outside the allowlist would make the whole group manual.
-      dev-tool-patches:
-        patterns: ["ruff", "pytest", "pytest-cov", "pytest-xdist"]
-        update-types: ["patch"]
-      dependencies:
-        patterns: ["*"]
-        update-types: ["minor", "patch"]
+      # A package goes into the first group that matches it, so this group stays first.
+      dev-minor-and-patch:
+        patterns:
+          - ruff
+          - pytest
+          - pytest-cov
+          - pytest-xdist
+        update-types:
+          - minor
+          - patch
+      runtime-minor-and-patch:
+        patterns:
+          - "*"
+        update-types:
+          - minor
+          - patch
+    commit-message:
+      prefix: build
 
-  - package-ecosystem: "github-actions"
-    directory: "/"
+  - package-ecosystem: github-actions
+    directory: /
     schedule:
-      interval: "weekly"
+      interval: weekly
+      day: wednesday
+    cooldown:
+      default-days: 7
     groups:
-      actions:
-        patterns: ["*"]
-        update-types: ["minor", "patch"]
+      actions-minor-and-patch:
+        patterns:
+          - "*"
+        update-types:
+          - minor
+          - patch
+    commit-message:
+      prefix: ci

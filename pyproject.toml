@@ -115,6 +115,9 @@ apache-ossie = { git = "https://github.com/apache/ossie", subdirectory = "python
 target-version = "py311"
 line-length = 120
 src = ["src", "tests", "scripts"]
+# A copy of the shared script in bau-claude-skills. `sync_dependabot.py --check` guards it,
+# so ruff neither lints nor reformats it.
+extend-exclude = ["scripts/dependabot_review.py"]
 
 [tool.ruff.lint]
 select = [
