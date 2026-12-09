@@ -110,7 +110,7 @@ def test_every_setup_uv_step_pins_the_uv_version() -> None:
     """The standard asks every workflow to pin the uv that setup-uv installs."""
     found = 0
     for path in sorted(WORKFLOWS.glob("*.yml")):
-        steps = re.split(r"^\s*- (?=uses:|name:)", path.read_text(encoding="utf-8"), flags=re.MULTILINE)
+        steps = re.split(r"^\s*- (?=[\w-]+:)", path.read_text(encoding="utf-8"), flags=re.MULTILINE)
         for step in steps:
             if re.search(r"^\s*(?:- )?uses: astral-sh/setup-uv@", step, re.MULTILINE):
                 found += 1
