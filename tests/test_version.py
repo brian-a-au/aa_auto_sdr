@@ -16,7 +16,7 @@ def test_version_matches_semver_dev() -> None:
 
 
 def test_version_is_current_release() -> None:
-    assert aa_auto_sdr.__version__ == "1.27.0"
+    assert aa_auto_sdr.__version__ == "1.27.1"
 
 
 def test_known_differences_names_the_current_release() -> None:
