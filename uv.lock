@@ -47,6 +47,9 @@ dev = [
     { name = "pytest-xdist" },
     { name = "ruff" },
 ]
+readme-check = [
+    { name = "markdown-it-py" },
+]
 
 [package.metadata]
 requires-dist = [
@@ -73,6 +76,7 @@ dev = [
     { name = "pytest-xdist", specifier = ">=3.6" },
     { name = "ruff", specifier = ">=0.9.0" },
 ]
+readme-check = [{ name = "markdown-it-py", specifier = ">=4.0" }]
 
 [[package]]
 name = "aanalytics2"

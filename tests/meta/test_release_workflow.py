@@ -130,15 +130,32 @@ def test_nothing_follows_the_build_but_the_hashes_and_the_upload() -> None:
 
 def test_check_dist_checks_the_files_of_the_build_job() -> None:
     lines = _job_lines("check-dist")
-    needs = [line for line in lines if line.startswith("needs:")]
-    assert len(needs) == 1
-    assert "build" in needs[0]
+    assert [line for line in lines if line.startswith("needs:")] == ["needs: [checks, build]"]
     assert re.search(r"^    permissions:\n      contents: read\n    \S", _jobs()["check-dist"], re.MULTILINE)
     check = _jobs()["check-dist"]
     assert check.index("sha256sum -c") < check.index("check_distribution_readme_links.py")
     assert check.index("sha256sum -c") < check.index("Smoke test the installed wheel")
     assert "uv build" not in check
     assert "id-token" not in check
+
+
+def test_readme_check_group_holds_only_what_the_check_needs() -> None:
+    text = (ROOT / "pyproject.toml").read_text(encoding="utf-8")
+    assert re.search(r'^readme-check = \["markdown-it-py>=4\.0"\]$', text, re.MULTILINE)
+    assert "--only-group dev" not in _jobs()["check-dist"]
+
+
+def test_publish_and_github_release_check_the_hash_of_sha256sums_from_build() -> None:
+    build = _jobs()["build"]
+    assert "sums_sha256: ${{ steps.sums.outputs.sums_sha256 }}" in build
+    assert 'echo "sums_sha256=$(sha256sum ../SHA256SUMS | cut -d\' \' -f1)" >> "$GITHUB_OUTPUT"' in build
+    for job in ("publish", "github-release"):
+        assert "needs.build.outputs.sums_sha256" in _jobs()[job]
+        step = _step(job, "Verify distribution digests")
+        assert "SUMS_SHA256: ${{ needs.build.outputs.sums_sha256 }}" in step
+        assert '[ "$got" != "$SUMS_SHA256" ]' in step
+        assert step.index('"$got" != "$SUMS_SHA256"') < step.index("sha256sum -c ../SHA256SUMS")
+    assert "needs: [build, publish]" in _job_lines("github-release")
 
 
 def test_build_needs_the_checks_job() -> None:
@@ -234,7 +251,7 @@ def test_publish_runs_only_for_a_tag_push_in_pypi_environment() -> None:
 
 def test_github_release_runs_only_after_publish_for_a_tag_push() -> None:
     lines = _job_lines("github-release")
-    assert "needs: publish" in lines
+    assert "needs: [build, publish]" in lines
     assert TAG_PUSH_ONLY in lines
     release = _jobs()["github-release"]
     assert re.search(r"^    permissions:\n      contents: write\n    \S", release, re.MULTILINE)
@@ -363,6 +380,6 @@ def test_readme_link_check_runs_with_the_locked_dev_group() -> None:
     `--no-project` with no synced environment would run it without that
     package, so both workflows must run it from the lockfile."""
     step = _step("check-dist", "Verify packaged README links")
-    assert "uv run --locked --only-group dev python scripts/check_distribution_readme_links.py" in step
+    assert "uv run --locked --only-group readme-check python scripts/check_distribution_readme_links.py" in step
     gate = (ROOT / ".github" / "workflows" / "release-gate.yml").read_text(encoding="utf-8")
     assert "uv run --locked --only-group dev python scripts/check_distribution_readme_links.py" in gate

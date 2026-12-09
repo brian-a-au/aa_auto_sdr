@@ -179,6 +179,11 @@ jobs:
     timeout-minutes: 15
     permissions:
       contents: read
+    # The hash of SHA256SUMS, as the build job wrote it. A later job cannot
+    # change this value, so publish and github-release compare the downloaded
+    # SHA256SUMS against it.
+    outputs:
+      sums_sha256: ${{ steps.sums.outputs.sums_sha256 }}
     env:
       VERSION: ${{ needs.checks.outputs.version }}
     steps:
@@ -204,7 +209,11 @@ jobs:
         run: uv build --no-build-isolation --out-dir dist/packages
 
       - name: Generate SHA256SUMS
-        run: cd dist/packages && sha256sum -- *.whl *.tar.gz > ../SHA256SUMS
+        id: sums
+        run: |
+          set -euo pipefail
+          cd dist/packages && sha256sum -- *.whl *.tar.gz > ../SHA256SUMS
+          echo "sums_sha256=$(sha256sum ../SHA256SUMS | cut -d' ' -f1)" >> "$GITHUB_OUTPUT"
 
       - name: Store verified distributions
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
@@ -249,7 +258,7 @@ jobs:
       # README links would point at pypi.org instead of GitHub. The check
       # parses the README with markdown-it-py from the locked dev group.
       - name: Verify packaged README links
-        run: uv run --locked --only-group dev python scripts/check_distribution_readme_links.py dist/packages/*.whl dist/packages/*.tar.gz
+        run: uv run --locked --only-group readme-check python scripts/check_distribution_readme_links.py dist/packages/*.whl dist/packages/*.tar.gz
 
       # Install the wheel into a new environment on every supported Python.
       # --seed puts pip in the venv so pip resolves the dependencies, as it
@@ -292,8 +301,19 @@ jobs:
           name: dist
           path: dist
 
+      # A job after the build, e.g., check-dist, must not be able to replace
+      # both the files and SHA256SUMS. The hash from the build job decides.
       - name: Verify distribution digests
-        run: cd dist/packages && sha256sum -c ../SHA256SUMS
+        env:
+          SUMS_SHA256: ${{ needs.build.outputs.sums_sha256 }}
+        run: |
+          set -euo pipefail
+          got="$(sha256sum dist/SHA256SUMS | cut -d' ' -f1)"
+          if [ -z "$SUMS_SHA256" ] || [ "$got" != "$SUMS_SHA256" ]; then
+            echo "::error::SHA256SUMS differs from the file the build job wrote"
+            exit 1
+          fi
+          cd dist/packages && sha256sum -c ../SHA256SUMS
 
       # Pinned by commit SHA because this job holds id-token: write.
       - name: Upload distributions to PyPI
@@ -302,7 +322,7 @@ jobs:
           packages-dir: dist/packages/
 
   github-release:
-    needs: publish
+    needs: [build, publish]
     if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')
     runs-on: ubuntu-latest
     timeout-minutes: 10
@@ -315,8 +335,19 @@ jobs:
           name: dist
           path: dist
 
+      # A job after the build, e.g., check-dist, must not be able to replace
+      # both the files and SHA256SUMS. The hash from the build job decides.
       - name: Verify distribution digests
-        run: cd dist/packages && sha256sum -c ../SHA256SUMS
+        env:
+          SUMS_SHA256: ${{ needs.build.outputs.sums_sha256 }}
+        run: |
+          set -euo pipefail
+          got="$(sha256sum dist/SHA256SUMS | cut -d' ' -f1)"
+          if [ -z "$SUMS_SHA256" ] || [ "$got" != "$SUMS_SHA256" ]; then
+            echo "::error::SHA256SUMS differs from the file the build job wrote"
+            exit 1
+          fi
+          cd dist/packages && sha256sum -c ../SHA256SUMS
 
       - name: Create GitHub release
         uses: softprops/action-gh-release@88b783939ccdbabad21b9a37510aed7fad5f2e60 # v3.0.5
