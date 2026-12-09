@@ -133,7 +133,7 @@ uv run aa_auto_sdr --diff <a> <b>        # Compare snapshots
 Full runbook: [`RELEASING.md`](RELEASING.md). The steps are:
 
 1. Open a PR that bumps `src/aa_auto_sdr/core/version.py` and `tests/test_version.py` and adds a `CHANGELOG.md` section.
-2. Merge it with `gh pr merge <PR> --merge`. `main` is protected.
+2. Merge it with `gh pr merge <PR> --squash`. `main` is protected.
 3. Optional dry run: "Run workflow" on the `release` workflow. It runs the build job only and uploads nothing.
 4. Get the owner's go for the merge commit. Then run `git tag -s vX.Y.Z <merge commit> -m "Release vX.Y.Z"`, check it with `git tag -v vX.Y.Z`, and run `git push origin vX.Y.Z`. This publishes the release. A plain or unsigned tag stops the release run.
 5. Watch the release workflow run. There is no approval step.
