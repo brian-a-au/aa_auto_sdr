@@ -23,10 +23,6 @@ def default_base() -> Path:
 
 _NAME_MAX = 64
 _NAME_PATTERN = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]*\Z")
-_NAME_RULE = (
-    "letters, digits, dots, underscores and hyphens, starting with a letter or a digit, "
-    f"{_NAME_MAX} characters or fewer"
-)
 
 
 def _name_problem(name: str) -> str | None:
