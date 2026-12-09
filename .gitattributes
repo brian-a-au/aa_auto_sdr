@@ -5,3 +5,7 @@ sample_outputs/*.csv whitespace=cr-at-eol
 # The shared cases of the credentials standard have checksums of the files
 # with LF line endings in SOURCE.json, so a checkout must keep LF.
 tests/standard_cases/*.json text eol=lf
+
+# The copy of the shared Dependabot review script has a checksum in SOURCE.json for
+# the file with LF line endings, so a checkout must keep LF.
+scripts/dependabot_review.py text eol=lf
