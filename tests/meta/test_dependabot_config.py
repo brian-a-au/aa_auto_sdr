@@ -104,3 +104,15 @@ def test_caches_are_off_and_only_auto_merge_applies() -> None:
     assert "persist-credentials: false" in AUTO_MERGE
     assert "github.event.workflow_run.head_repository.full_name == github.repository" in AUTO_MERGE
     assert "github.event.workflow_run.conclusion == 'success'" in AUTO_MERGE
+
+
+def test_every_setup_uv_step_pins_the_uv_version() -> None:
+    """The standard asks every workflow to pin the uv that setup-uv installs."""
+    found = 0
+    for path in sorted(WORKFLOWS.glob("*.yml")):
+        steps = re.split(r"^\s*- (?=uses:|name:)", path.read_text(encoding="utf-8"), flags=re.MULTILINE)
+        for step in steps:
+            if re.search(r"^\s*(?:- )?uses: astral-sh/setup-uv@", step, re.MULTILINE):
+                found += 1
+                assert re.search(r'^\s+version: "?0\.13\.6"?$', step, re.MULTILINE), path.name
+    assert found
