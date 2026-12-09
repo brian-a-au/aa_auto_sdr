@@ -313,6 +313,13 @@ jobs:
             echo "::error::SHA256SUMS differs from the file the build job wrote"
             exit 1
           fi
+          # Every file in dist/packages must be listed in SHA256SUMS.
+          (cd dist/packages && ls -A | sort) > all-files.txt
+          awk '{print $2}' dist/SHA256SUMS | sort > listed.txt
+          if ! cmp -s all-files.txt listed.txt; then
+            echo "::error::dist/packages holds files that differ from the names in SHA256SUMS"
+            exit 1
+          fi
           cd dist/packages && sha256sum -c ../SHA256SUMS
 
       # Pinned by commit SHA because this job holds id-token: write.
@@ -345,6 +352,13 @@ jobs:
           got="$(sha256sum dist/SHA256SUMS | cut -d' ' -f1)"
           if [ -z "$SUMS_SHA256" ] || [ "$got" != "$SUMS_SHA256" ]; then
             echo "::error::SHA256SUMS differs from the file the build job wrote"
+            exit 1
+          fi
+          # Every file in dist/packages must be listed in SHA256SUMS.
+          (cd dist/packages && ls -A | sort) > all-files.txt
+          awk '{print $2}' dist/SHA256SUMS | sort > listed.txt
+          if ! cmp -s all-files.txt listed.txt; then
+            echo "::error::dist/packages holds files that differ from the names in SHA256SUMS"
             exit 1
           fi
           cd dist/packages && sha256sum -c ../SHA256SUMS

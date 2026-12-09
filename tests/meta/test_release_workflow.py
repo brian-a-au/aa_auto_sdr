@@ -155,7 +155,23 @@ def test_publish_and_github_release_check_the_hash_of_sha256sums_from_build() ->
         assert "SUMS_SHA256: ${{ needs.build.outputs.sums_sha256 }}" in step
         assert '[ "$got" != "$SUMS_SHA256" ]' in step
         assert step.index('"$got" != "$SUMS_SHA256"') < step.index("sha256sum -c ../SHA256SUMS")
+        assert '[ -z "$SUMS_SHA256" ]' in step
+        assert "(cd dist/packages && ls -A | sort) > all-files.txt" in step
+        assert "awk '{print $2}' dist/SHA256SUMS | sort > listed.txt" in step
+        assert "cmp -s all-files.txt listed.txt" in step
+        assert step.index("cmp -s all-files.txt listed.txt") < step.index("sha256sum -c ../SHA256SUMS")
+        needs = [line for line in _job_lines(job) if line.startswith("needs:")]
+        assert len(needs) == 1
+        assert re.search(r"[\[ ]build[,\]]", needs[0] + "]")
     assert "needs: [build, publish]" in _job_lines("github-release")
+
+
+def test_jobs_that_run_development_packages_have_only_contents_read() -> None:
+    for job in ("checks", "check-dist"):
+        text = _jobs()[job]
+        assert re.search(r"^    permissions:\n      contents: read\n    \S", text, re.MULTILINE), job
+        for scope in ("id-token", "actions:", "contents: write"):
+            assert scope not in text, f"{job} has {scope}"
 
 
 def test_build_needs_the_checks_job() -> None:
