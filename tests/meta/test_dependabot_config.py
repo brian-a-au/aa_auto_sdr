@@ -61,7 +61,7 @@ def test_auto_merge_filters_the_branch_and_sets_job_concurrency() -> None:
     assert "startsWith(github.event.workflow_run.head_branch, 'dependabot/uv/')" in AUTO_MERGE
     top = AUTO_MERGE.split("\njobs:")[0]
     assert "concurrency:" not in top
-    assert re.search(r"review-and-merge:\n\s+# .*\n\s+# .*\n\s+concurrency:", AUTO_MERGE)
+    assert re.search(r"review-and-merge:\n(?:\s+#.*\n)*\s+concurrency:", AUTO_MERGE)
     assert "cancel-in-progress: false" in AUTO_MERGE
     assert "ref: main" in AUTO_MERGE
     assert "version: 0.13.6" in AUTO_MERGE

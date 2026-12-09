@@ -9,6 +9,7 @@
 # person when its rules hold. The owner merges every other update. Keep the
 # names in dev-minor-and-patch the same as the --trusted arguments of the two
 # dependabot workflows.
+# No docker or pip ecosystem: the repo has no Dockerfile and no pip manifest.
 version: 2
 updates:
   - package-ecosystem: uv
