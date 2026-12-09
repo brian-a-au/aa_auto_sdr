@@ -174,6 +174,15 @@ def test_jobs_that_run_development_packages_have_only_contents_read() -> None:
             assert scope not in text, f"{job} has {scope}"
 
 
+def test_github_release_checks_the_hash_of_the_release_notes() -> None:
+    assert "notes_sha256: ${{ steps.sums.outputs.notes_sha256 }}" in _jobs()["build"]
+    step = _step("github-release", "Verify release notes")
+    assert "NOTES_SHA256: ${{ needs.build.outputs.notes_sha256 }}" in step
+    assert '[ -z "$NOTES_SHA256" ] || [ "$got" != "$NOTES_SHA256" ]' in step
+    text = _jobs()["github-release"]
+    assert text.index("Verify release notes") < text.index("Create GitHub release")
+
+
 def test_build_needs_the_checks_job() -> None:
     lines = _job_lines("build")
     assert "needs: checks" in lines
