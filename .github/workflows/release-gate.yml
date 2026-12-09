@@ -24,7 +24,7 @@ jobs:
       # only what they don't: build, packaged README links, and a pip install
       # on every supported Python. The job keeps its name because `gate` is a
       # required check.
-      - uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d # v10.4.0
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
         with:
           version: "0.13.6"
           # The cache key does not include the workflow, so saving this job's
