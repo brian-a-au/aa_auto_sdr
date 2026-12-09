@@ -84,6 +84,9 @@ packages = ["src/aa_auto_sdr"]
 include = ["/src", "pyproject.toml", "README.md", "LICENSE"]
 
 [dependency-groups]
+# The release workflow builds the package with only this group. It holds the
+# build backend and no development tool.
+build = ["hatchling"]
 dev = [
     "pytest>=9.0.3",
     "pytest-cov>=4.1.0",

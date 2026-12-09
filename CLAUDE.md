@@ -134,12 +134,12 @@ Full runbook: [`RELEASING.md`](RELEASING.md). The steps are:
 
 1. Open a PR that bumps `src/aa_auto_sdr/core/version.py` and `tests/test_version.py` and adds a `CHANGELOG.md` section.
 2. Merge it with `gh pr merge <PR> --squash`. `main` is protected.
-3. Optional dry run: "Run workflow" on the `release` workflow. It runs the build job only and uploads nothing.
+3. Optional dry run: "Run workflow" on the `release` workflow. It runs the `checks`, `build` and `check-dist` jobs and uploads nothing.
 4. Get the owner's go for the merge commit. Then run `git tag -s vX.Y.Z <merge commit> -m "Release vX.Y.Z"`, check it with `git tag -v vX.Y.Z`, and run `git push origin vX.Y.Z`. This publishes the release. A plain or unsigned tag stops the release run.
 5. Watch the release workflow run. There is no approval step.
 6. Check PyPI and the GitHub Release.
 
-The tag push starts `.github/workflows/release.yml`. Its `build` job runs every release check and fails if the tag is not `v` plus the version in `version.py`, if the tag is not a signed, annotated tag, or if the tagged commit is not on `main`. `publish` then uploads to PyPI over OIDC trusted publishing, with no token. The `pypi` environment has no required reviewer, so an agent can carry out the whole release, including the tag push, when the owner asks for it. `github-release` then creates the GitHub Release from the `CHANGELOG.md` section, and `verify-release` checks the PyPI digests, the release assets and the PyPI provenance. Do not create the release by hand. The PyPI publisher is registered for workflow `release.yml` and environment `pypi`, so keep both names. Docs-only and CI-only changes ship without a version bump or a release.
+The tag push starts `.github/workflows/release.yml`. Its `checks`, `build` and `check-dist` jobs run every release check, and the `build` job installs no development package. The run fails if the tag is not `v` plus the version in `version.py`, if the tag is not a signed, annotated tag, or if the tagged commit is not on `main`. `publish` then uploads to PyPI over OIDC trusted publishing, with no token. The `pypi` environment has no required reviewer, so an agent can carry out the whole release, including the tag push, when the owner asks for it. `github-release` then creates the GitHub Release from the `CHANGELOG.md` section, and `verify-release` checks the PyPI digests, the release assets and the PyPI provenance. Do not create the release by hand. The PyPI publisher is registered for workflow `release.yml` and environment `pypi`, so keep both names. Docs-only and CI-only changes ship without a version bump or a release.
 
 ## When in Doubt
 
