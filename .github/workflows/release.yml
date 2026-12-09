@@ -316,7 +316,7 @@ jobs:
             exit 1
           fi
           # Every file in dist/packages must be listed in SHA256SUMS.
-          (cd dist/packages && ls -A | sort) > all-files.txt
+          (cd dist/packages && find . -mindepth 1 -printf '%P\n' | sort) > all-files.txt
           awk '{print $2}' dist/SHA256SUMS | sort > listed.txt
           if ! cmp -s all-files.txt listed.txt; then
             echo "::error::dist/packages holds files that differ from the names in SHA256SUMS"
@@ -357,7 +357,7 @@ jobs:
             exit 1
           fi
           # Every file in dist/packages must be listed in SHA256SUMS.
-          (cd dist/packages && ls -A | sort) > all-files.txt
+          (cd dist/packages && find . -mindepth 1 -printf '%P\n' | sort) > all-files.txt
           awk '{print $2}' dist/SHA256SUMS | sort > listed.txt
           if ! cmp -s all-files.txt listed.txt; then
             echo "::error::dist/packages holds files that differ from the names in SHA256SUMS"

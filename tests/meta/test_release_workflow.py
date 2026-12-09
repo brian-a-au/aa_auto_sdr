@@ -156,7 +156,7 @@ def test_publish_and_github_release_check_the_hash_of_sha256sums_from_build() ->
         assert '[ "$got" != "$SUMS_SHA256" ]' in step
         assert step.index('"$got" != "$SUMS_SHA256"') < step.index("sha256sum -c ../SHA256SUMS")
         assert '[ -z "$SUMS_SHA256" ]' in step
-        assert "(cd dist/packages && ls -A | sort) > all-files.txt" in step
+        assert "(cd dist/packages && find . -mindepth 1 -printf '%P\\n' | sort) > all-files.txt" in step
         assert "awk '{print $2}' dist/SHA256SUMS | sort > listed.txt" in step
         assert "cmp -s all-files.txt listed.txt" in step
         assert step.index("cmp -s all-files.txt listed.txt") < step.index("sha256sum -c ../SHA256SUMS")
