@@ -9,3 +9,4 @@ tests/standard_cases/*.json text eol=lf
 # The copy of the shared Dependabot review script has a checksum in SOURCE.json for
 # the file with LF line endings, so a checkout must keep LF.
 scripts/dependabot_review.py text eol=lf
+scripts/dependabot_review.SOURCE.json text eol=lf
