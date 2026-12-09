@@ -131,6 +131,51 @@ def test_build_job_installs_no_development_package() -> None:
     assert "enable-cache: true" not in build
 
 
+BUILD_UV_COMMANDS = (
+    "uv sync --locked --only-group build --no-install-project",
+    'uv run --no-project python scripts/extract_release_notes.py "$VERSION" dist/RELEASE_NOTES.md',
+    "uv build --no-build-isolation --out-dir dist/packages",
+)
+
+
+def _step_names(job: str) -> list[str]:
+    steps = re.split(r"^      - ", _jobs()[job], flags=re.MULTILINE)[1:]
+    return [
+        re.match(r"name: (.+)", step).group(1) if step.startswith("name:") else step.split("\n")[0] for step in steps
+    ]
+
+
+def test_build_job_runs_only_the_allowed_uv_commands() -> None:
+    """Each uv or uvx command in build is one of the allowed lines, so no option can add a package."""
+    commands = []
+    for line in _jobs()["build"].splitlines():
+        body = line.strip().removeprefix("run: ")
+        if re.search(r"(^|[\s;&|($`])uvx?(\s|$)", body):
+            commands.append(body)
+    assert sorted(commands) == sorted(BUILD_UV_COMMANDS)
+
+
+def test_every_setup_uv_step_pins_uv() -> None:
+    found = 0
+    for job, text in _jobs().items():
+        for step in re.split(r"^      - ", text, flags=re.MULTILINE)[1:]:
+            if "astral-sh/setup-uv@" in step:
+                found += 1
+                assert re.search(r'^          version: "0\.13\.6"$', step, re.MULTILINE), job
+                if job in ("build", "check-dist"):
+                    assert re.search(r"^          enable-cache: false$", step, re.MULTILINE), job
+    assert found >= 3
+
+
+@pytest.mark.parametrize(
+    ("job", "upload"),
+    [("publish", "Upload distributions to PyPI"), ("github-release", "Create GitHub release")],
+)
+def test_upload_jobs_verify_the_files_before_the_upload(job: str, upload: str) -> None:
+    names = _step_names(job)
+    assert names.index("Fetch distributions") < names.index("Verify distribution digests") < names.index(upload)
+
+
 def test_build_group_holds_only_the_build_backend() -> None:
     text = (ROOT / "pyproject.toml").read_text(encoding="utf-8")
     assert re.search(r'^build = \["hatchling"\]$', text, re.MULTILINE)
