@@ -80,7 +80,7 @@ readme-check = [{ name = "markdown-it-py", specifier = ">=4.0" }]
 
 [[package]]
 name = "aanalytics2"
-version = "0.5.7"
+version = "0.5.7.post1"
 source = { registry = "https://pypi.org/simple" }
 dependencies = [
     { name = "deprecation" },
@@ -92,9 +92,9 @@ dependencies = [
     { name = "requests" },
     { name = "rich" },
 ]
-sdist = { url = "https://files.pythonhosted.org/packages/1b/0b/1a9360714c70f987193bbdad4e4cb4e969000dd8d814fcebbfabcf7fa494/aanalytics2-0.5.7.tar.gz", hash = "sha256:efb9cc7ac9bad2568afaa418674c503bb98533dac18bb82a6423b304ecfaa9e5", size = 346664, upload-time = "2026-11-24T08:57:35.191Z" }
+sdist = { url = "https://files.pythonhosted.org/packages/ed/9f/69b793de2b7f2f5b04bcccc7b2d84b5651ed00559ca0e6f2337072619eec/aanalytics2-0.5.7.post1.tar.gz", hash = "sha256:cc868cc0e96b29839bf7d03487de15cebf12d8b456d163e2a4d036e36a404d77", size = 346743, upload-time = "2026-12-06T12:28:05.531Z" }
 wheels = [
-    { url = "https://files.pythonhosted.org/packages/89/a7/17209be22daa82d9cbcbab2f080d99f8ec7d7d023cfb992030d6af0e87d7/aanalytics2-0.5.7-py3-none-any.whl", hash = "sha256:87dffb3138b891bdc49a97c58a7fbc8a2c1212bd6f4839acfe755e27e111efb4", size = 212491, upload-time = "2026-11-24T08:57:33.106Z" },
+    { url = "https://files.pythonhosted.org/packages/b4/18/8a87d7951b7f5e2f9259784ed4a2f3b27de39c887931cf3d1c01c637c55e/aanalytics2-0.5.7.post1-py3-none-any.whl", hash = "sha256:daa704738b7b004ee1bf879200bc2ca95970ad6325148d3af94d14778a97c06d", size = 212889, upload-time = "2026-12-06T12:28:04.377Z" },
 ]
 
 [[package]]
