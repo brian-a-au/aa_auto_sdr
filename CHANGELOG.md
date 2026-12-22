@@ -2,6 +2,16 @@
 
 All notable changes to this project will be documented in this file. Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
+## [Unreleased]
+
+### Added
+
+- **Definition outputs list the dimensions that they use.** Each segment and calculated metric has a new field `dimension_references`, e.g., for an eVar or a prop. It is the last column in Excel, CSV, Markdown and HTML, and a list in JSON. The references appendix has a row for each one, with the kind `dimension`. Before, only metrics and segments were listed, so an eVar that a segment uses looked unused. Snapshots and diffs do not change.
+
+### Fixed
+
+- **Saved segments in a formula or a segment are listed.** Adobe writes them as `segment-ref`, which the tool did not read. They are now in `segment_references` and in the references appendix.
+
 ## [1.27.1] — 2026-12-09
 
 ### Changed

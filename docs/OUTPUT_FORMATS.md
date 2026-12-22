@@ -173,8 +173,9 @@ column or field; the summary is a reading aid, not a replacement.
 | Segments | `definition_summary` | The rule as text, for example `Visit where variables/visitnumber > 1 AND metrics/pageviews exists` |
 | Both | `metric_references` | Sorted metric and calculated-metric IDs the definition names |
 | Both | `segment_references` | Sorted segment IDs the definition names |
+| Both | `dimension_references` | Sorted dimension IDs the definition names, e.g., an eVar or a prop |
 
-In Excel, CSV, Markdown, and HTML the three columns come after the existing
+In Excel, CSV, Markdown, and HTML the four columns come after the existing
 columns, and the reference lists are joined with `, `. In JSON they are added
 to each segment and calculated-metric object, and the reference fields are
 lists. In Markdown, summary cells are inline code so characters such as
@@ -260,7 +261,8 @@ For each calculated metric, segment, and virtual report suite, the appendix
 lists what it references and what references it. A virtual report suite
 references the segments in its `segment_list`. References are resolved
 against the capture: a metric ID resolves to a captured calculated metric or
-metric, and a segment ID to a captured segment. If a metric ID has no exact
+metric, a segment ID to a captured segment, and a dimension ID to a captured
+dimension. If a metric ID has no exact
 match, it is also tried against the calculated metrics with the `metrics/`
 prefix removed or added, because a formula may name a nested calculated
 metric either way. The output keeps the ID as the definition wrote it. An ID that is not in the
@@ -273,7 +275,7 @@ uses A) shows up as two rows and is never followed.
 
 | Format | Where | Shape |
 |--------|-------|-------|
-| Excel | `References` sheet after `Classifications` | One row per reference: `Family`, `ID`, `Name`, `Relation` (`references` or `referenced by`), `Kind` (`metric` or `segment`, on `references` rows), `Target Family`, `Target ID`, `Target Name`, `Status` (`resolved` or `unresolved`). An empty sheet keeps its header row. |
+| Excel | `References` sheet after `Classifications` | One row per reference: `Family`, `ID`, `Name`, `Relation` (`references` or `referenced by`), `Kind` (`metric`, `segment` or `dimension`, on `references` rows), `Target Family`, `Target ID`, `Target Name`, `Status` (`resolved` or `unresolved`). An empty sheet keeps its header row. |
 | CSV | `<stem>.references.csv`, always written | The same rows with raw keys: `family`, `id`, `name`, `relation` (`references` or `referenced_by`), `kind`, `target_family`, `target_id`, `target_name`, `status` |
 | Markdown, HTML | `References` section after the component sections | The Excel table, or "No references found." |
 | JSON | Top-level `references` object | `calculated_metrics`, `segments`, `virtual_report_suites`: one object per component with `id`, `name`, `references` (each `kind`, `id`, `family`, `name`, `status`; `family` and `name` are null when unresolved), and `referenced_by` (each `family`, `id`, `name`) |
