@@ -30,17 +30,17 @@
       "sheet": "Metrics"
     },
     {
-      "bytes": 1016,
+      "bytes": 1075,
       "name": "demo_prod.segments.csv",
       "rows": 2,
-      "sha256": "ad8e691819061ebd32a43212ab76f0e3eff16a0614ca5d651a110466eb8d4ba6",
+      "sha256": "23b7221c96c349424d3752b05e1681d41d51576dfc77803a3b5b94cf94f4a4f4",
       "sheet": "Segments"
     },
     {
-      "bytes": 621,
+      "bytes": 643,
       "name": "demo_prod.calculated_metrics.csv",
       "rows": 1,
-      "sha256": "912e803ea07778568413b2f3640021652890e0203bfaac9750a09a339affec0f",
+      "sha256": "33d514d909fdc1f2274391fc5f4ffe79ff268c8255e20d809692b2e737122a18",
       "sheet": "Calculated Metrics"
     },
     {
@@ -58,10 +58,10 @@
       "sheet": "Classifications"
     },
     {
-      "bytes": 657,
+      "bytes": 839,
       "name": "demo_prod.references.csv",
-      "rows": 6,
-      "sha256": "70de0779965058fc524de0019fc4fe184d15a43d8288dcacaa1c93bd63964140",
+      "rows": 8,
+      "sha256": "274a909ab290165633036cba68b69e11a06df2818fbc07b2431553d0038e8486",
       "sheet": "References"
     }
   ],

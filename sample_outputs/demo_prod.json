@@ -28,6 +28,7 @@
         ]
       },
       "description": "Orders divided by visits",
+      "dimension_references": [],
       "extra": {},
       "formula_summary": "metrics/orders / metrics/visits[segment s_222]",
       "id": "cm_1",
@@ -235,7 +236,15 @@
         "id": "s_111",
         "name": "Mobile Users",
         "referenced_by": [],
-        "references": []
+        "references": [
+          {
+            "family": "dimensions",
+            "id": "variables/evar2",
+            "kind": "dimension",
+            "name": "Plan",
+            "status": "resolved"
+          }
+        ]
       },
       {
         "id": "s_222",
@@ -254,6 +263,13 @@
             "kind": "metric",
             "name": "Page Views",
             "status": "resolved"
+          },
+          {
+            "family": null,
+            "id": "variables/visitnumber",
+            "kind": "dimension",
+            "name": null,
+            "status": "unresolved"
           }
         ]
       }
@@ -308,6 +324,9 @@
       },
       "definition_summary": "Hit where variables/evar2 = 'mobile'",
       "description": "Mobile device traffic",
+      "dimension_references": [
+        "variables/evar2"
+      ],
       "extra": {},
       "id": "s_111",
       "metric_references": [],
@@ -355,6 +374,9 @@
       },
       "definition_summary": "Visit where variables/visitnumber > 1 AND metrics/pageviews exists",
       "description": null,
+      "dimension_references": [
+        "variables/visitnumber"
+      ],
       "extra": {},
       "id": "s_222",
       "metric_references": [

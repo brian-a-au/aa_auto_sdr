@@ -106,7 +106,7 @@ class TestCsv:
         CsvWriter().write(_doc(), tmp_path / "out.csv")
         cms = _read_csv(tmp_path / "out.calculated_metrics.csv")
         header = list(cms[0])
-        assert header[-3:] == ["formula_summary", "metric_references", "segment_references"]
+        assert header[-4:] == ["formula_summary", "metric_references", "segment_references", "dimension_references"]
         assert "definition" in header
         rate = next(r for r in cms if r["id"] == "cm_rate")
         assert rate["formula_summary"] == "metrics/orders / metrics/visits"
@@ -114,7 +114,12 @@ class TestCsv:
         assert rate["segment_references"] == ""
         assert json.loads(rate["definition"]) == RATE_DEF
         segs = _read_csv(tmp_path / "out.segments.csv")
-        assert list(segs[0])[-3:] == ["definition_summary", "metric_references", "segment_references"]
+        assert list(segs[0])[-4:] == [
+            "definition_summary",
+            "metric_references",
+            "segment_references",
+            "dimension_references",
+        ]
         assert segs[0]["definition_summary"] == "Hit where variables/mobiledevicetype = 'Phone'"
 
     def test_references_file(self, tmp_path: Path) -> None:
@@ -150,7 +155,7 @@ class TestCsv:
         CsvWriter().write(_doc(empty=True), tmp_path / "out.csv")
         with (tmp_path / "out.calculated_metrics.csv").open(encoding="utf-8-sig") as fh:
             header = next(_csv.reader(fh))
-        assert header[-3:] == ["formula_summary", "metric_references", "segment_references"]
+        assert header[-4:] == ["formula_summary", "metric_references", "segment_references", "dimension_references"]
         with (tmp_path / "out.references.csv").open(encoding="utf-8-sig") as fh:
             assert list(_csv.reader(fh)) == [
                 ["family", "id", "name", "relation", "kind", "target_family", "target_id", "target_name", "status"]
@@ -169,9 +174,9 @@ class TestExcel:
         assert wb.sheetnames.index("References") == wb.sheetnames.index("Classifications") + 1
         ws = wb["Calculated Metrics"]
         header = [c.value for c in ws[1]]
-        assert header[-3:] == ["formula_summary", "metric_references", "segment_references"]
+        assert header[-4:] == ["formula_summary", "metric_references", "segment_references", "dimension_references"]
         values = {row[0]: row for row in ws.iter_rows(min_row=2, values_only=True)}
-        assert values["cm_mobile"][-3:] == ("cm_rate[segment s_mobile]", "cm_rate", "s_mobile")
+        assert values["cm_mobile"][-4:] == ("cm_rate[segment s_mobile]", "cm_rate", "s_mobile", None)
         refs = wb["References"]
         rheader = [c.value for c in refs[1]]
         assert rheader == [
@@ -216,9 +221,9 @@ class TestMarkdown:
 
         (path,) = MarkdownWriter().write(_doc(), tmp_path / "out.md")
         text = path.read_text()
-        assert "| formula_summary | metric_references | segment_references |" in text
+        assert "| formula_summary | metric_references | segment_references | dimension_references |" in text
         assert "| `metrics/orders / metrics/visits` | metrics/orders, metrics/visits |  |" in text
-        assert "| definition_summary | metric_references | segment_references |" in text
+        assert "| definition_summary | metric_references | segment_references | dimension_references |" in text
         assert "## References\n" in text
         assert text.index("## References") > text.index("## Classifications")
         assert (
@@ -270,7 +275,10 @@ class TestHtml:
 
         (path,) = HtmlWriter().write(_doc(), tmp_path / "out.html")
         text = path.read_text()
-        assert "<th>formula_summary</th><th>metric_references</th><th>segment_references</th>" in text
+        assert (
+            "<th>formula_summary</th><th>metric_references</th><th>segment_references</th><th>dimension_references</th>"
+            in text
+        )
         assert "metrics/orders / metrics/visits" in text
         assert "<h2>References" in text
         assert text.index("<h2>References") > text.index("<h2>Classifications")
@@ -337,4 +345,10 @@ def test_snapshot_envelope_has_no_derived_fields(family: str) -> None:
     env = document_to_envelope(_doc())
     assert "references" not in env["components"]
     for row in env["components"][family]:
-        assert not {"formula_summary", "definition_summary", "metric_references", "segment_references"} & set(row)
+        assert not {
+            "formula_summary",
+            "definition_summary",
+            "metric_references",
+            "segment_references",
+            "dimension_references",
+        } & set(row)

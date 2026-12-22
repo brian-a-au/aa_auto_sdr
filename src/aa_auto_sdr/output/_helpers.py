@@ -118,6 +118,7 @@ REFERENCE_HEADINGS: tuple[str, ...] = (
 
 _FAMILY_LABELS = {
     "calculated_metrics": "Calculated Metrics",
+    "dimensions": "Dimensions",
     "metrics": "Metrics",
     "segments": "Segments",
     "virtual_report_suites": "Virtual Report Suites",

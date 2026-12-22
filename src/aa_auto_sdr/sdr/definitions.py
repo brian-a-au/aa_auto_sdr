@@ -68,8 +68,8 @@ _METRIC_PREFIX = "metrics/"
 
 # New output columns per component family, in output order.
 DERIVED_COLUMNS: dict[str, tuple[str, ...]] = {
-    "calculated_metrics": ("formula_summary", "metric_references", "segment_references"),
-    "segments": ("definition_summary", "metric_references", "segment_references"),
+    "calculated_metrics": ("formula_summary", "metric_references", "segment_references", "dimension_references"),
+    "segments": ("definition_summary", "metric_references", "segment_references", "dimension_references"),
 }
 
 REFERENCE_FAMILIES: tuple[str, ...] = ("calculated_metrics", "segments", "virtual_report_suites")
@@ -377,14 +377,17 @@ class References:
 
     metrics: tuple[str, ...] = ()
     segments: tuple[str, ...] = ()
+    dimensions: tuple[str, ...] = ()
 
 
 def extract_references(definition: Any) -> References:
-    """Metric IDs (`metric` / `event` nodes' `name`) and segment IDs
-    (`segment` nodes' `segment_id`) anywhere in the definition, including
-    inside nodes the summarizer does not understand."""
+    """Metric IDs (`metric` / `event` nodes' `name`), dimension IDs (`attr`
+    nodes' `name`) and segment IDs (`segment` nodes' `segment_id`,
+    `segment-ref` nodes' `id`) anywhere in the definition, including inside
+    nodes the summarizer does not understand."""
     metrics: set[str] = set()
     segments: set[str] = set()
+    dimensions: set[str] = set()
     seen: set[int] = set()
     stack: list[tuple[Any, int]] = [(definition, 0)]
     visited = 0
@@ -400,15 +403,23 @@ def extract_references(definition: Any) -> References:
                 name = _nonempty_str(obj.get("name"))
                 if name:
                     metrics.add(name)
-            elif func == "segment":
-                segment_id = _nonempty_str(obj.get("segment_id"))
+            elif func == "attr":
+                name = _nonempty_str(obj.get("name"))
+                if name:
+                    dimensions.add(name)
+            elif func in ("segment", "segment-ref"):
+                segment_id = _nonempty_str(obj.get("segment_id" if func == "segment" else "id"))
                 if segment_id:
                     segments.add(segment_id)
             children = obj.values()
         else:
             children = obj
         stack.extend((child, depth + 1) for child in children if isinstance(child, (dict, list)))
-    return References(metrics=tuple(sorted(metrics)), segments=tuple(sorted(segments)))
+    return References(
+        metrics=tuple(sorted(metrics)),
+        segments=tuple(sorted(segments)),
+        dimensions=tuple(sorted(dimensions)),
+    )
 
 
 def derived_fields(family: str, item: Any) -> dict[str, Any]:
@@ -427,6 +438,7 @@ def _derived_for_definition(family: str, definition: Any) -> dict[str, Any]:
         summary_key: summary,
         "metric_references": list(refs.metrics),
         "segment_references": list(refs.segments),
+        "dimension_references": list(refs.dimensions),
     }
 
 
@@ -438,7 +450,7 @@ class ReferenceTarget:
     """One thing a component references. `family`/`name` are None and
     `status` is `unresolved` when the ID is not in the capture."""
 
-    kind: str  # "metric" or "segment"
+    kind: str  # "metric", "segment" or "dimension"
     id: str
     family: str | None
     name: str | None
@@ -465,6 +477,7 @@ def build_references(doc: Any) -> list[ReferenceEntry]:
     """One entry per calculated metric, segment, and virtual report suite,
     by family then ID, with direct references resolved against the capture."""
     metric_names = {m.id: m.name for m in doc.metrics}
+    dimension_names = {d.id: d.name for d in doc.dimensions}
     names: dict[str, dict[str, str]] = {
         "calculated_metrics": {c.id: c.name for c in doc.calculated_metrics},
         "segments": {s.id: s.name for s in doc.segments},
@@ -493,11 +506,20 @@ def build_references(doc: Any) -> list[ReferenceEntry]:
             return ReferenceTarget("segment", sid, "segments", names["segments"][sid], "resolved")
         return ReferenceTarget("segment", sid, None, None, "unresolved")
 
+    def resolve_dimension(did: str) -> ReferenceTarget:
+        if did in dimension_names:
+            return ReferenceTarget("dimension", did, "dimensions", dimension_names[did], "resolved")
+        return ReferenceTarget("dimension", did, None, None, "unresolved")
+
     raw: list[tuple[str, str, str, tuple[ReferenceTarget, ...]]] = []
     for family, items in (("calculated_metrics", doc.calculated_metrics), ("segments", doc.segments)):
         for item in sorted(items, key=lambda i: i.id):
             refs = extract_references(item.definition)
-            targets = tuple(resolve_metric(x) for x in refs.metrics) + tuple(resolve_segment(x) for x in refs.segments)
+            targets = (
+                *(resolve_metric(x) for x in refs.metrics),
+                *(resolve_segment(x) for x in refs.segments),
+                *(resolve_dimension(x) for x in refs.dimensions),
+            )
             raw.append((family, item.id, item.name, targets))
     for vrs in sorted(doc.virtual_report_suites, key=lambda v: v.id):
         ids = sorted({s for s in vrs.segment_list if isinstance(s, str) and s})

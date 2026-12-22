@@ -466,6 +466,7 @@ class TestDerivedFields:
             "formula_summary": "metrics/orders / metrics/visits",
             "metric_references": ["metrics/orders", "metrics/visits"],
             "segment_references": [],
+            "dimension_references": [],
         }
         assert tuple(d.derived_fields("calculated_metrics", item)) == d.DERIVED_COLUMNS["calculated_metrics"]
 
@@ -475,6 +476,7 @@ class TestDerivedFields:
             "definition_summary": "Hit where variables/mobiledevicetype = 'Mobile Phone'",
             "metric_references": [],
             "segment_references": [],
+            "dimension_references": ["variables/mobiledevicetype"],
         }
 
     def test_other_families_have_none(self) -> None:
@@ -505,6 +507,10 @@ def _seg(sid: str, name: str, definition: Any) -> models.Segment:
 
 def _metric(mid: str, name: str) -> models.Metric:
     return models.Metric(id=mid, name=name, type="int", category=None, precision=0, segmentable=True, description=None)
+
+
+def _dimension(did: str, name: str) -> models.Dimension:
+    return models.Dimension(id=did, name=name, type="string", category=None, parent="", pathable=True, description=None)
 
 
 def _vrs(vid: str, name: str, segments: list[str]) -> models.VirtualReportSuite:
@@ -591,6 +597,31 @@ class TestReferencesAppendix:
         flat = json.dumps(d.references_to_dict(d.build_references(_graph_doc())))
         assert "broken" not in flat
 
+    def test_dimensions_and_saved_segment_references(self) -> None:
+        """The shapes that the API returns for an eVar and for a saved segment."""
+        rate = {**cm(m("metrics/orders")), "filters": [{"func": "segment-ref", "id": "s_paid"}]}
+        doc = _doc(
+            dimensions=[_dimension("variables/evar1", "Campaign")],
+            metrics=[_metric("metrics/orders", "Orders")],
+            calculated_metrics=[_cm("cm_paid", "Paid Orders", rate)],
+            segments=[
+                _seg("s_paid", "Paid", seg(streq("variables/evar1", "x"))),
+                _seg("s_other", "Other", seg(streq("variables/evar2", "x"))),
+            ],
+        )
+        by_id = {e.id: e for e in d.build_references(doc)}
+        assert [(r.kind, r.id, r.name, r.status) for r in by_id["cm_paid"].references] == [
+            ("metric", "metrics/orders", "Orders", "resolved"),
+            ("segment", "s_paid", "Paid", "resolved"),
+        ]
+        assert [(r.family, r.id) for r in by_id["s_paid"].referenced_by] == [("calculated_metrics", "cm_paid")]
+        assert [(r.kind, r.family, r.name, r.status) for r in by_id["s_paid"].references] == [
+            ("dimension", "dimensions", "Campaign", "resolved")
+        ]
+        assert [(r.id, r.family, r.status) for r in by_id["s_other"].references] == [
+            ("variables/evar2", None, "unresolved")
+        ]
+
     def test_referenced_by(self) -> None:
         by_id = {e.id: e for e in d.build_references(_graph_doc())}
         assert [(r.family, r.id) for r in by_id["cm_rate"].referenced_by] == [("calculated_metrics", "cm_mobile")]
@@ -606,7 +637,7 @@ class TestReferencesAppendix:
     def test_cycles_terminate_and_list_direct_edges_only(self) -> None:
         by_id = {e.id: e for e in d.build_references(_graph_doc())}
         assert [r.id for r in by_id["s_loop"].references] == ["s_mobile"]
-        assert [r.id for r in by_id["s_mobile"].references] == ["s_loop"]
+        assert [r.id for r in by_id["s_mobile"].references] == ["s_loop", "v/a"]
 
     def test_self_reference(self) -> None:
         doc = _doc(segments=[_seg("s_self", "Self", seg({"func": "segment", "segment_id": "s_self"}))])
