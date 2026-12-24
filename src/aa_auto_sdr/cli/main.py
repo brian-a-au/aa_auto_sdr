@@ -8,6 +8,7 @@ import os
 import sys
 import time
 from pathlib import Path
+from typing import Any
 
 from aa_auto_sdr.api.resilience import RetryPolicy
 from aa_auto_sdr.cli.agent_output import (
@@ -907,34 +908,55 @@ def _run(argv: list[str]) -> int:
 
 
 def _dispatch(ns: argparse.Namespace, parser: argparse.ArgumentParser, argv: list[str]) -> int:
-    """All command dispatch that previously lived directly in run().
+    """Run the command that the flags select.
 
-    Extracted so run() can wrap it in a single try/except for run_failure
-    instrumentation without proliferating log calls before every existing
-    ``return X.value`` in the dispatch chain. Verbatim move — no behavior
-    changes inside this helper. ``parser`` is threaded through so the
-    no-args USAGE branch can still call ``parser.print_usage(sys.stderr)``."""
+    Each group returns the exit code when it handles the run, and None when
+    the next group must be asked. Two actions never get here together, because
+    the parser or a check rejects them. The order still decides which error a
+    person sees when more than one thing is wrong. SDR generation is last
+    because it has no flag of its own."""
     # --render-from owns the whole run and validates its own flag set first,
     # so every rejection names --render-from.
     if getattr(ns, "render_from", None) is not None:
         return _dispatch_render_from(ns, parser, argv)
 
-    rc = _validate_watch_modifiers(ns)
-    if rc != int(ExitCode.OK):
-        return rc
+    for validate in (
+        _validate_watch_modifiers,
+        _validate_git_modifiers,
+        _validate_template_modifiers,
+        _validate_notion_modifiers,
+    ):
+        rc = validate(ns)
+        if rc != int(ExitCode.OK):
+            return rc
 
-    rc = _validate_git_modifiers(ns)
-    if rc != int(ExitCode.OK):
-        return rc
+    handled = _run_notion_command(ns, argv)
+    if handled is not None:
+        return handled
 
-    rc = _validate_template_modifiers(ns)
-    if rc != int(ExitCode.OK):
-        return rc
+    from aa_auto_sdr.core import colors
 
-    rc = _validate_notion_modifiers(ns)
-    if rc != int(ExitCode.OK):
-        return rc
+    colors.set_theme(getattr(ns, "color_theme", "default"))
 
+    for step in (
+        _check_positionals,
+        _apply_quality_options,
+        _run_config_command,
+        _run_report_command,
+        _run_snapshot_command,
+        _run_profile_command,
+        _run_reference_command,
+        _run_discovery_command,
+        _run_diff_command,
+    ):
+        handled = step(ns, argv)
+        if handled is not None:
+            return handled
+    return _run_generation(ns, parser, argv)
+
+
+def _run_notion_command(ns: argparse.Namespace, argv: list[str]) -> int | None:
+    """The Notion commands: publish a saved SDR, and maintain the registry."""
     # v1.18.0 — --push-to-notion is a top-level mode. Dispatch before any
     # generate/discovery branch so it short-circuits cleanly. Registry path
     # falls back to the input file's parent dir when --output-dir is left at
@@ -1013,12 +1035,12 @@ def _dispatch(ns: argparse.Namespace, parser: argparse.ArgumentParser, argv: lis
         from aa_auto_sdr.cli.commands.notion_schema import run_notion_print_schema
 
         return run_notion_print_schema()
+    return None
 
-    from aa_auto_sdr.core import colors
 
-    colors.set_theme(getattr(ns, "color_theme", "default"))
+def _check_positionals(ns: argparse.Namespace, argv: list[str]) -> int | None:  # noqa: ARG001 — all groups take the same arguments
+    """Reject RSIDs that the selected action would ignore."""
     rsids: list[str] = list(ns.rsids)
-
     # Reject positional RSIDs combined with actions that take their identifier
     # inline. Without this guard, `aa_auto_sdr --list-metrics RS1 RS2` would
     # silently drop RS2 (the user likely meant "list metrics for both" — fail
@@ -1052,7 +1074,11 @@ def _dispatch(ns: argparse.Namespace, parser: argparse.ArgumentParser, argv: lis
             flush=True,
         )
         return ExitCode.USAGE.value
+    return None
 
+
+def _apply_quality_options(ns: argparse.Namespace, argv: list[str]) -> int | None:
+    """Load --quality-policy, and reject the quality flags where no audit runs."""
     # v1.12.0 — load --quality-policy file (if any) and fill unset CLI fields
     # before any branch can read them. CLI flags always win.
     if getattr(ns, "quality_policy", None) is not None:
@@ -1114,7 +1140,11 @@ def _dispatch(ns: argparse.Namespace, parser: argparse.ArgumentParser, argv: lis
         return ExitCode.USAGE.value
 
     _apply_quality_auto_enable(ns)
+    return None
 
+
+def _run_config_command(ns: argparse.Namespace, argv: list[str]) -> int | None:
+    """The commands that show, check or add credentials."""
     # Profile/config actions
     if ns.profile_add is not None:  # an empty name reaches the name check
         return config_cmd.profile_add(ns.profile_add)
@@ -1128,7 +1158,12 @@ def _dispatch(ns: argparse.Namespace, parser: argparse.ArgumentParser, argv: lis
         return config_cmd.validate_config(profile=ns.profile)
     if ns.sample_config:
         return config_cmd.sample_config()
+    return None
 
+
+def _run_report_command(ns: argparse.Namespace, argv: list[str]) -> int | None:
+    """Inventory, trending, watch, compare, stats and the interactive menu."""
+    rsids: list[str] = list(ns.rsids)
     # v1.11.0 — inventory-summary action
     if ns.inventory_summary:
         from aa_auto_sdr.cli.commands import inventory as inventory_cmd
@@ -1170,44 +1205,7 @@ def _dispatch(ns: argparse.Namespace, parser: argparse.ArgumentParser, argv: lis
     if ns.compare_with_prev:
         from aa_auto_sdr.cli.commands import compare_with_prev as compare_cmd
 
-        # Mirror the --diff branch's argument shaping (see line ~537 below)
-        # so compare_with_prev → diff_cmd.run gets identical inputs.
-        # ignore_fields / show_only are CSV strings on the namespace; split
-        # before frozenset construction (otherwise we get a frozenset of
-        # characters). diff_labels is a 2-tuple of "A=baseline"/"B=candidate"
-        # strings; reverse_diff is the actual flag (not "reverse").
-        ignore = frozenset(f.strip() for f in (ns.ignore_fields or "").split(",") if f.strip())
-        show_only = frozenset(t.strip() for t in (ns.show_only or "").split(",") if t.strip())
-        labels: tuple[str, str] | None = None
-        if ns.diff_labels:
-            a_label = ns.diff_labels[0].split("=", 1)[-1]
-            b_label = ns.diff_labels[1].split("=", 1)[-1]
-            labels = (a_label, b_label)
-        resolved_output = resolve_agent_output_path(
-            ns,
-            argv=argv,
-            output_format=(ns.format or "console"),
-            stdout_formats=DIFF_STDOUT_FORMATS,
-        )
-        return compare_cmd.run(
-            rsids=rsids,
-            profile=ns.profile,
-            snapshot_dir=resolve_snapshot_dir(ns),
-            format_name=ns.format,
-            output=resolved_output,
-            side_by_side=ns.side_by_side,
-            summary=ns.summary,
-            ignore_fields=ignore,
-            extended_fields=ns.extended_fields,
-            quiet=ns.quiet_diff,
-            labels=labels,
-            reverse=ns.reverse_diff,
-            changes_only=ns.changes_only,
-            show_only=show_only,
-            max_issues=ns.max_issues,
-            warn_threshold=ns.warn_threshold,
-            color_theme=ns.color_theme,
-        )
+        return compare_cmd.run(rsids=rsids, **_comparison_options(ns, argv))
 
     # v1.2 — stats action
     if ns.stats:
@@ -1226,7 +1224,12 @@ def _dispatch(ns: argparse.Namespace, parser: argparse.ArgumentParser, argv: lis
         from aa_auto_sdr.cli.commands import interactive as interactive_cmd
 
         return interactive_cmd.run(profile=ns.profile, retry_policy=ns.retry_policy)
+    return None
 
+
+def _run_snapshot_command(ns: argparse.Namespace, argv: list[str]) -> int | None:  # noqa: ARG001 — all groups take the same arguments
+    """List or prune saved snapshots."""
+    rsids: list[str] = list(ns.rsids)
     # v1.1 — snapshot lifecycle. Optional positional <RSID> narrows to one suite;
     # multiple positionals are a usage error (the filter is single-valued).
     if ns.list_snapshots:
@@ -1270,7 +1273,11 @@ def _dispatch(ns: argparse.Namespace, parser: argparse.ArgumentParser, argv: lis
             assume_yes=ns.yes,
             snapshot_dir=ns.snapshot_dir,
         )
+    return None
 
+
+def _run_profile_command(ns: argparse.Namespace, argv: list[str]) -> int | None:
+    """List, test, show or import a profile."""
     # v1.1 — profile commands
     if ns.profile_list:
         from aa_auto_sdr.cli.commands import profiles as prof_cmd
@@ -1289,7 +1296,11 @@ def _dispatch(ns: argparse.Namespace, parser: argparse.ArgumentParser, argv: lis
 
         name, src_path = ns.profile_import
         return prof_cmd.import_run(name, src_path, overwrite=ns.profile_overwrite)
+    return None
 
+
+def _run_reference_command(ns: argparse.Namespace, argv: list[str]) -> int | None:  # noqa: ARG001 — all groups take the same arguments
+    """Exit codes and shell completion."""
     # Fast-path actions (also reachable via slow path if positional ordering forced argparse)
     if ns.exit_codes:
         from aa_auto_sdr.cli.commands.exit_codes import run_list_exit_codes
@@ -1303,60 +1314,28 @@ def _dispatch(ns: argparse.Namespace, parser: argparse.ArgumentParser, argv: lis
         from aa_auto_sdr.cli.commands.completion import run_completion
 
         return run_completion(ns.completion)
+    return None
 
-    # Discovery + inspect actions (handlers added in later tasks; stub for now)
+
+def _run_discovery_command(ns: argparse.Namespace, argv: list[str]) -> int | None:
+    """List report suites, or the components of one."""
+    # Discovery + inspect actions
     if ns.list_reportsuites:
         from aa_auto_sdr.cli.commands import discovery as discovery_cmd
 
-        resolved_output = resolve_agent_output_path(
-            ns,
-            argv=argv,
-            output_format=(ns.format or "json"),
-            stdout_formats=DISCOVERY_STDOUT_FORMATS,
-        )
-        return discovery_cmd.run_list_reportsuites(
-            profile=ns.profile,
-            format_name=ns.format,
-            output=resolved_output,
-            name_filter=ns.filter,
-            name_exclude=ns.exclude,
-            sort_field=ns.sort,
-            limit=ns.limit,
-            retry_policy=ns.retry_policy,
-        )
+        return discovery_cmd.run_list_reportsuites(**_list_options(ns, argv))
     if ns.list_virtual_reportsuites:
         from aa_auto_sdr.cli.commands import discovery as discovery_cmd
 
-        resolved_output = resolve_agent_output_path(
-            ns,
-            argv=argv,
-            output_format=(ns.format or "json"),
-            stdout_formats=DISCOVERY_STDOUT_FORMATS,
-        )
-        return discovery_cmd.run_list_virtual_reportsuites(
-            profile=ns.profile,
-            format_name=ns.format,
-            output=resolved_output,
-            name_filter=ns.filter,
-            name_exclude=ns.exclude,
-            sort_field=ns.sort,
-            limit=ns.limit,
-            retry_policy=ns.retry_policy,
-        )
+        return discovery_cmd.run_list_virtual_reportsuites(**_list_options(ns, argv))
     if ns.describe_reportsuite:
         from aa_auto_sdr.cli.commands import inspect as inspect_cmd
 
-        resolved_output = resolve_agent_output_path(
-            ns,
-            argv=argv,
-            output_format=(ns.format or "json"),
-            stdout_formats=DISCOVERY_STDOUT_FORMATS,
-        )
         return inspect_cmd.run_describe_reportsuite(
             identifier=ns.describe_reportsuite,
             profile=ns.profile,
             format_name=ns.format,
-            output=resolved_output,
+            output=_list_output(ns, argv),
             retry_policy=ns.retry_policy,
             name_match=ns.name_match,
         )
@@ -1374,25 +1353,13 @@ def _dispatch(ns: argparse.Namespace, parser: argparse.ArgumentParser, argv: lis
             from aa_auto_sdr.cli.commands import inspect as inspect_cmd
 
             handler = getattr(inspect_cmd, fn_name)
-            resolved_output = resolve_agent_output_path(
-                ns,
-                argv=argv,
-                output_format=(ns.format or "json"),
-                stdout_formats=DISCOVERY_STDOUT_FORMATS,
-            )
-            return handler(
-                identifier=identifier,
-                profile=ns.profile,
-                format_name=ns.format,
-                output=resolved_output,
-                name_filter=ns.filter,
-                name_exclude=ns.exclude,
-                sort_field=ns.sort,
-                limit=ns.limit,
-                retry_policy=ns.retry_policy,
-                name_match=ns.name_match,
-            )
+            return handler(identifier=identifier, name_match=ns.name_match, **_list_options(ns, argv))
+    return None
 
+
+def _run_diff_command(ns: argparse.Namespace, argv: list[str]) -> int | None:
+    """Compare two snapshots."""
+    rsids: list[str] = list(ns.rsids)
     # Diff (v0.7) — snapshot comparison
     if ns.diff:
         if rsids:
@@ -1400,46 +1367,13 @@ def _dispatch(ns: argparse.Namespace, parser: argparse.ArgumentParser, argv: lis
             return ExitCode.USAGE.value
         from aa_auto_sdr.cli.commands import diff as diff_cmd
 
-        ignore = frozenset(f.strip() for f in (ns.ignore_fields or "").split(",") if f.strip())
-        labels: tuple[str, str] | None = None
-        if ns.diff_labels:
-            # `--diff-labels A=baseline B=candidate` → ("baseline", "candidate")
-            a_label = ns.diff_labels[0].split("=", 1)[-1]
-            b_label = ns.diff_labels[1].split("=", 1)[-1]
-            labels = (a_label, b_label)
-        show_only = frozenset(t.strip() for t in (ns.show_only or "").split(",") if t.strip())
-        fmt_for_resolve = ns.format or "console"
-        resolved_output = resolve_agent_output_path(
-            ns,
-            argv=argv,
-            output_format=fmt_for_resolve,
-            stdout_formats=DIFF_STDOUT_FORMATS,
-        )
-        # NOTE: ``diff_cmd.run``'s ``quiet=`` is the *renderer-level* "drop
-        # unchanged trailers" flag — distinct from the *logger-level* quiet
-        # that the prelude in ``run()`` already applied to ``ns.quiet`` for
-        # stdout-bound runs. Don't conflate them: pass only ``ns.quiet_diff``.
-        return diff_cmd.run(
-            a=ns.diff[0],
-            b=ns.diff[1],
-            format_name=ns.format,
-            output=resolved_output,
-            profile=ns.profile,
-            snapshot_dir=resolve_snapshot_dir(ns),
-            side_by_side=ns.side_by_side,
-            summary=ns.summary,
-            ignore_fields=ignore,
-            extended_fields=ns.extended_fields,
-            quiet=ns.quiet_diff,
-            labels=labels,
-            reverse=ns.reverse_diff,
-            changes_only=ns.changes_only,
-            show_only=show_only,
-            max_issues=ns.max_issues,
-            warn_threshold=ns.warn_threshold,
-            color_theme=ns.color_theme,
-        )
+        return diff_cmd.run(a=ns.diff[0], b=ns.diff[1], **_comparison_options(ns, argv))
+    return None
 
+
+def _run_generation(ns: argparse.Namespace, parser: argparse.ArgumentParser, argv: list[str]) -> int:
+    """Generate the SDR of one report suite, or of a batch."""
+    rsids: list[str] = list(ns.rsids)
     # v1.2.1 — both want stdout: reject before any work happens.
     if ns.run_summary_json == "-" and ns.output == "-":
         print(
@@ -1492,46 +1426,16 @@ def _dispatch(ns: argparse.Namespace, parser: argparse.ArgumentParser, argv: lis
         return batch_cmd.run(
             rsids=rsids,
             output_dir=ns.output_dir,
-            format_name=ns.format or "excel",
-            profile=ns.profile,
-            snapshot=ns.snapshot,
-            auto_snapshot=ns.auto_snapshot,
-            auto_prune=ns.auto_prune,
-            keep_last=ns.keep_last,
-            keep_since=ns.keep_since,
-            dry_run=ns.dry_run,
-            metrics_only=ns.metrics_only,
-            dimensions_only=ns.dimensions_only,
-            open_after=ns.open,
-            assume_yes=ns.yes,
-            show_timings=ns.show_timings,
-            run_summary_json=ns.run_summary_json,
-            retry_policy=ns.retry_policy,
             workers=ns.workers,
             fail_fast=ns.fail_fast,
             enable_cache=ns.enable_cache,
             clear_cache=ns.clear_cache,
             cache_ttl=ns.cache_ttl,
             cache_size=ns.cache_size,
-            audit_naming=ns.audit_naming,
-            flag_stale=ns.flag_stale,
-            name_match=ns.name_match,
             sample_size=ns.sample_size,
             sample_seed=ns.sample_seed,
             sample_stratified=ns.sample_stratified,
-            fail_on_quality=ns.fail_on_quality,
-            quality_report=ns.quality_report,
-            quality_rules=getattr(ns, "quality_rules", None),
-            git_commit=getattr(ns, "git_commit", False),
-            git_push=getattr(ns, "git_push", False),
-            git_message=getattr(ns, "git_message", None),
-            template_path=getattr(ns, "template", None),
-            template_organization=getattr(ns, "template_organization", None),
-            snapshot_dir=resolve_snapshot_dir(ns),
-            notion_force_new=getattr(ns, "notion_force_new", False),
-            notion_registry_database=getattr(ns, "notion_registry_database", None),
-            no_notion_registry=getattr(ns, "no_notion_registry", False),
-            notion_company=getattr(ns, "notion_company", None),
+            **_generation_options(ns),
         )
 
     # Single identifier → generate. Default --format to "excel" if omitted.
@@ -1552,38 +1456,103 @@ def _dispatch(ns: argparse.Namespace, parser: argparse.ArgumentParser, argv: lis
     output_dir: Path = Path("-") if resolved_output == "-" else ns.output_dir
     from aa_auto_sdr.cli.commands import generate as generate_cmd
 
-    return generate_cmd.run(
-        rsid=rsids[0],
-        output_dir=output_dir,
-        format_name=ns.format or "excel",
-        profile=ns.profile,
-        snapshot=ns.snapshot,
-        auto_snapshot=ns.auto_snapshot,
-        auto_prune=ns.auto_prune,
-        keep_last=ns.keep_last,
-        keep_since=ns.keep_since,
-        dry_run=ns.dry_run,
-        metrics_only=ns.metrics_only,
-        dimensions_only=ns.dimensions_only,
-        open_after=ns.open,
-        assume_yes=ns.yes,
-        show_timings=ns.show_timings,
-        run_summary_json=ns.run_summary_json,
-        retry_policy=ns.retry_policy,
-        audit_naming=ns.audit_naming,
-        flag_stale=ns.flag_stale,
-        name_match=ns.name_match,
-        fail_on_quality=ns.fail_on_quality,
-        quality_report=ns.quality_report,
-        quality_rules=getattr(ns, "quality_rules", None),
-        git_commit=getattr(ns, "git_commit", False),
-        git_push=getattr(ns, "git_push", False),
-        git_message=getattr(ns, "git_message", None),
-        template_path=getattr(ns, "template", None),
-        template_organization=getattr(ns, "template_organization", None),
-        snapshot_dir=resolve_snapshot_dir(ns),
-        notion_force_new=getattr(ns, "notion_force_new", False),
-        notion_registry_database=getattr(ns, "notion_registry_database", None),
-        no_notion_registry=getattr(ns, "no_notion_registry", False),
-        notion_company=getattr(ns, "notion_company", None),
+    return generate_cmd.run(rsid=rsids[0], output_dir=output_dir, **_generation_options(ns))
+
+
+def _list_output(ns: argparse.Namespace, argv: list[str]) -> str | None:
+    return resolve_agent_output_path(
+        ns,
+        argv=argv,
+        output_format=(ns.format or "json"),
+        stdout_formats=DISCOVERY_STDOUT_FORMATS,
     )
+
+
+def _list_options(ns: argparse.Namespace, argv: list[str]) -> dict[str, Any]:
+    """The options that every `--list-...` command takes."""
+    return {
+        "profile": ns.profile,
+        "format_name": ns.format,
+        "output": _list_output(ns, argv),
+        "name_filter": ns.filter,
+        "name_exclude": ns.exclude,
+        "sort_field": ns.sort,
+        "limit": ns.limit,
+        "retry_policy": ns.retry_policy,
+    }
+
+
+def _comparison_options(ns: argparse.Namespace, argv: list[str]) -> dict[str, Any]:
+    """The options that --diff and --compare-with-prev share."""
+    labels: tuple[str, str] | None = None
+    if ns.diff_labels:
+        # `--diff-labels A=baseline B=candidate` → ("baseline", "candidate")
+        a_label = ns.diff_labels[0].split("=", 1)[-1]
+        b_label = ns.diff_labels[1].split("=", 1)[-1]
+        labels = (a_label, b_label)
+    return {
+        "format_name": ns.format,
+        "output": resolve_agent_output_path(
+            ns,
+            argv=argv,
+            output_format=(ns.format or "console"),
+            stdout_formats=DIFF_STDOUT_FORMATS,
+        ),
+        "profile": ns.profile,
+        "snapshot_dir": resolve_snapshot_dir(ns),
+        "side_by_side": ns.side_by_side,
+        "summary": ns.summary,
+        # CSV strings on the namespace; split them before frozenset, which
+        # would otherwise make a set of characters.
+        "ignore_fields": frozenset(f.strip() for f in (ns.ignore_fields or "").split(",") if f.strip()),
+        "show_only": frozenset(t.strip() for t in (ns.show_only or "").split(",") if t.strip()),
+        "extended_fields": ns.extended_fields,
+        # NOTE: ``quiet`` is the *renderer-level* "drop unchanged trailers"
+        # flag — distinct from the *logger-level* quiet that the prelude in
+        # ``run()`` already applied to ``ns.quiet`` for stdout-bound runs.
+        # Don't conflate them: pass only ``ns.quiet_diff``.
+        "quiet": ns.quiet_diff,
+        "labels": labels,
+        "reverse": ns.reverse_diff,
+        "changes_only": ns.changes_only,
+        "max_issues": ns.max_issues,
+        "warn_threshold": ns.warn_threshold,
+        "color_theme": ns.color_theme,
+    }
+
+
+def _generation_options(ns: argparse.Namespace) -> dict[str, Any]:
+    """The options that a single run and a batch share."""
+    return {
+        "format_name": ns.format or "excel",
+        "profile": ns.profile,
+        "snapshot": ns.snapshot,
+        "auto_snapshot": ns.auto_snapshot,
+        "auto_prune": ns.auto_prune,
+        "keep_last": ns.keep_last,
+        "keep_since": ns.keep_since,
+        "dry_run": ns.dry_run,
+        "metrics_only": ns.metrics_only,
+        "dimensions_only": ns.dimensions_only,
+        "open_after": ns.open,
+        "assume_yes": ns.yes,
+        "show_timings": ns.show_timings,
+        "run_summary_json": ns.run_summary_json,
+        "retry_policy": ns.retry_policy,
+        "audit_naming": ns.audit_naming,
+        "flag_stale": ns.flag_stale,
+        "name_match": ns.name_match,
+        "fail_on_quality": ns.fail_on_quality,
+        "quality_report": ns.quality_report,
+        "quality_rules": getattr(ns, "quality_rules", None),
+        "git_commit": getattr(ns, "git_commit", False),
+        "git_push": getattr(ns, "git_push", False),
+        "git_message": getattr(ns, "git_message", None),
+        "template_path": getattr(ns, "template", None),
+        "template_organization": getattr(ns, "template_organization", None),
+        "snapshot_dir": resolve_snapshot_dir(ns),
+        "notion_force_new": getattr(ns, "notion_force_new", False),
+        "notion_registry_database": getattr(ns, "notion_registry_database", None),
+        "no_notion_registry": getattr(ns, "no_notion_registry", False),
+        "notion_company": getattr(ns, "notion_company", None),
+    }
