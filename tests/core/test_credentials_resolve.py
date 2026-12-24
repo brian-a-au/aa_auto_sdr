@@ -281,8 +281,6 @@ def test_resolution_chain_matches_resolve_when_an_env_var_is_blank(
 
 def test_scopes_given_as_a_json_list_are_joined_in_order(tmp_path) -> None:
     """The Developer Console and cja_auto_sdr both use a list. No scope is added, dropped or moved."""
-    import json
-
     from aa_auto_sdr.core.credentials import _read_json_source
 
     path = tmp_path / "config.json"
