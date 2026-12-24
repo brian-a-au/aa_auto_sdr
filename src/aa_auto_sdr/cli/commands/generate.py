@@ -6,6 +6,8 @@ import json as _json
 import logging
 import sys
 import time
+from collections.abc import Callable, Sequence
+from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
@@ -24,16 +26,22 @@ from aa_auto_sdr.core.exceptions import (
     ConfigError,
     OutputError,
     ReportSuiteNotFoundError,
+    SnapshotError,
 )
 from aa_auto_sdr.core.exit_codes import ExitCode
 from aa_auto_sdr.core.run_summary import PerRsidResult, RunSummary
 from aa_auto_sdr.core.version import __version__
 from aa_auto_sdr.output import registry
+from aa_auto_sdr.output.error_envelope import emit_error_envelope
 from aa_auto_sdr.pipeline import single
-from aa_auto_sdr.sdr.builder import build_sdr
-from aa_auto_sdr.sdr.quality import QualityRules
+from aa_auto_sdr.sdr.builder import ComponentFilter, build_sdr
+from aa_auto_sdr.sdr.definitions import enrich_payload
+from aa_auto_sdr.sdr.quality import QualityRules, SeverityLevel
 
 if TYPE_CHECKING:
+    from aa_auto_sdr.pipeline.models import RunResult
+    from aa_auto_sdr.sdr.document import SdrDocument
+    from aa_auto_sdr.snapshot.git import GitOpResult
     from aa_auto_sdr.snapshot.retention import RetentionPolicy
 
 logger = logging.getLogger(__name__)
@@ -47,11 +55,6 @@ def _emit_timings_if_enabled(*, show_timings: bool) -> None:
     _sys.stderr.write(timings.format_report())
     _sys.stderr.flush()
     timings.disable()
-
-
-def _emit_run_summary(**kwargs) -> bool:
-    """Write the run summary. Returns False only when the file write failed."""
-    return _write_run_summary(**kwargs) is None
 
 
 def _write_run_summary(
@@ -126,8 +129,6 @@ def _emit_pipe_or_print(
     stderr, matching the cja_auto_sdr convention that errors never pollute
     stdout."""
     if is_pipe:
-        from aa_auto_sdr.output.error_envelope import emit_error_envelope
-
         # Synthesize an exception when only a string message is available
         # (e.g. format-rejection paths that don't have an exception object).
         emit_error_envelope(exc if exc is not None else RuntimeError(message), exit_code)
@@ -265,26 +266,216 @@ def _run_impl(
     notion_company: str | None = None,  # v1.20.0
 ) -> int:
     started_at = datetime.now(UTC)
-    # v1.12.0 — translate string severity to enum once, here.
-    from aa_auto_sdr.sdr.quality import SeverityLevel as _SeverityLevel
-
-    _fail_on_quality = _SeverityLevel(fail_on_quality) if fail_on_quality else None
+    severity = SeverityLevel(fail_on_quality) if fail_on_quality else None
 
     if show_timings:
         timings.clear()
         timings.enable()
 
     is_pipe = output_dir == Path("-")
+    snapshots = _SnapshotPlan(
+        # --git-commit implies a snapshot.
+        folder=snapshot_dir if snapshot or auto_snapshot or git_commit else None,
+        git_commit=git_commit,
+        git_push=git_push,
+        git_message=git_message,
+        auto_prune=auto_prune,
+        keep_last=keep_last,
+        keep_since=keep_since,
+    )
 
+    bad_option = _check_options(
+        is_pipe=is_pipe,
+        metrics_only=metrics_only,
+        dimensions_only=dimensions_only,
+        quality_report=quality_report,
+        dry_run=dry_run,
+        snapshots=snapshots,
+    )
+    if bad_option is not None:
+        return bad_option.value
+
+    creds = _resolve_credentials(profile, is_pipe=is_pipe)
+    if creds is None:
+        return ExitCode.CONFIG.value
+
+    formats = _resolve_formats(format_name, template_path=template_path, is_pipe=is_pipe)
+    if formats is None:
+        return ExitCode.OUTPUT.value
+
+    client = _sign_in(creds, retry_policy=retry_policy, is_pipe=is_pipe)
+    if isinstance(client, ExitCode):
+        _emit_timings_if_enabled(show_timings=show_timings)
+        return client.value
+
+    # resolve_rsid fills this with the listing it fetches, so each build below
+    # reads its report suite row from it instead of listing again.
+    listing: list[dict] = []
+    rsids = _resolve_rsids(client, rsid, name_match=name_match, listing=listing, is_pipe=is_pipe)
+    if isinstance(rsids, ExitCode):
+        _emit_timings_if_enabled(show_timings=show_timings)
+        return rsids.value
+
+    captured_at = datetime.now(UTC)
+    record = _RunRecord(
+        started_at=started_at,
+        profile=profile,
+        run_summary_json=run_summary_json,
+        show_timings=show_timings,
+        is_pipe=is_pipe,
+        formats=formats,
+    )
+
+    if dry_run:
+        return _preview(record, rsids, output_dir=output_dir, captured_at=captured_at, snapshots=snapshots)
+
+    component_filter = ComponentFilter.from_args(metrics_only=metrics_only, dimensions_only=dimensions_only)
+    report_suites = listing or None
+    # One VRS listing for every matched suite. A single match has nothing to share.
+    vrs_source = VrsSource(client) if len(rsids) > 1 else None
+
+    if is_pipe:
+
+        def build(canonical_rsid: str) -> SdrDocument:
+            return build_sdr(
+                client,
+                canonical_rsid,
+                captured_at=captured_at,
+                tool_version=__version__,
+                component_filter=component_filter,
+                audit_naming=audit_naming,
+                flag_stale=flag_stale,
+                fail_on_quality=severity,
+                quality_rules=quality_rules,
+                vrs_source=vrs_source,
+                report_suites=report_suites,
+            )
+
+        return _run_to_stdout(record, rsids, build=build, snapshots=snapshots, quality_gate=severity is not None)
+
+    def run_one(canonical_rsid: str) -> RunResult:
+        return single.run_single(
+            client=client,
+            rsid=canonical_rsid,
+            formats=formats,
+            output_dir=output_dir,
+            captured_at=captured_at,
+            tool_version=__version__,
+            snapshot_dir=snapshots.folder,
+            component_filter=component_filter,
+            audit_naming=audit_naming,
+            flag_stale=flag_stale,
+            fail_on_quality=severity,
+            quality_report=quality_report,
+            quality_rules=quality_rules,
+            vrs_source=vrs_source,
+            report_suites=report_suites,
+            git_commit=git_commit,
+            git_push=git_push,
+            git_message=git_message,
+            template_path=template_path,
+            template_organization=template_organization,
+            notion_force_new=notion_force_new,
+            notion_registry_database=notion_registry_database,
+            no_notion_registry=no_notion_registry,
+            notion_company=notion_company,
+        )
+
+    return _run_to_files(
+        record,
+        rsids,
+        run_one=run_one,
+        snapshots=snapshots,
+        quality_gate=severity is not None,
+        open_after=open_after,
+    )
+
+
+@dataclass(frozen=True, slots=True)
+class _SnapshotPlan:
+    """What the run does with snapshots. `folder` is None when it saves none."""
+
+    folder: Path | None
+    git_commit: bool
+    git_push: bool
+    git_message: str | None
+    auto_prune: bool
+    keep_last: int | None
+    keep_since: str | None
+
+
+@dataclass(slots=True)
+class _RunRecord:
+    """The result row of each suite, and the summary and timings that end a run.
+
+    Every exit after the report suites are resolved goes through `close` or
+    `close_with`, so each one writes the summary first and the timings after it."""
+
+    started_at: datetime
+    profile: str | None
+    run_summary_json: str | None
+    show_timings: bool
+    is_pipe: bool
+    formats: list[str]
+    rows: list[PerRsidResult] = field(default_factory=list)
+
+    def add(
+        self,
+        rsid: str,
+        *,
+        name: str | None = None,
+        error: str | None = None,
+        outputs: Sequence[Path] = (),
+        quality_verdict: str = "",
+    ) -> None:
+        """Add the row of one suite. A row with an `error` is a failure."""
+        self.rows.append(
+            PerRsidResult(
+                rsid=rsid,
+                name=name,
+                succeeded=error is None,
+                formats=list(self.formats),
+                output_paths=[str(path) for path in outputs],
+                snapshot_path=None,
+                error=error,
+                quality_verdict=quality_verdict,
+            ),
+        )
+
+    def close(self) -> OSError | None:
+        """Write the summary, then print the timings. Returns the summary's write error."""
+        error = _write_run_summary(
+            is_pipe=self.is_pipe,
+            run_summary_json=self.run_summary_json,
+            started_at=self.started_at,
+            finished_at=datetime.now(UTC),
+            profile=self.profile,
+            per_rsid=self.rows,
+            show_timings=self.show_timings,
+        )
+        _emit_timings_if_enabled(show_timings=self.show_timings)
+        return error
+
+    def close_with(self, code: ExitCode) -> int:
+        """Close a run that already failed. A summary write error does not change its code."""
+        self.close()
+        return code.value
+
+
+def _check_options(
+    *,
+    is_pipe: bool,
+    metrics_only: bool,
+    dimensions_only: bool,
+    quality_report: str | None,
+    dry_run: bool,
+    snapshots: _SnapshotPlan,
+) -> ExitCode | None:
+    """Reject options that cannot work together, before sign-in. None means they are fine."""
     if metrics_only and dimensions_only:
         msg = "error: --metrics-only and --dimensions-only are mutually exclusive"
-        _emit_pipe_or_print(
-            is_pipe=is_pipe,
-            exc=None,
-            message=msg,
-            exit_code=ExitCode.USAGE.value,
-        )
-        return ExitCode.USAGE.value
+        _emit_pipe_or_print(is_pipe=is_pipe, exc=None, message=msg, exit_code=ExitCode.USAGE.value)
+        return ExitCode.USAGE
 
     if is_pipe and quality_report:
         # Pure argument conflict: the quality report is a file artifact and
@@ -293,33 +484,27 @@ def _run_impl(
         # environment cannot mask this with CONFIG (10) instead of OUTPUT (15).
         msg = "error: --quality-report cannot be combined with --output - (use --output-dir <DIR>)"
         _emit_pipe_or_print(is_pipe=is_pipe, exc=None, message=msg, exit_code=ExitCode.OUTPUT.value)
-        return ExitCode.OUTPUT.value
-
-    from aa_auto_sdr.sdr.builder import ComponentFilter
-
-    component_filter = ComponentFilter.from_args(
-        metrics_only=metrics_only,
-        dimensions_only=dimensions_only,
-    )
-
-    save_required = snapshot or auto_snapshot or git_commit  # --git-commit implies snapshot
-    if not save_required:
-        snapshot_dir = None
+        return ExitCode.OUTPUT
 
     # Check the retention policy before sign-in, so a policy that the prune
-    # step below would reject fails before any fetch or write. Same condition,
+    # step would reject fails before any fetch or write. Same condition,
     # message, and exit code as that step, which stays as a guard. A dry run
     # never reaches the prune step, so it is not checked here either.
     if (
-        auto_prune
-        and snapshot_dir is not None
+        snapshots.auto_prune
+        and snapshots.folder is not None
         and not dry_run
-        and _resolve_prune_policy(is_pipe=is_pipe, keep_last=keep_last, keep_since=keep_since) is None
+        and _resolve_prune_policy(is_pipe=is_pipe, keep_last=snapshots.keep_last, keep_since=snapshots.keep_since)
+        is None
     ):
-        return ExitCode.CONFIG.value
+        return ExitCode.CONFIG
+    return None
 
+
+def _resolve_credentials(profile: str | None, *, is_pipe: bool) -> credentials.Credentials | None:
+    """The credentials for this run, or None after printing the CONFIG error."""
     try:
-        creds = credentials.resolve(profile=profile)
+        return credentials.resolve(profile=profile)
     except ConfigError as e:
         # The error line comes first in both forms, so that a tool that runs
         # this one as a child process can find it. A stdout run then gets the
@@ -327,24 +512,25 @@ def _run_impl(
         print(credentials.error_line(e), file=sys.stderr, flush=True)
         if is_pipe:
             _emit_pipe_or_print(is_pipe=True, exc=e, message="", exit_code=ExitCode.CONFIG.value)
-        return ExitCode.CONFIG.value
+        return None
 
+
+def _resolve_formats(format_name: str, *, template_path: Path | None, is_pipe: bool) -> list[str] | None:
+    """The concrete formats to write, or None after printing the OUTPUT error."""
     try:
         formats = registry.resolve_formats(format_name)
     except KeyError as e:
         # An unknown --format value is a format error, not a generic failure.
         _emit_pipe_or_print(is_pipe=is_pipe, exc=e, message=f"error: {e}", exit_code=ExitCode.OUTPUT.value)
-        return ExitCode.OUTPUT.value
+        return None
 
     if template_path is not None:
-        from aa_auto_sdr.output.registry import swap_excel_for_template
-
-        formats = swap_excel_for_template(formats)
+        formats = registry.swap_excel_for_template(formats)
 
     if is_pipe and (len(formats) != 1 or formats[0] != "json"):
         msg = f"error: format {format_name!r} cannot be piped to stdout; use --output-dir <DIR> instead"
         _emit_pipe_or_print(is_pipe=is_pipe, exc=None, message=msg, exit_code=ExitCode.OUTPUT.value)
-        return ExitCode.OUTPUT.value
+        return None
 
     # Vestigial pre-flight (every concrete format has a writer in v0.2+)
     registry.bootstrap()
@@ -354,44 +540,45 @@ def _run_impl(
         except KeyError:
             msg = f"error: format '{fmt}' is not available in this build"
             _emit_pipe_or_print(is_pipe=is_pipe, exc=None, message=msg, exit_code=ExitCode.OUTPUT.value)
-            return ExitCode.OUTPUT.value
+            return None
+    return formats
 
+
+def _sign_in(creds: credentials.Credentials, *, retry_policy: RetryPolicy | None, is_pipe: bool) -> AaClient | ExitCode:
+    """The signed-in client, or the exit code after printing the error."""
     try:
         with timings.Timer("auth"):
-            client = AaClient.from_credentials(creds, retry_policy=retry_policy)
+            return AaClient.from_credentials(creds, retry_policy=retry_policy)
     except AuthError as e:
         _emit_pipe_or_print(is_pipe=is_pipe, exc=e, message=f"auth error: {e}", exit_code=ExitCode.AUTH.value)
-        _emit_timings_if_enabled(show_timings=show_timings)
-        return ExitCode.AUTH.value
+        return ExitCode.AUTH
     except ApiError as e:
         # The company check failed without showing missing access: no answer
         # after the retries, or ProductCheckFailedError for a lasting 429 or
         # 5xx, another status, or an answer the tool cannot read.
         _emit_pipe_or_print(is_pipe=is_pipe, exc=e, message=f"api error: {e}", exit_code=ExitCode.API.value)
-        _emit_timings_if_enabled(show_timings=show_timings)
-        return ExitCode.API.value
+        return ExitCode.API
 
-    # resolve_rsid fills this with the listing it fetches, so each build below
-    # reads its report suite row from it instead of listing again.
-    listing: list[dict] = []
+
+def _resolve_rsids(
+    client: AaClient, identifier: str, *, name_match: str, listing: list[dict], is_pipe: bool
+) -> list[str] | ExitCode:
+    """The RSIDs that `identifier` matches, or the exit code after printing the error.
+
+    Fills `listing` with the report suite listing when the lookup fetches it."""
     try:
         with timings.Timer("resolve"):
-            canonical_rsids, was_name_lookup = fetch.resolve_rsid(
-                client, rsid, name_match=name_match, listing_out=listing
-            )
+            rsids, was_name_lookup = fetch.resolve_rsid(client, identifier, name_match=name_match, listing_out=listing)
     except AmbiguousMatchError as e:
         if is_pipe:
             # Pipe-path failures are one JSON envelope on stderr, like every
-            # other error on this path.
-            from aa_auto_sdr.output.error_envelope import emit_error_envelope
-
-            # The candidates go into the message so a caller can retry with one.
+            # other error on this path. The candidates go into the message so
+            # a caller can retry with one.
             listed = ", ".join(f"{cand_rsid} ({cand_name})" for cand_rsid, cand_name in e.candidates)
             emit_error_envelope(AmbiguousMatchError(f"{e}: {listed}", e.candidates), ExitCode.NOT_FOUND.value)
-            _emit_timings_if_enabled(show_timings=show_timings)
-            return ExitCode.NOT_FOUND.value
+            return ExitCode.NOT_FOUND
         print(
-            f"error: identifier '{rsid}' is ambiguous; matched {len(e.candidates)} report suites:",
+            f"error: identifier '{identifier}' is ambiguous; matched {len(e.candidates)} report suites:",
             file=sys.stderr,
         )
         for cand_rsid, cand_name in e.candidates:
@@ -400,516 +587,231 @@ def _run_impl(
             "Use a more specific identifier or pass `--name-match exact` (or the rsid directly).",
             file=sys.stderr,
         )
-        _emit_timings_if_enabled(show_timings=show_timings)
-        return ExitCode.NOT_FOUND.value
-    except ReportSuiteNotFoundError as e:
-        _emit_pipe_or_print(is_pipe=is_pipe, exc=e, message=f"error: {e}", exit_code=ExitCode.NOT_FOUND.value)
-        _emit_timings_if_enabled(show_timings=show_timings)
-        return ExitCode.NOT_FOUND.value
-    except ApiError as e:
-        _emit_pipe_or_print(is_pipe=is_pipe, exc=e, message=f"api error: {e}", exit_code=ExitCode.API.value)
-        _emit_timings_if_enabled(show_timings=show_timings)
-        return ExitCode.API.value
+        return ExitCode.NOT_FOUND
+    except (ReportSuiteNotFoundError, ApiError) as e:
+        label, code = _label_and_code(e)
+        _emit_pipe_or_print(is_pipe=is_pipe, exc=e, message=f"{label}: {e}", exit_code=code.value)
+        return code
 
     # The elif/else prints from earlier versions are removed; rsid_resolved
     # INFO covers them. The multi-name match is still printed for users.
-    if not is_pipe and was_name_lookup and len(canonical_rsids) > 1:
-        print(
-            f"{rsid!r} matches {len(canonical_rsids)} report suites: {', '.join(canonical_rsids)}",
-        )
+    if not is_pipe and was_name_lookup and len(rsids) > 1:
+        print(f"{identifier!r} matches {len(rsids)} report suites: {', '.join(rsids)}")
     logger.info(
         "rsid_resolved rsid=%s was_name_lookup=%s",
-        canonical_rsids[0],
+        rsids[0],
         was_name_lookup,
-        extra={"rsid": canonical_rsids[0]},
+        extra={"rsid": rsids[0]},
     )
+    return rsids
 
-    captured_at = datetime.now(UTC)
-    total = len(canonical_rsids)
-    report_suites = listing or None
-    # One VRS listing for every matched suite. A single match has nothing to share.
-    vrs_source = VrsSource(client) if total > 1 else None
 
-    if dry_run:
-        # Preview-only path (v1.2): credentials resolved + auth round-trip done +
-        # RSID resolved → list what would be written and exit. No component
-        # fetches (the heavy AA calls), no file writes, no snapshot writes.
-        print("DRY RUN — would generate:", flush=True)
-        ext_map = {
-            "excel": "xlsx",
-            "excel-template": "xlsx",
-            "json": "json",
-            "html": "html",
-            "markdown": "md",
-            "csv": "csv",
-        }
-        for canonical_rsid in canonical_rsids:
-            for fmt in formats:
-                if fmt == "csv":
-                    # CSV mode produces one file per component type.
-                    print(f"  {output_dir / f'{canonical_rsid}.<component>.csv'}")
-                    print(f"  {output_dir / f'{canonical_rsid}._manifest.json'} (CSV completion manifest)")
-                elif fmt == "notion":
-                    from aa_auto_sdr.output.notion_registry import REGISTRY_FILENAME
+def _label_and_code(exc: AaAutoSdrError) -> tuple[str, ExitCode]:
+    """The stderr label and the exit code for an error from one suite."""
+    if isinstance(exc, ReportSuiteNotFoundError):
+        return "error", ExitCode.NOT_FOUND
+    if isinstance(exc, ApiError):
+        return "api error", ExitCode.API
+    if isinstance(exc, OutputError):
+        return "output error", ExitCode.OUTPUT
+    return "error", ExitCode.GENERIC
 
-                    print(
-                        f"  {output_dir / REGISTRY_FILENAME} (Notion page registry; pages are written to Notion, not disk)"
-                    )
-                elif fmt == "ossie":
-                    print(f"  {output_dir / f'{canonical_rsid}.ossie.json'}")
-                    print(f"  {output_dir / f'{canonical_rsid}.ossie.portability.json'} (Ossie portability report)")
-                else:
-                    ext = ext_map.get(fmt, fmt)
-                    print(f"  {output_dir / f'{canonical_rsid}.{ext}'}")
-            if save_required and snapshot_dir is not None:
-                from aa_auto_sdr.snapshot.store import snapshot_path
 
-                snap_path = snapshot_path(
-                    snapshot_dir=snapshot_dir,
-                    rsid=canonical_rsid,
-                    captured_at_iso=captured_at.isoformat(),
+def _preview(
+    record: _RunRecord, rsids: list[str], *, output_dir: Path, captured_at: datetime, snapshots: _SnapshotPlan
+) -> int:
+    """Preview-only path (v1.2): credentials resolved + auth round-trip done +
+    RSID resolved → list what would be written and exit. No component
+    fetches (the heavy AA calls), no file writes, no snapshot writes."""
+    print("DRY RUN — would generate:", flush=True)
+    ext_map = {
+        "excel": "xlsx",
+        "excel-template": "xlsx",
+        "json": "json",
+        "html": "html",
+        "markdown": "md",
+        "csv": "csv",
+    }
+    for rsid in rsids:
+        for fmt in record.formats:
+            if fmt == "csv":
+                # CSV mode produces one file per component type.
+                print(f"  {output_dir / f'{rsid}.<component>.csv'}")
+                print(f"  {output_dir / f'{rsid}._manifest.json'} (CSV completion manifest)")
+            elif fmt == "notion":
+                from aa_auto_sdr.output.notion_registry import REGISTRY_FILENAME
+
+                print(
+                    f"  {output_dir / REGISTRY_FILENAME} (Notion page registry; pages are written to Notion, not disk)"
                 )
-                print(f"  {snap_path}")
-        print("(no files were written; remove --dry-run to execute)", flush=True)
-        dry_per_rsid: list[PerRsidResult] = [
-            PerRsidResult(
-                rsid=rs,
-                name=None,
-                succeeded=True,
-                formats=list(formats),
-                output_paths=[],
-                snapshot_path=None,
-                error=None,
+            elif fmt == "ossie":
+                print(f"  {output_dir / f'{rsid}.ossie.json'}")
+                print(f"  {output_dir / f'{rsid}.ossie.portability.json'} (Ossie portability report)")
+            else:
+                ext = ext_map.get(fmt, fmt)
+                print(f"  {output_dir / f'{rsid}.{ext}'}")
+        if snapshots.folder is not None:
+            from aa_auto_sdr.snapshot.store import snapshot_path
+
+            print(
+                f"  {snapshot_path(snapshot_dir=snapshots.folder, rsid=rsid, captured_at_iso=captured_at.isoformat())}"
             )
-            for rs in canonical_rsids
-        ]
-        summary_ok = _emit_run_summary(
-            is_pipe=is_pipe,
-            run_summary_json=run_summary_json,
-            started_at=started_at,
-            finished_at=datetime.now(UTC),
-            profile=profile,
-            per_rsid=dry_per_rsid,
-            show_timings=show_timings,
-        )
-        _emit_timings_if_enabled(show_timings=show_timings)
-        return ExitCode.OK.value if summary_ok else ExitCode.OUTPUT.value
+    print("(no files were written; remove --dry-run to execute)", flush=True)
+    for rsid in rsids:
+        record.add(rsid)
+    return ExitCode.OK.value if record.close() is None else ExitCode.OUTPUT.value
 
-    if is_pipe:
-        # JSON-only pipe path: build SdrDocuments and emit one JSON value
-        # (single object for one RSID, array of objects for multi-match).
-        docs: list[dict] = []
-        pipe_per_rsid: list[PerRsidResult] = []
-        pipe_gate_failed = False
-        from aa_auto_sdr.output.error_envelope import emit_error_envelope
 
-        for canonical_rsid in canonical_rsids:
-            try:
-                with timings.Timer(f"build:{canonical_rsid}"):
-                    doc = build_sdr(
-                        client,
-                        canonical_rsid,
-                        captured_at=captured_at,
-                        tool_version=__version__,
-                        component_filter=component_filter,
-                        audit_naming=audit_naming,
-                        flag_stale=flag_stale,
-                        fail_on_quality=_fail_on_quality,
-                        quality_rules=quality_rules,
-                        vrs_source=vrs_source,
-                        report_suites=report_suites,
-                    )
-            except ReportSuiteNotFoundError as e:
-                emit_error_envelope(e, ExitCode.NOT_FOUND.value)
-                pipe_per_rsid.append(
-                    PerRsidResult(
-                        rsid=canonical_rsid,
-                        name=None,
-                        succeeded=False,
-                        formats=list(formats),
-                        output_paths=[],
-                        snapshot_path=None,
-                        error=str(e),
-                    ),
-                )
-                _emit_run_summary(
-                    is_pipe=is_pipe,
-                    run_summary_json=run_summary_json,
-                    started_at=started_at,
-                    finished_at=datetime.now(UTC),
-                    profile=profile,
-                    per_rsid=pipe_per_rsid,
-                    show_timings=show_timings,
-                )
-                _emit_timings_if_enabled(show_timings=show_timings)
-                return ExitCode.NOT_FOUND.value
-            except ApiError as e:
-                emit_error_envelope(e, ExitCode.API.value)
-                pipe_per_rsid.append(
-                    PerRsidResult(
-                        rsid=canonical_rsid,
-                        name=None,
-                        succeeded=False,
-                        formats=list(formats),
-                        output_paths=[],
-                        snapshot_path=None,
-                        error=str(e),
-                    ),
-                )
-                _emit_run_summary(
-                    is_pipe=is_pipe,
-                    run_summary_json=run_summary_json,
-                    started_at=started_at,
-                    finished_at=datetime.now(UTC),
-                    profile=profile,
-                    per_rsid=pipe_per_rsid,
-                    show_timings=show_timings,
-                )
-                _emit_timings_if_enabled(show_timings=show_timings)
-                return ExitCode.API.value
-            payload = doc.to_dict()
-            # stdout matches the --format json file (derived definition
-            # fields + references); the snapshot below keeps the plain payload.
-            from aa_auto_sdr.sdr.definitions import enrich_payload
+def _run_to_stdout(
+    record: _RunRecord,
+    rsids: list[str],
+    *,
+    build: Callable[[str], SdrDocument],
+    snapshots: _SnapshotPlan,
+    quality_gate: bool,
+) -> int:
+    """`--output -`: build every suite, then print one JSON value.
 
-            docs.append(enrich_payload(doc, payload))
-            if (
-                _fail_on_quality is not None
-                and doc.quality is not None
-                and doc.quality.get("summary", {}).get("verdict") == "fail"
-            ):
-                pipe_gate_failed = True
-            if snapshot_dir is not None:
-                from aa_auto_sdr.snapshot import store as snapshot_store
+    The value is one object for one RSID and an array for a multi-match.
+    Every error is one JSON envelope on stderr, and a suite that fails before
+    the print leaves stdout empty."""
 
-                try:
-                    snapshot_store.save_snapshot(doc, snapshot_dir=snapshot_dir, payload=payload)
-                except OutputError as e:
-                    emit_error_envelope(e, ExitCode.OUTPUT.value)
-                    pipe_per_rsid.append(
-                        PerRsidResult(
-                            rsid=canonical_rsid,
-                            name=doc.report_suite.name,
-                            succeeded=False,
-                            formats=list(formats),
-                            output_paths=[],
-                            snapshot_path=None,
-                            error=str(e),
-                        ),
-                    )
-                    _emit_run_summary(
-                        is_pipe=is_pipe,
-                        run_summary_json=run_summary_json,
-                        started_at=started_at,
-                        finished_at=datetime.now(UTC),
-                        profile=profile,
-                        per_rsid=pipe_per_rsid,
-                        show_timings=show_timings,
-                    )
-                    _emit_timings_if_enabled(show_timings=show_timings)
-                    return ExitCode.OUTPUT.value
-            pipe_per_rsid.append(
-                PerRsidResult(
-                    rsid=canonical_rsid,
-                    name=doc.report_suite.name,
-                    succeeded=True,
-                    formats=list(formats),
-                    output_paths=[],
-                    snapshot_path=None,
-                    error=None,
-                ),
-            )
+    def stop(rsid: str, exc: AaAutoSdrError, *, name: str | None = None) -> int:
+        _, code = _label_and_code(exc)
+        emit_error_envelope(exc, code.value)
+        record.add(rsid, name=name, error=str(exc))
+        return record.close_with(code)
 
-        import sys as _sys
-
-        payload = docs[0] if total == 1 else docs
-        _sys.stdout.write(_json.dumps(payload, indent=2, default=str) + "\n")
-        _sys.stdout.flush()
-
-        # Git step, after the document is on stdout, as the file path runs it
-        # after each snapshot save. A failure is one envelope on stderr.
-        if git_commit and snapshot_dir is not None:
-            from aa_auto_sdr.snapshot.git import git_commit_snapshot
-
-            for canonical_rsid in canonical_rsids:
-                with timings.Timer(f"git_commit:{canonical_rsid}"):
-                    git_op = git_commit_snapshot(
-                        snapshot_dir,
-                        rsid=canonical_rsid,
-                        message=git_message,
-                        push=git_push,
-                    )
-                if not git_op.ok:
-                    from aa_auto_sdr.core.exceptions import SnapshotError
-
-                    emit_error_envelope(
-                        SnapshotError(
-                            f"git {git_op.error_kind or 'operation'} failed: {git_op.error_message or '(no message)'}"
-                        ),
-                        ExitCode.SNAPSHOT.value,
-                    )
-                    _emit_run_summary(
-                        is_pipe=is_pipe,
-                        run_summary_json=run_summary_json,
-                        started_at=started_at,
-                        finished_at=datetime.now(UTC),
-                        profile=profile,
-                        per_rsid=pipe_per_rsid,
-                        show_timings=show_timings,
-                    )
-                    _emit_timings_if_enabled(show_timings=show_timings)
-                    return ExitCode.SNAPSHOT.value
-
-        if auto_prune and snapshot_dir is not None:
-            rc = _apply_auto_prune(
-                is_pipe=is_pipe,
-                snapshot_dir=snapshot_dir,
-                rsids=canonical_rsids,
-                keep_last=keep_last,
-                keep_since=keep_since,
-            )
-            if rc != ExitCode.OK.value:
-                _emit_run_summary(
-                    is_pipe=is_pipe,
-                    run_summary_json=run_summary_json,
-                    started_at=started_at,
-                    finished_at=datetime.now(UTC),
-                    profile=profile,
-                    per_rsid=pipe_per_rsid,
-                    show_timings=show_timings,
-                )
-                _emit_timings_if_enabled(show_timings=show_timings)
-                return rc
-        summary_error = _write_run_summary(
-            is_pipe=is_pipe,
-            run_summary_json=run_summary_json,
-            started_at=started_at,
-            finished_at=datetime.now(UTC),
-            profile=profile,
-            per_rsid=pipe_per_rsid,
-            show_timings=show_timings,
-        )
-        _emit_timings_if_enabled(show_timings=show_timings)
-        # v1.12.0 quality gate, pipe-path parity: the SDR JSON already streamed
-        # to stdout; a failing verdict still turns the exit code into QUALITY
-        # exactly like the file-output path below.
-        if pipe_gate_failed:
-            return ExitCode.QUALITY.value
-        if summary_error is not None:
-            emit_error_envelope(summary_error, ExitCode.OUTPUT.value)
-            return ExitCode.OUTPUT.value
-        return ExitCode.OK.value
-
-    # File-output path: per-RSID pipeline.run_single
-    first_output: Path | None = None
-    per_rsid_results: list[PerRsidResult] = []
-    for index, canonical_rsid in enumerate(canonical_rsids, start=1):
-        if total > 1:
-            print(f"generating SDR {index}/{total}: {canonical_rsid}")
+    docs: list[dict] = []
+    gate_failed = False
+    for rsid in rsids:
         try:
-            result = single.run_single(
-                client=client,
-                rsid=canonical_rsid,
-                formats=formats,
-                output_dir=output_dir,
-                captured_at=captured_at,
-                tool_version=__version__,
-                snapshot_dir=snapshot_dir,
-                component_filter=component_filter,
-                audit_naming=audit_naming,
-                flag_stale=flag_stale,
-                fail_on_quality=_fail_on_quality,
-                quality_report=quality_report,
-                quality_rules=quality_rules,
-                vrs_source=vrs_source,
-                report_suites=report_suites,
-                git_commit=git_commit,
-                git_push=git_push,
-                git_message=git_message,
-                template_path=template_path,
-                template_organization=template_organization,
-                notion_force_new=notion_force_new,
-                notion_registry_database=notion_registry_database,
-                no_notion_registry=no_notion_registry,
-                notion_company=notion_company,
-            )
-        except ReportSuiteNotFoundError as e:
-            print(f"error: {e}", file=sys.stderr, flush=True)
-            per_rsid_results.append(
-                PerRsidResult(
-                    rsid=canonical_rsid,
-                    name=None,
-                    succeeded=False,
-                    formats=list(formats),
-                    output_paths=[],
-                    snapshot_path=None,
-                    error=str(e),
-                ),
-            )
-            _emit_run_summary(
-                is_pipe=is_pipe,
-                run_summary_json=run_summary_json,
-                started_at=started_at,
-                finished_at=datetime.now(UTC),
-                profile=profile,
-                per_rsid=per_rsid_results,
-                show_timings=show_timings,
-            )
-            _emit_timings_if_enabled(show_timings=show_timings)
-            return ExitCode.NOT_FOUND.value
-        except ApiError as e:
-            print(f"api error: {e}", file=sys.stderr, flush=True)
-            per_rsid_results.append(
-                PerRsidResult(
-                    rsid=canonical_rsid,
-                    name=None,
-                    succeeded=False,
-                    formats=list(formats),
-                    output_paths=[],
-                    snapshot_path=None,
-                    error=str(e),
-                ),
-            )
-            _emit_run_summary(
-                is_pipe=is_pipe,
-                run_summary_json=run_summary_json,
-                started_at=started_at,
-                finished_at=datetime.now(UTC),
-                profile=profile,
-                per_rsid=per_rsid_results,
-                show_timings=show_timings,
-            )
-            _emit_timings_if_enabled(show_timings=show_timings)
-            return ExitCode.API.value
-        except OutputError as e:
-            print(f"output error: {e}", file=sys.stderr, flush=True)
-            per_rsid_results.append(
-                PerRsidResult(
-                    rsid=canonical_rsid,
-                    name=None,
-                    succeeded=False,
-                    formats=list(formats),
-                    output_paths=[],
-                    snapshot_path=None,
-                    error=str(e),
-                ),
-            )
-            _emit_run_summary(
-                is_pipe=is_pipe,
-                run_summary_json=run_summary_json,
-                started_at=started_at,
-                finished_at=datetime.now(UTC),
-                profile=profile,
-                per_rsid=per_rsid_results,
-                show_timings=show_timings,
-            )
-            _emit_timings_if_enabled(show_timings=show_timings)
-            return ExitCode.OUTPUT.value
+            with timings.Timer(f"build:{rsid}"):
+                doc = build(rsid)
+        except (ReportSuiteNotFoundError, ApiError) as e:
+            return stop(rsid, e)
+        payload = doc.to_dict()
+        # stdout matches the --format json file (derived definition
+        # fields + references); the snapshot below keeps the plain payload.
+        docs.append(enrich_payload(doc, payload))
+        if quality_gate and doc.quality is not None and doc.quality.get("summary", {}).get("verdict") == "fail":
+            gate_failed = True
+        if snapshots.folder is not None:
+            from aa_auto_sdr.snapshot import store as snapshot_store
+
+            try:
+                snapshot_store.save_snapshot(doc, snapshot_dir=snapshots.folder, payload=payload)
+            except OutputError as e:
+                return stop(rsid, e, name=doc.report_suite.name)
+        record.add(rsid, name=doc.report_suite.name)
+
+    sys.stdout.write(_json.dumps(docs[0] if len(rsids) == 1 else docs, indent=2, default=str) + "\n")
+    sys.stdout.flush()
+
+    # Git step, after the document is on stdout, as the file path runs it
+    # after each snapshot save. A failure is one envelope on stderr.
+    if snapshots.git_commit and snapshots.folder is not None:
+        from aa_auto_sdr.snapshot.git import git_commit_snapshot
+
+        for rsid in rsids:
+            with timings.Timer(f"git_commit:{rsid}"):
+                git_op = git_commit_snapshot(
+                    snapshots.folder,
+                    rsid=rsid,
+                    message=snapshots.git_message,
+                    push=snapshots.git_push,
+                )
+            if not git_op.ok:
+                emit_error_envelope(SnapshotError(_git_failure(git_op)), ExitCode.SNAPSHOT.value)
+                return record.close_with(ExitCode.SNAPSHOT)
+
+    if not _prune(snapshots, rsids, is_pipe=True):
+        return record.close_with(ExitCode.CONFIG)
+
+    summary_error = record.close()
+    # v1.12.0 quality gate, pipe-path parity: the SDR JSON already streamed
+    # to stdout; a failing verdict still turns the exit code into QUALITY
+    # exactly like the file-output path.
+    if gate_failed:
+        return ExitCode.QUALITY.value
+    if summary_error is not None:
+        emit_error_envelope(summary_error, ExitCode.OUTPUT.value)
+        return ExitCode.OUTPUT.value
+    return ExitCode.OK.value
+
+
+def _run_to_files(
+    record: _RunRecord,
+    rsids: list[str],
+    *,
+    run_one: Callable[[str], RunResult],
+    snapshots: _SnapshotPlan,
+    quality_gate: bool,
+    open_after: bool,
+) -> int:
+    """Write the files of each suite in turn. The first failure ends the run."""
+    first_output: Path | None = None
+    for index, rsid in enumerate(rsids, start=1):
+        if len(rsids) > 1:
+            print(f"generating SDR {index}/{len(rsids)}: {rsid}")
+        try:
+            result = run_one(rsid)
         except AaAutoSdrError as e:
-            print(f"error: {e}", file=sys.stderr, flush=True)
-            per_rsid_results.append(
-                PerRsidResult(
-                    rsid=canonical_rsid,
-                    name=None,
-                    succeeded=False,
-                    formats=list(formats),
-                    output_paths=[],
-                    snapshot_path=None,
-                    error=str(e),
-                ),
-            )
-            _emit_run_summary(
-                is_pipe=is_pipe,
-                run_summary_json=run_summary_json,
-                started_at=started_at,
-                finished_at=datetime.now(UTC),
-                profile=profile,
-                per_rsid=per_rsid_results,
-                show_timings=show_timings,
-            )
-            _emit_timings_if_enabled(show_timings=show_timings)
-            return ExitCode.GENERIC.value
+            label, code = _label_and_code(e)
+            print(f"{label}: {e}", file=sys.stderr, flush=True)
+            record.add(rsid, error=str(e))
+            return record.close_with(code)
 
         for path in result.outputs:
             print(f"wrote: {path}")
         if first_output is None and result.outputs:
             first_output = result.outputs[0]
-        per_rsid_results.append(
-            PerRsidResult(
-                rsid=canonical_rsid,
-                name=result.report_suite_name,
-                succeeded=True,
-                formats=list(formats),
-                output_paths=[str(p) for p in result.outputs],
-                snapshot_path=None,
-                error=None,
-                quality_verdict=result.quality_verdict,
-            ),
+        record.add(
+            rsid,
+            name=result.report_suite_name,
+            outputs=result.outputs,
+            quality_verdict=result.quality_verdict,
         )
 
         if result.git_op is not None and not result.git_op.ok:
-            print(
-                f"error: git {result.git_op.error_kind or 'operation'} failed: "
-                f"{result.git_op.error_message or '(no message)'}",
-                file=sys.stderr,
-            )
-            _emit_run_summary(
-                is_pipe=is_pipe,
-                run_summary_json=run_summary_json,
-                started_at=started_at,
-                finished_at=datetime.now(UTC),
-                profile=profile,
-                per_rsid=per_rsid_results,
-                show_timings=show_timings,
-            )
-            _emit_timings_if_enabled(show_timings=show_timings)
-            return int(ExitCode.SNAPSHOT)
+            print(f"error: {_git_failure(result.git_op)}", file=sys.stderr)
+            return record.close_with(ExitCode.SNAPSHOT)
 
-    if auto_prune and snapshot_dir is not None:
-        rc = _apply_auto_prune(
-            is_pipe=is_pipe,
-            snapshot_dir=snapshot_dir,
-            rsids=canonical_rsids,
-            keep_last=keep_last,
-            keep_since=keep_since,
-        )
-        if rc != ExitCode.OK.value:
-            _emit_run_summary(
-                is_pipe=is_pipe,
-                run_summary_json=run_summary_json,
-                started_at=started_at,
-                finished_at=datetime.now(UTC),
-                profile=profile,
-                per_rsid=per_rsid_results,
-                show_timings=show_timings,
-            )
-            _emit_timings_if_enabled(show_timings=show_timings)
-            return rc
+    if not _prune(snapshots, rsids, is_pipe=False):
+        return record.close_with(ExitCode.CONFIG)
 
-    if open_after and not is_pipe and not dry_run and first_output is not None:
+    if open_after and first_output is not None:
         from aa_auto_sdr.core._open import os_open
 
         os_open(first_output)
 
-    summary_ok = _emit_run_summary(
-        is_pipe=is_pipe,
-        run_summary_json=run_summary_json,
-        started_at=started_at,
-        finished_at=datetime.now(UTC),
-        profile=profile,
-        per_rsid=per_rsid_results,
-        show_timings=show_timings,
-    )
-    _emit_timings_if_enabled(show_timings=show_timings)
-
+    summary_error = record.close()
     # v1.12.0 — quality gate (single-RSID, file-output path). The build itself
     # succeeded; if any successful RSID's verdict is "fail", return
     # ExitCode.QUALITY (17). Per spec §3.10 this is a soft signal — outputs
     # already wrote successfully.
-    if _fail_on_quality is not None and any(r.succeeded and r.quality_verdict == "fail" for r in per_rsid_results):
+    if quality_gate and any(row.succeeded and row.quality_verdict == "fail" for row in record.rows):
         return ExitCode.QUALITY.value
     # A failed summary write only upgrades an otherwise-OK exit.
-    return ExitCode.OK.value if summary_ok else ExitCode.OUTPUT.value
+    return ExitCode.OK.value if summary_error is None else ExitCode.OUTPUT.value
+
+
+def _git_failure(git_op: GitOpResult) -> str:
+    return f"git {git_op.error_kind or 'operation'} failed: {git_op.error_message or '(no message)'}"
+
+
+def _prune(snapshots: _SnapshotPlan, rsids: list[str], *, is_pipe: bool) -> bool:
+    """Run --auto-prune when it was asked for. Returns False after a CONFIG error."""
+    if not snapshots.auto_prune or snapshots.folder is None:
+        return True
+    rc = _apply_auto_prune(
+        is_pipe=is_pipe,
+        snapshot_dir=snapshots.folder,
+        rsids=rsids,
+        keep_last=snapshots.keep_last,
+        keep_since=snapshots.keep_since,
+    )
+    return rc == ExitCode.OK.value
 
 
 def _apply_auto_prune(
