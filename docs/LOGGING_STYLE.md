@@ -188,7 +188,7 @@ Records intended for assertion tests use a stable verb-noun message prefix so `c
 
 ### Run summary (1)
 
-- `run_summary_write_failed` — WARNING. `cli/commands/generate.py::_write_run_summary`. Fires when the `--run-summary-json` file cannot be written under `--output -`. Without `--output -` the failure prints an `error:` line instead. Carries `path` and `error_class`.
+- `run_summary_write_failed` — WARNING. `cli/commands/_generation.py::write_run_summary`. Fires when the `--run-summary-json` file cannot be written under `--output -`. Without `--output -` the failure prints an `error:` line instead. Carries `path` and `error_class`.
 
 ### Git integration
 

@@ -22,6 +22,8 @@ class RunResult:
     quality_report_path: Path | None = None
     # v1.15.0 — git operation outcome when --git-commit is set.
     git_op: GitOpResult | None = None
+    # The saved snapshot, which `outputs` lists too. None when the run saved none.
+    snapshot_path: Path | None = None
 
 
 @dataclass(frozen=True, slots=True)

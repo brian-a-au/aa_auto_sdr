@@ -184,3 +184,31 @@ def test_batch_run_summary_json_with_failure(
     payload = json.loads(summary_path.read_text())
     assert payload["rsids"][0]["succeeded"] is False
     assert "simulated outage" in (payload["rsids"][0]["error"] or "")
+
+
+@pytest.mark.parametrize("workers", [1, 2])
+def test_summary_has_the_snapshot_path_of_each_suite(workers, env_creds, tmp_path: Path, capsys) -> None:
+    raw = json.loads(FIXTURE.read_text(encoding="utf-8"))
+    handle = _build_handle(raw)
+    second = {**raw["report_suite"], "rsid": "demo.stage"}
+    handle.getReportSuites.return_value = pd.DataFrame([raw["report_suite"], second])
+    summary = tmp_path / "summary.json"
+    with patch("aa_auto_sdr.cli.commands.batch.AaClient") as client_cls:
+        client_cls.from_credentials.return_value = MagicMock(handle=handle, company_id="testco")
+        rc = cmd.run(
+            rsids=["demo.prod", "missing", "demo.stage"],
+            output_dir=tmp_path / "out",
+            format_name="json",
+            profile=None,
+            snapshot=True,
+            snapshot_dir=tmp_path / "snaps",
+            workers=workers,
+            run_summary_json=str(summary),
+        )
+    assert rc == ExitCode.PARTIAL_SUCCESS.value
+    rows = {row["rsid"]: row for row in json.loads(summary.read_text(encoding="utf-8"))["rsids"]}
+    for rsid in ("demo.prod", "demo.stage"):
+        [saved] = (tmp_path / "snaps" / rsid).glob("*.json")
+        assert rows[rsid]["snapshot_path"] == str(saved)
+        assert str(saved) in rows[rsid]["output_paths"]
+    assert rows["missing"]["snapshot_path"] is None
