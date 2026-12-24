@@ -88,7 +88,6 @@ What to try:
 
 Likely causes:
 - Required env vars unset (`ORG_ID`, `CLIENT_ID`, `SECRET`, `SCOPES`).
-- `--snapshot` or `--auto-snapshot` used without `--profile`.
 - `--profile NAME` referenced but no profile file at `~/.aa/orgs/NAME/`.
 - `--list-snapshots`, `--prune-snapshots`, `--profile-test`, `--profile-show`,
   or `--profile-import` used without `--profile` (when required) or with

@@ -31,7 +31,7 @@ network access, so they never call a live Adobe Analytics org.
 Run these before you open a pull request. CI runs the same checks.
 
 ```bash
-uv run pytest tests/ -x -q
+uv run pytest tests/ -x -q -n auto
 uv run ruff check src/ tests/ scripts/
 uv run ruff format --check src/ tests/ scripts/
 ```

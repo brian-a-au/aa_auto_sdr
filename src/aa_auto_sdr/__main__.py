@@ -111,7 +111,7 @@ def _print_help() -> int:
         "  --sample-stratified       Group --batch RSIDs by code prefix; sample proportionally per group\n"
         "\n"
         "Validation cache:\n"
-        "  --enable-cache            Instantiate the validation cache used by the quality engine\n"
+        "  --enable-cache            Turn on the quality audit cache (lasts one run; normally no hits)\n"
         "  --clear-cache             Clear cache state at run start\n"
         "  --cache-ttl SECONDS       Cache entry TTL in seconds (default: 3600)\n"
         "  --cache-size ENTRIES      Cache LRU max-size (default: 1000)\n"

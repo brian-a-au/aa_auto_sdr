@@ -7,6 +7,7 @@ snapshot.store.captured_at_to_filename: `<ISO-8601 with colons-as-hyphens>.json`
 from __future__ import annotations
 
 import re
+from collections.abc import Iterable
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
@@ -110,7 +111,8 @@ def restore_iso(stem: str) -> datetime:
     them or every real snapshot is read as `datetime.max` and falls out of
     every window.
 
-    Returns datetime.max(UTC) for unparseable stems so they sort latest
+    Returns datetime.max(UTC) for unparseable stems, including one that has
+    the right shape and an impossible date, so they sort latest
     (never older than any cutoff — a fail-closed default that prevents
     silently deleting snapshots whose filenames don't match the expected
     shape, e.g. after a future filename-format change)."""
@@ -126,4 +128,21 @@ def restore_iso(stem: str) -> datetime:
         sign_and_hours = suffix[:3]  # +HH or -HH
         minutes = suffix[4:]  # MM (after the hyphen)
         iso = f"{m.group(1)}T{m.group(2)}:{m.group(3)}:{m.group(4)}{frac}{sign_and_hours}:{minutes}"
-    return datetime.fromisoformat(iso)
+    try:
+        return datetime.fromisoformat(iso)
+    except ValueError:  # the right shape, but no such date or time
+        return datetime.max.replace(tzinfo=UTC)
+
+
+def history_order(paths: Iterable[Path]) -> list[Path]:
+    """Snapshot files oldest first, by the time in the file name.
+
+    A file with no valid time in its name, e.g. a hand-made `baseline.json`,
+    sorts before every dated one. Plain name order would put it last, and it
+    would be read as the newest snapshot."""
+    return sorted(paths, key=lambda path: (has_time_name(path), path))
+
+
+def has_time_name(path: Path) -> bool:
+    """True when the file name is a time that the snapshot store could have written."""
+    return restore_iso(path.stem) != datetime.max.replace(tzinfo=UTC)

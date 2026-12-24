@@ -144,7 +144,9 @@ Continue-on-error is the batch default; no opt-in flag is needed. The validation
 `--batch --format notion --workers N>1` is supported. A process-level lock serializes all `.notion_pages.json` writes so concurrent workers do not race. Note Notion's ~3 req/s API rate limit; the client retries HTTP 429 responses automatically, but high worker counts may increase latency on large batches.
 
 Batch, stats, and inventory runs share a successful organization-wide VRS
-fetch within the invocation, including a healthy empty response. Concurrent
+fetch within the invocation, including a healthy empty response. So does one
+name that matches several report suites. `--watch` shares one fetch between the
+report suites of a cycle, and fetches again in the next cycle. Concurrent
 batch workers join one in-flight fetch. Failed loads are not retained for later
 calls; existing retry and degraded-fetch reporting still apply. Sharing is
 scoped to the invocation and its client/company, requires no cache flag, and
@@ -155,7 +157,7 @@ does not persist across runs or watch cycles.
 `--enable-cache`, `--clear-cache`, `--cache-ttl SECONDS`, `--cache-size
 ENTRIES` flags wire through to a `ValidationCache` instance. The quality
 severity engine is the production caller; cache keys include the
-severity-table version so mapping changes invalidate. DEBUG log records
+severity-table version so mapping changes invalidate. The cache lasts for one run. Each report suite is audited once in a run, so the cache normally gets no hits and does not make a run faster. DEBUG log records
 emit `cache_event=hit/miss/evict/expire`.
 
 ### Quality audits
@@ -185,7 +187,8 @@ reporting removals, and log a `diff_scope_mismatch` WARNING. Automatic
 baselines skip filtered snapshots: watch, `--compare-with-prev`, and trending
 points compare against the newest earlier snapshot whose scope covers the
 current capture (scope-less snapshots count as full), so a filtered snapshot
-between two full ones hides nothing. Diff JSON carries `baseline_skipped`
+between two full ones hides nothing. They also look past a snapshot with a
+degraded family that the current capture fetched without a problem. Diff JSON carries `baseline_skipped`
 (captured_at values passed over), watch `change` events carry
 `baseline: {captured_at, skipped}`, and trending points carry
 `baseline_captured_at`. Pruning never deletes the newest full capture.
@@ -331,7 +334,7 @@ exclusive with the rest of the actions group.
 | Flag | Effect |
 |------|--------|
 | `--trending-window <DURATION>` | Per-RSID time-series of component lifecycle counts plus a derived drift summary. Duration grammar `Nh|Nd|Nw` (e.g. `30d`, `12h`, `4w`). Multi-RSID supported via positionals. |
-| `--compare-with-prev` | Diffs each RSID's latest snapshot against a baseline. The baseline is the newest earlier snapshot whose scope covers the latest one, so it is not always `@previous`: a filtered snapshot in between is skipped. Labels still read `@previous` and `@latest`. Multi-RSID emits one combined result; maximum per-suite exit code wins. JSON schema `aa-compare-with-prev/v1` has ordered `results` and top-level `exit_code`; each result contains `rsid`, `exit_code`, and either `report` or `error` (`error_type`, `error`). Reuses diff flags. |
+| `--compare-with-prev` | Diffs each RSID's latest snapshot against a baseline. The baseline is the newest earlier snapshot whose scope covers the latest one, so it is not always `@previous`: a filtered snapshot in between is skipped, and so is one with a degraded fetch where the latest is healthy. Labels still read `@previous` and `@latest`. Multi-RSID emits one combined result; maximum per-suite exit code wins. JSON schema `aa-compare-with-prev/v1` has ordered `results` and top-level `exit_code`; each result contains `rsid`, `exit_code`, and either `report` or `error` (`error_type`, `error`). Reuses diff flags. |
 | `--snapshot-dir <PATH>` | Override the active snapshot directory used by capture, diff, list/prune, compare-with-prev, trending, and watch actions. |
 
 Examples:
@@ -523,8 +526,9 @@ uv run aa_auto_sdr <RSID> --watch --interval 1h --git-commit --git-push
 writes `README.md`, creates the initial commit.
 
 **Remote configuration:** Run `git remote add origin <url>` inside the
-snapshot directory before using `--git-push`. We do not manage
-credentials or remotes.
+snapshot directory before using `--git-push`. The first push then sets the
+upstream with `git push -u origin HEAD`. We do not manage credentials or
+remotes.
 
 **Composition:**
 - `--git-commit` is a modifier; it requires an SDR-generating action

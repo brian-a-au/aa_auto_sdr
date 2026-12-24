@@ -476,3 +476,36 @@ class TestGitCommitConcurrency:
         log = _run_git(["log", "--oneline"], tmp_path)
         assert log.returncode == 0
         assert log.stdout.count("\n") == 4
+
+
+def test_first_push_sets_the_upstream_when_only_origin_is_configured(tmp_path: Path) -> None:
+    """The README steps are `git remote add origin <url>`, then --git-push."""
+    snapshot_dir, remote_dir = tmp_path / "snapshots", tmp_path / "remote.git"
+    subprocess.run(["git", "init", "--bare", str(remote_dir)], check=True, capture_output=True)
+    git_init_snapshot_repo(snapshot_dir)
+    subprocess.run(["git", "remote", "add", "origin", str(remote_dir)], cwd=snapshot_dir, check=True)
+
+    _write_snapshot(snapshot_dir, "rs_a", '{"rsid":"rs_a"}')
+    result = git_commit_snapshot(snapshot_dir, rsid="rs_a", message="m", push=True)
+    assert (result.ok, result.pushed, result.error_message) == (True, True, None)
+    head = subprocess.run(["git", "rev-parse", "main"], cwd=remote_dir, capture_output=True, text=True, check=True)
+    assert head.stdout.strip() == result.commit_sha
+
+
+def test_commit_message_keeps_a_space_after_every_label() -> None:
+    from aa_auto_sdr.snapshot.git import generate_commit_message
+
+    message = generate_commit_message(
+        rsid="rs",
+        captured_at="t",
+        change_summary={
+            "by_type": {
+                "metrics": {"added": 1},
+                "calculated_metrics": {"added": 1},
+                "virtual_report_suites": {"suppression_reason": "fetch degraded"},
+            }
+        },
+    )
+    assert "metrics:    +1 -0 ~0" in message
+    assert "calculated_metrics: +1 -0 ~0" in message
+    assert "virtual_report_suites: not comparable" in message

@@ -106,3 +106,10 @@ def test_validate_profile_name_rejects_unsafe_names(name: str, reason: str) -> N
 @pytest.mark.parametrize("name", ["prod", "default", "my-org_2", "a..b", "client-a.eu_west", "9lives"])
 def test_validate_profile_name_accepts_plain_names(name: str) -> None:
     profiles.validate_profile_name(name)  # no exception
+
+
+def test_list_profiles_skips_a_folder_that_holds_only_snapshots(tmp_path: Path) -> None:
+    """Snapshots taken without --profile go to orgs/default, which is not a profile."""
+    (tmp_path / "orgs" / "default" / "snapshots").mkdir(parents=True)
+    profiles.write_profile("prod", {"org_id": "O"}, base=tmp_path)
+    assert profiles.list_profiles(base=tmp_path) == ["prod"]

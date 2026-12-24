@@ -246,11 +246,14 @@ def readable_by_others(path: Path) -> bool:
 
 
 def list_profiles(*, base: Path | None = None) -> list[str]:
-    """List profile names in sorted order."""
+    """List profile names in sorted order.
+
+    A folder with no config.json is not a profile. Snapshots taken without
+    --profile create one, `orgs/default`."""
     root = (base or default_base()) / "orgs"
     if not os.path.exists(root):
         logger.debug("list_profiles count=0", extra={"count": 0})
         return []
-    out = sorted(p.name for p in root.iterdir() if os.path.isdir(p))
+    out = sorted(p.name for p in root.iterdir() if os.path.exists(p / "config.json"))
     logger.debug("list_profiles count=%s", len(out), extra={"count": len(out)})
     return out

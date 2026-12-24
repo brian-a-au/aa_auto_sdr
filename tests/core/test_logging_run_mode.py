@@ -1,4 +1,4 @@
-"""infer_run_mode maps a parsed argparse Namespace to one of the eleven
+"""infer_run_mode maps a parsed argparse Namespace to one of the
 documented run-mode strings. Test one branch per mode."""
 
 from __future__ import annotations
@@ -47,6 +47,10 @@ def _ns(**overrides: Any) -> argparse.Namespace:
     ("overrides", "expected"),
     [
         ({"diff": ["a", "b"]}, "diff"),
+        ({"watch": True, "rsids": ["RS1"]}, "watch"),
+        ({"watch": True, "rsids": ["RS1", "RS2"]}, "watch"),
+        ({"trending_window": "30d", "rsids": ["RS1"]}, "trending"),
+        ({"compare_with_prev": True, "rsids": ["RS1", "RS2"]}, "compare"),
         ({"batch": ["RS1", "RS2"]}, "batch"),
         ({"rsids": ["RS1", "RS2"]}, "batch"),
         ({"list_reportsuites": True}, "discovery"),

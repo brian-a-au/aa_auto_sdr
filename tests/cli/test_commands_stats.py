@@ -256,5 +256,5 @@ def test_mixed_identifiers_preserve_order_duplicates_and_listing_count(command_n
     # Stats keeps a repeated suite; inventory counts it once.
     expected = ["z", "a", "a"] if command_name == "stats" else ["z", "a"]
     assert [row["rsid"] for row in rows] == expected
-    # One discovery plus one per-suite metadata fetch for each reported row.
-    assert handle.getReportSuites.call_count == 1 + len(expected)
+    # The one listing also gives each suite's name, so no suite is looked up again.
+    assert handle.getReportSuites.call_count == 1

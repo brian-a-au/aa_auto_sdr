@@ -112,7 +112,7 @@ class _StubFetchOutcome:
         self.expansion_level = expansion_level
 
 
-def _stub_fetch_table(client: object, rsid: str) -> _StubReportSuite:
+def _stub_fetch_table(client: object, rsid: str, **_: object) -> _StubReportSuite:
     return _StubReportSuite(rsid, rsid.upper())
 
 

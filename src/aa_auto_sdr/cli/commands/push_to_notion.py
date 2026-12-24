@@ -13,6 +13,7 @@ import sys
 import time
 from pathlib import Path
 
+from aa_auto_sdr.core.exceptions import OutputError
 from aa_auto_sdr.core.exit_codes import ExitCode
 from aa_auto_sdr.output.notion_blocks import build_blocks_from_dict
 from aa_auto_sdr.output.notion_client_guard import (
@@ -238,6 +239,9 @@ def run_push_to_notion(
         return int(ExitCode.GENERIC)
     except notion_request_errors() as exc:
         print(f"error: --push-to-notion: Notion request failed: {exc}", file=sys.stderr)
+        return int(ExitCode.OUTPUT)
+    except OutputError as exc:
+        print(f"error: --push-to-notion: {exc}", file=sys.stderr)
         return int(ExitCode.OUTPUT)
     except OSError as exc:
         # The local page registry write failed. Name any page already created

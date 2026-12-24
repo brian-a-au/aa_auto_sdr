@@ -13,6 +13,7 @@ from typing import TYPE_CHECKING, Any
 from aa_auto_sdr.api import fetch
 from aa_auto_sdr.api.client import AaClient
 from aa_auto_sdr.api.resilience import RetryPolicy
+from aa_auto_sdr.api.vrs_source import VrsSource
 from aa_auto_sdr.core import credentials, timings
 from aa_auto_sdr.core.atomic_io import atomic_write_text
 from aa_auto_sdr.core.exceptions import (
@@ -426,6 +427,8 @@ def _run_impl(
     captured_at = datetime.now(UTC)
     total = len(canonical_rsids)
     report_suites = listing or None
+    # One VRS listing for every matched suite. A single match has nothing to share.
+    vrs_source = VrsSource(client) if total > 1 else None
 
     if dry_run:
         # Preview-only path (v1.2): credentials resolved + auth round-trip done +
@@ -513,6 +516,7 @@ def _run_impl(
                         flag_stale=flag_stale,
                         fail_on_quality=_fail_on_quality,
                         quality_rules=quality_rules,
+                        vrs_source=vrs_source,
                         report_suites=report_suites,
                     )
             except ReportSuiteNotFoundError as e:
@@ -717,6 +721,7 @@ def _run_impl(
                 fail_on_quality=_fail_on_quality,
                 quality_report=quality_report,
                 quality_rules=quality_rules,
+                vrs_source=vrs_source,
                 report_suites=report_suites,
                 git_commit=git_commit,
                 git_push=git_push,

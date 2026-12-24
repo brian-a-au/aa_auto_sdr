@@ -30,3 +30,12 @@ def test_empty_response_defaults_no(monkeypatch) -> None:
     monkeypatch.setattr("sys.stdin.isatty", lambda: True)
     monkeypatch.setattr("builtins.input", lambda _: "")
     assert confirm("delete?", assume_yes=False) is False
+
+
+def test_confirm_reads_end_of_input_as_no(monkeypatch) -> None:
+    def eof(_: str) -> str:
+        raise EOFError
+
+    monkeypatch.setattr("sys.stdin.isatty", lambda: True, raising=False)
+    monkeypatch.setattr("builtins.input", eof)
+    assert confirm("Delete?") is False

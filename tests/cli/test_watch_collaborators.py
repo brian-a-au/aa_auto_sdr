@@ -50,15 +50,15 @@ def test_real_sleeper_invokes_time_sleep(monkeypatch) -> None:
 def test_build_sdr_fetcher_delegates_to_build_sdr(monkeypatch) -> None:
     captured: dict[str, Any] = {}
 
-    def _fake_build_sdr(*, client, rsid, captured_at, tool_version):
-        captured.update(client=client, rsid=rsid, tool_version=tool_version)
+    def _fake_build_sdr(*, client, rsid, captured_at, tool_version, vrs_source):
+        captured.update(client=client, rsid=rsid, tool_version=tool_version, vrs_source=vrs_source)
         return {"rsid": rsid}
 
     monkeypatch.setattr("aa_auto_sdr.sdr.builder.build_sdr", _fake_build_sdr)
     fetcher = watch_mod._BuildSdrFetcher(client="CLIENT", tool_version="9.9.9")
     out = fetcher.fetch_snapshot("rs_a")
     assert out == {"rsid": "rs_a"}
-    assert captured == {"client": "CLIENT", "rsid": "rs_a", "tool_version": "9.9.9"}
+    assert captured == {"client": "CLIENT", "rsid": "rs_a", "tool_version": "9.9.9", "vrs_source": None}
 
 
 def test_snapshot_store_adapter_latest_returns_none_when_empty(tmp_path: Path) -> None:

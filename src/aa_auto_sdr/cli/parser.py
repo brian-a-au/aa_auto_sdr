@@ -729,7 +729,7 @@ def build_parser() -> argparse.ArgumentParser:
     cache_grp.add_argument(
         "--enable-cache",
         action="store_true",
-        help="Instantiate the validation cache (used by the quality severity engine).",
+        help="Turn on the quality audit cache. It lasts for one run and normally gets no hits.",
     )
     cache_grp.add_argument(
         "--clear-cache",

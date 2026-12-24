@@ -119,13 +119,18 @@ def run_single(
                         paths.extend(written)
                         continue
                 paths.extend(writer.write(doc, target))
-            except OSError as exc:
+            except (OSError, ValueError) as exc:
+                # ValueError: the data does not fit the format, e.g. a name
+                # that is not valid Unicode. It must not end a whole batch.
                 raise OutputError(f"output write failed for rsid={rsid} format={fmt} at {target}: {exc}") from exc
     if snapshot_dir is not None:
         from aa_auto_sdr.snapshot.store import save_snapshot
 
         with timings.Timer(f"snapshot:{rsid}"):
-            snap_path = save_snapshot(doc, snapshot_dir=snapshot_dir, payload=snapshot_payload)
+            try:
+                snap_path = save_snapshot(doc, snapshot_dir=snapshot_dir, payload=snapshot_payload)
+            except ValueError as exc:
+                raise OutputError(f"snapshot write failed for rsid={rsid} at {snapshot_dir}: {exc}") from exc
             # Free the serialized payload before the git commit and the rest of the run.
             del snapshot_payload
         paths.append(snap_path)
@@ -158,7 +163,7 @@ def run_single(
             with timings.Timer(f"quality_report:{rsid}"):
                 try:
                     write_quality_report(issues=issues, summary=summary, target=target, fmt=quality_report)
-                except OSError as exc:
+                except (OSError, ValueError) as exc:
                     raise OutputError(
                         f"quality report write failed for rsid={rsid} format={quality_report} at {target}: {exc}"
                     ) from exc

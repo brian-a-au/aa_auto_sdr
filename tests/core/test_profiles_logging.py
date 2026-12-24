@@ -40,8 +40,9 @@ def test_write_profile_emits_debug(caplog, tmp_path):
 
 
 def test_list_profiles_emits_debug_with_count(caplog, tmp_path):
-    (tmp_path / "orgs" / "a").mkdir(parents=True)
-    (tmp_path / "orgs" / "b").mkdir(parents=True)
+    for name in ("a", "b"):
+        write_profile(name, {"org_id": "O"}, base=tmp_path)
+    caplog.clear()
     caplog.set_level(logging.DEBUG, logger="aa_auto_sdr.core.profiles")
     list_profiles(base=tmp_path)
     debugs = [r for r in caplog.records if r.levelno == logging.DEBUG]

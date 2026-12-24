@@ -139,7 +139,7 @@ What happens:
 
 On success, open Notion and check your parent page. A new child page should be there.
 
-Re-running the same command updates the existing page in place. The tool reads the page ID from `.notion_pages.json` and sends an update request rather than creating a duplicate.
+Re-running the same command updates the existing page in place. The tool reads the page ID from `.notion_pages.json` and sends an update request rather than creating a duplicate. If that file cannot be read, e.g., after a merge conflict, the run exits 15 and changes nothing in Notion. Repair the file, or move it away to create new pages.
 
 If you also have `NOTION_REGISTRY_DATABASE_ID` set, the run adds or updates one row in the registry database after writing the detail page.
 
