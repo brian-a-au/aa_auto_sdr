@@ -164,9 +164,9 @@ Records intended for assertion tests use a stable verb-noun message prefix so `c
 
 - `quality_audit_complete` — INFO. `sdr/quality.py::run_audits`. Fires once per audit run, regardless of whether `--fail-on-quality` was set. Carries `rsid`, `quality_total` (number of issues found) and `quality_by_severity` (dict mapping severity name to count).
 - `quality_gate_evaluated` — INFO. `sdr/quality.py::run_audits`. Fires only when `--fail-on-quality` was passed. Carries `rsid`, `threshold` (the configured severity name) and `verdict` (`pass`, `fail`, or `n/a`).
-- `quality_auto_enabled` — INFO. `cli/main.py::_dispatch`. Fires when the tool turns an audit on for the user. Carries `audit_naming` (bool), `flag_stale` (bool), and `reason`: `quality_flags` when `--quality-report` or `--fail-on-quality` was passed without `--audit-naming` / `--flag-stale` (both audits are enabled), or `policy_naming` when the `--quality-policy` file has `naming` rules and `--audit-naming` was off (only the naming audit is enabled).
+- `quality_auto_enabled` — INFO. `cli/main.py::_apply_quality_options`. Fires when the tool turns an audit on for the user. Carries `audit_naming` (bool), `flag_stale` (bool), and `reason`: `quality_flags` when `--quality-report` or `--fail-on-quality` was passed without `--audit-naming` / `--flag-stale` (both audits are enabled), or `policy_naming` when the `--quality-policy` file has `naming` rules and `--audit-naming` was off (only the naming audit is enabled).
 - `quality_exception_unmatched` — WARNING. `sdr/quality.py::run_audits`. Fires once per policy exception that covered no finding of its rule in this report suite, which usually means a typo in `component_id` or `rule_id`. Silent when the exception's audit did not run. Not repeated on a validation-cache hit. Carries `rsid`, `rule_id`, `component_id`, and `component_type` (one of the last two is None).
-- `quality_policy_loaded` — INFO. `cli/main.py::_dispatch`. Fires once when a `--quality-policy` file loads. Carries `policy_path`, `fail_on_quality`, and `quality_report`.
+- `quality_policy_loaded` — INFO. `cli/main.py::_apply_quality_options`. Fires once when a `--quality-policy` file loads. Carries `policy_path`, `fail_on_quality`, and `quality_report`.
 
 ### Drift / trending windows (2)
 
