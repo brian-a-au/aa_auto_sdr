@@ -502,7 +502,13 @@ def _finish(
     _print_summary(final)
 
     for ok in final.successes:
-        record.add(ok.rsid, name=ok.report_suite_name, outputs=ok.outputs, quality_verdict=ok.quality_verdict)
+        record.add(
+            ok.rsid,
+            name=ok.report_suite_name,
+            outputs=ok.outputs,
+            snapshot=ok.snapshot_path,
+            quality_verdict=ok.quality_verdict,
+        )
     _add_failures(record, final.failures)
     summary_error = record.write_summary(_sample_fields(final))
 

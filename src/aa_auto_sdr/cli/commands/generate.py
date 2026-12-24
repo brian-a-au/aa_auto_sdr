@@ -395,14 +395,15 @@ def _run_to_stdout(
         docs.append(enrich_payload(doc, payload))
         if quality_gate and doc.quality is not None and doc.quality.get("summary", {}).get("verdict") == "fail":
             gate_failed = True
+        saved: Path | None = None
         if snapshots.folder is not None:
             from aa_auto_sdr.snapshot import store as snapshot_store
 
             try:
-                snapshot_store.save_snapshot(doc, snapshot_dir=snapshots.folder, payload=payload)
+                saved = snapshot_store.save_snapshot(doc, snapshot_dir=snapshots.folder, payload=payload)
             except OutputError as e:
                 return stop(rsid, e, name=doc.report_suite.name)
-        record.add(rsid, name=doc.report_suite.name)
+        record.add(rsid, name=doc.report_suite.name, snapshot=saved)
 
     sys.stdout.write(_json.dumps(docs[0] if len(rsids) == 1 else docs, indent=2, default=str) + "\n")
     sys.stdout.flush()
@@ -469,6 +470,7 @@ def _run_to_files(
             rsid,
             name=result.report_suite_name,
             outputs=result.outputs,
+            snapshot=result.snapshot_path,
             quality_verdict=result.quality_verdict,
         )
 

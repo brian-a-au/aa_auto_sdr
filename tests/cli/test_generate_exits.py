@@ -474,3 +474,49 @@ def test_summary_write_warning_keeps_the_logger_name_of_the_command(tmp_path: Pa
     records = [r for r in caplog.records if r.getMessage().startswith("run_summary_write_failed")]
     assert [(r.name, r.levelname) for r in records] == [("aa_auto_sdr.cli.commands.generate", "WARNING")]
     assert json.loads(capsys.readouterr().out)["report_suite"]["rsid"] == "demo.prod"
+
+
+@pytest.mark.parametrize("pipe", [False, True], ids=["files", "stdout"])
+@pytest.mark.parametrize("option", ["snapshot", "auto_snapshot"])
+def test_summary_has_the_path_of_each_saved_snapshot(option, pipe, tmp_path: Path, capsys) -> None:
+    rc, summary = _run(tmp_path, pipe=pipe, rsid="Demo Production", **{option: True})
+
+    assert rc == ExitCode.OK.value
+    assert [row["rsid"] for row in summary["rsids"]] == ["demo.prod", "demo.stage"]
+    for row in summary["rsids"]:
+        [saved] = (tmp_path / "snaps" / row["rsid"]).glob("*.json")
+        assert row["snapshot_path"] == str(saved)
+        # Only the snapshot is a file when the document goes to stdout.
+        assert row["output_paths"] == ([] if pipe else [str(tmp_path / "out" / f"{row['rsid']}.json"), str(saved)])
+
+
+@pytest.mark.parametrize("pipe", [False, True], ids=["files", "stdout"])
+def test_summary_has_no_snapshot_path_when_none_is_saved(pipe, tmp_path: Path, capsys) -> None:
+    rc, summary = _run(tmp_path, pipe=pipe)
+    assert rc == ExitCode.OK.value
+    assert [row["snapshot_path"] for row in summary["rsids"]] == [None]
+
+
+def test_dry_run_summary_has_no_snapshot_path(tmp_path: Path, capsys) -> None:
+    rc, summary = _run(tmp_path, pipe=False, snapshot=True, dry_run=True)
+    assert rc == ExitCode.OK.value
+    assert str(tmp_path / "snaps") in capsys.readouterr().out  # the preview names the file
+    assert [row["snapshot_path"] for row in summary["rsids"]] == [None]
+
+
+def test_snapshot_path_stays_after_a_git_failure_and_a_prune(tmp_path: Path, capsys) -> None:
+    from aa_auto_sdr.snapshot.git import GitOpResult
+
+    old = tmp_path / "snaps" / "demo.prod" / "2020-01-01T00-00-00+00-00.json"
+    old.parent.mkdir(parents=True)
+    old.write_text("{}", encoding="utf-8")
+    rc, summary = _run(tmp_path, pipe=False, snapshot=True, auto_prune=True, keep_last=1)
+    assert rc == ExitCode.OK.value
+    assert not old.exists()
+    assert Path(summary["rsids"][0]["snapshot_path"]).is_file()
+
+    failed = GitOpResult(ok=False, error_kind="GitPushError", error_message="no remote")
+    with patch("aa_auto_sdr.snapshot.git.git_commit_snapshot", return_value=failed):
+        rc, summary = _run(tmp_path, pipe=False, git_commit=True)
+    assert rc == ExitCode.SNAPSHOT.value
+    assert Path(summary["rsids"][0]["snapshot_path"]).is_file()

@@ -2,6 +2,12 @@
 
 All notable changes to this project will be documented in this file. Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
+## [Unreleased]
+
+### Fixed
+
+- **`--run-summary-json` has the path of the saved snapshot.** `snapshot_path` in each `rsids` row was always `null`, for one suite and for a batch. With `--output -` the summary did not have the path at all. It is still `null` when no snapshot was saved or the suite failed. `output_paths` does not change.
+
 ## [1.29.0] — 2026-12-24
 
 ### Fixed

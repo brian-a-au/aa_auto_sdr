@@ -123,6 +123,7 @@ def run_single(
                 # ValueError: the data does not fit the format, e.g. a name
                 # that is not valid Unicode. It must not end a whole batch.
                 raise OutputError(f"output write failed for rsid={rsid} format={fmt} at {target}: {exc}") from exc
+    snap_path: Path | None = None
     if snapshot_dir is not None:
         from aa_auto_sdr.snapshot.store import save_snapshot
 
@@ -181,6 +182,7 @@ def run_single(
         quality_verdict=quality_verdict,
         quality_report_path=quality_report_path,
         git_op=git_op,
+        snapshot_path=snap_path,
     )
 
 

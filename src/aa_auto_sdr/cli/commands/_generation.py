@@ -160,6 +160,7 @@ class RunRecord:
         name: str | None = None,
         error: str | None = None,
         outputs: Sequence[Path] = (),
+        snapshot: Path | None = None,
         quality_verdict: str = "",
     ) -> None:
         """Add the row of one suite. A row with an `error` is a failure."""
@@ -170,7 +171,7 @@ class RunRecord:
                 succeeded=error is None,
                 formats=list(self.formats),
                 output_paths=[str(path) for path in outputs],
-                snapshot_path=None,
+                snapshot_path=None if snapshot is None else str(snapshot),
                 error=error,
                 quality_verdict=quality_verdict,
             ),

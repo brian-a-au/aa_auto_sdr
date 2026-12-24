@@ -540,7 +540,7 @@ For the user-facing logging reference (events, log file naming, redaction), see 
 | `--log-format {text,json}` | Output format for both console and file. `json` emits NDJSON. |
 | `--quiet` / `-q` | Suppress progress banners and INFO console output. Errors and final paths still print. Log file is unaffected. |
 | `--show-timings` | Print a per-stage timings block to stderr at end of run. Stages: `auth`, `resolve`, per-RSID `build:<rsid>`, per-format `write:<fmt>:<rsid>`, optional `snapshot:<rsid>`. |
-| `--run-summary-json PATH \| -` | Generate/batch only. Emit a structured JSON run summary (started_at, finished_at, duration_seconds, tool_version, profile, per-RSID rsids, timings). Conflict: `--run-summary-json -` with `--output -` returns `OUTPUT` (15). |
+| `--run-summary-json PATH \| -` | Generate/batch only. Emit a structured JSON run summary (started_at, finished_at, duration_seconds, tool_version, profile, per-RSID rsids, timings). In each `rsids` row, `snapshot_path` is the snapshot that the run saved for that suite. It is `null` when none was saved or the suite failed. Conflict: `--run-summary-json -` with `--output -` returns `OUTPUT` (15). |
 | `--agent-mode` | Agent-friendly preset: defaults to `--format json --output - --log-format json` for options the user did not explicitly pass. `--output -` implies `--quiet`. |
 
 ```bash
