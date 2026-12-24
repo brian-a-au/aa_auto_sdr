@@ -60,3 +60,9 @@ def test_run_completion_unknown_shell_keeps_stdout_empty(capsys) -> None:
     captured = capsys.readouterr()
     assert captured.out == ""
     assert "unknown shell 'powershell'" in captured.err
+
+
+def test_bash_completion_falls_back_to_file_names(capsys) -> None:
+    """Without `-o default`, Tab never completes a path, e.g. after --output-dir."""
+    run_completion("bash")
+    assert "complete -F _aa_auto_sdr -o default" in capsys.readouterr().out

@@ -76,6 +76,8 @@ def run(
 
         # Resolve identifiers (or list all visible RSes when none given).
         canonical: list[str] = []
+        names: dict[str, str] = {}  # filled by the full listing, so no suite is looked up again
+        preloaded_suites: Any = None
         if rsids:
             try:
                 preloaded_suites = fetch.fetch_report_suites_raw(client)
@@ -112,7 +114,8 @@ def run(
                     return exit_code
         else:
             try:
-                canonical = [s.rsid for s in fetch.fetch_report_suite_summaries(client)]
+                names = {s.rsid: s.name or s.rsid for s in fetch.fetch_report_suite_summaries(client)}
+                canonical = list(names)
             except ApiError as exc:
                 print(f"api error: {exc}", flush=True, file=sys.stderr)
                 exit_code = ExitCode.API.value
@@ -124,7 +127,12 @@ def run(
         rows: list[dict] = []
         for r in canonical:
             try:
-                rs = fetch.fetch_report_suite(client, r)
+                if r in names:
+                    name = names[r]
+                elif preloaded_suites is not None:
+                    name = fetch.fetch_report_suite(client, r, preloaded_suites=preloaded_suites).name
+                else:
+                    name = fetch.fetch_report_suite(client, r).name
                 vrs_outcome = fetch.fetch_virtual_report_suites(client, r, count_only=True, source=vrs_source)
                 cls_outcome = fetch.fetch_classification_datasets(client, r, count_only=True)
                 counts = {
@@ -146,10 +154,14 @@ def run(
                         "status": cls_outcome.status,
                         "expansion_level": cls_outcome.expansion_level,
                     }
-                row: dict = {"rsid": rs.rsid, "name": rs.name, "counts": counts}
+                row: dict = {"rsid": r, "name": name, "counts": counts}
                 if fetch_status:
                     row["fetch_status"] = fetch_status
                 rows.append(row)
+            except ReportSuiteNotFoundError as exc:
+                print(f"error: {exc}", flush=True, file=sys.stderr)
+                exit_code = ExitCode.NOT_FOUND.value
+                return exit_code
             except ApiError as exc:
                 print(f"api error on {r}: {exc}", flush=True, file=sys.stderr)
                 exit_code = ExitCode.API.value

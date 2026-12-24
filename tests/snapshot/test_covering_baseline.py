@@ -273,3 +273,122 @@ def test_watch_baseline_event_reports_skipped_filtered_history(tmp_path: Path) -
     result = run_one_cycle(rsid="demo.prod", ctx=ctx)
     assert result.kind == "baseline"
     assert _event_payload(result, cycle_n=0)["baseline"] == {"captured_at": None, "skipped": [T2]}
+
+
+# --- a baseline whose fetch was degraded -----------------------------------
+
+VRS = "virtual_report_suites"
+
+
+def test_pair_looks_past_a_capture_that_is_degraded_where_the_latest_is_healthy(tmp_path: Path) -> None:
+    a = _write(tmp_path, _snap(FULL, T1))
+    _write(tmp_path, {**_snap(FULL, T2), "degraded_components": [VRS]})
+    _write(tmp_path, _snap(FULL, T3))
+    pair = resolve_covering_pair("rs1", snapshot_dir=tmp_path)
+    assert (pair.baseline_path, pair.skipped) == (a, (T2,))
+
+
+def test_pair_keeps_a_degraded_baseline_when_the_latest_is_degraded_too(tmp_path: Path) -> None:
+    _write(tmp_path, _snap(FULL, T1))
+    b = _write(tmp_path, {**_snap(FULL, T2), "degraded_components": [VRS]})
+    _write(tmp_path, {**_snap(FULL, T3), "degraded_components": [VRS]})
+    pair = resolve_covering_pair("rs1", snapshot_dir=tmp_path)
+    assert (pair.baseline_path, pair.skipped) == (b, ())
+
+
+def test_pair_falls_back_to_the_newest_degraded_baseline_when_none_is_healthy(tmp_path: Path) -> None:
+    _write(tmp_path, {**_snap(FULL, T1), "degraded_components": [VRS]})
+    b = _write(tmp_path, {**_snap(FULL, T2), "degraded_components": [VRS]})
+    _write(tmp_path, _snap(FULL, T3))
+    pair = resolve_covering_pair("rs1", snapshot_dir=tmp_path)
+    assert (pair.baseline_path, pair.baseline["captured_at"], pair.skipped) == (b, T2, ())
+
+
+def test_trending_compares_past_a_degraded_capture_and_counts_each_change_once(tmp_path: Path) -> None:
+    from aa_auto_sdr.snapshot.trending import WindowSpec, compute_trending
+
+    _write(tmp_path, _snap(FULL, T1))
+    # The degraded capture also dropped its dimensions, a real change.
+    middle = _snap(FULL, T2, populated=tuple(f for f in FULL if f not in ("dimensions", VRS)))
+    _write(tmp_path, {**middle, "degraded_components": [VRS]})
+    _write(tmp_path, _snap(FULL, T3, populated=tuple(f for f in FULL if f not in ("dimensions", VRS))))
+    window = WindowSpec(
+        start_at=datetime(2026, 10, 1, tzinfo=UTC), end_at=datetime(2026, 11, 1, tzinfo=UTC), duration="31d"
+    )
+    report = compute_trending(snapshot_dir=tmp_path, rsid="rs1", window=window)
+    assert report.series[2].delta_by_type[VRS].removed == 1
+    assert report.drift.churn_by_component_type[VRS] == 1
+    assert report.drift.churn_by_component_type["dimensions"] == 1
+
+
+def test_watch_reports_a_change_that_a_degraded_cycle_hid(tmp_path: Path) -> None:
+    from types import SimpleNamespace
+
+    from aa_auto_sdr.cli.commands.watch import _SnapshotStoreAdapter
+    from aa_auto_sdr.pipeline.watch import WatchContext, run_one_cycle
+
+    _write(tmp_path, _snap(FULL, T1))
+    _write(tmp_path, {**_snap(FULL, T2), "degraded_components": [VRS]})
+    current = _snap(FULL, T3, populated=tuple(f for f in FULL if f != VRS))
+
+    class Store(_SnapshotStoreAdapter):
+        def save(self, rsid, doc):
+            return _write(self.snapshot_dir, current), current
+
+    ctx = WatchContext(
+        fetcher=SimpleNamespace(fetch_snapshot=lambda _: SimpleNamespace(degraded_components=())),
+        snapshot_store=Store(tmp_path),
+        clock=SimpleNamespace(utcnow=lambda: datetime.now(UTC)),
+        sleeper=SimpleNamespace(sleep=lambda _: None),
+        emitter=SimpleNamespace(emit=lambda _: None),
+        ignore_fields=frozenset(),
+        extended_fields=False,
+    )
+    result = run_one_cycle(rsid="rs1", ctx=ctx)
+    assert result.error is None
+    assert result.diff.a_captured_at == T1
+    assert list(result.diff.baseline_skipped) == [T2]
+    vrs = next(c for c in result.diff.components if c.component_type == VRS)
+    assert len(vrs.removed) == 1
+
+
+# --- files in the store that are not named after a time --------------------
+
+
+@pytest.mark.parametrize("stray", ["baseline", "2026-13-45T10-00-00Z"])
+def test_a_file_with_no_valid_time_in_its_name_is_never_the_newest(tmp_path: Path, stray: str) -> None:
+    from aa_auto_sdr.snapshot.resolver import resolve_snapshot
+
+    a = _write(tmp_path, _snap(FULL, T1))
+    b = _write(tmp_path, _snap(FULL, T2))
+    (tmp_path / "rs1" / f"{stray}.json").write_text(json.dumps(_snap(FULL, "2020-01-01T00:00:00+00:00")))
+
+    def at(token: str) -> str:
+        return resolve_snapshot(f"rs1@{token}", profile_snapshot_dir=tmp_path, repo_root=None)["captured_at"]
+
+    assert (at("latest"), at("previous")) == (T2, T1)
+    pair = resolve_covering_pair("rs1", snapshot_dir=tmp_path)
+    assert (pair.baseline_path, pair.target_path) == (a, b)
+
+
+def test_a_store_with_no_time_named_file_still_resolves(tmp_path: Path) -> None:
+    from aa_auto_sdr.snapshot.resolver import resolve_snapshot
+
+    (tmp_path / "rs1").mkdir()
+    (tmp_path / "rs1" / "baseline.json").write_text(json.dumps(_snap(FULL, T1)))
+    env = resolve_snapshot("rs1@latest", profile_snapshot_dir=tmp_path, repo_root=None)
+    assert env["captured_at"] == T1
+
+
+def test_watch_baseline_is_the_newest_time_named_file(tmp_path: Path) -> None:
+    from aa_auto_sdr.cli.commands.watch import _SnapshotStoreAdapter
+
+    _write(tmp_path, _snap(FULL, T2))
+    (tmp_path / "rs1" / "baseline.json").write_text(json.dumps(_snap(FULL, T1)))
+    assert _SnapshotStoreAdapter(tmp_path).latest("rs1")["captured_at"] == T2
+
+
+def test_impossible_date_in_a_name_reads_as_the_latest_time() -> None:
+    from aa_auto_sdr.snapshot.retention import restore_iso
+
+    assert restore_iso("2026-13-45T10-00-00Z") == datetime.max.replace(tzinfo=UTC)

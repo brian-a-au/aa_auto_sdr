@@ -303,12 +303,12 @@ def generate_commit_message(
             if not counts:
                 continue
             if counts.get("suppression_reason"):
-                lines.append(f"{ct + ':':<12}not comparable ({counts['suppression_reason']})")
+                lines.append(f"{ct + ':':<11} not comparable ({counts['suppression_reason']})")
                 continue
             a = counts.get("added", 0)
             r = counts.get("removed", 0)
             m = counts.get("modified", 0)
-            lines.append(f"{ct + ':':<12}+{a} -{r} ~{m}")
+            lines.append(f"{ct + ':':<11} +{a} -{r} ~{m}")
         settings = change_summary.get("settings_changes")
         if settings:
             lines.append(f"{'settings:':<12}{settings} changed")
@@ -318,6 +318,14 @@ def generate_commit_message(
     if watch_cycle is not None:
         parts.extend(["", f"(watch cycle {watch_cycle})"])
     return "\n".join(parts) + "\n"
+
+
+def _origin_without_upstream(cwd: Path, *, timeout_s: int) -> bool:
+    """True when a remote named `origin` exists and the current branch follows no remote branch."""
+    if _run_git(["remote", "get-url", "origin"], cwd=cwd, timeout_s=timeout_s).returncode != 0:
+        return False
+    upstream = ["rev-parse", "--abbrev-ref", "--symbolic-full-name", "@{upstream}"]
+    return _run_git(upstream, cwd=cwd, timeout_s=timeout_s).returncode != 0
 
 
 def git_commit_snapshot(
@@ -520,6 +528,10 @@ def git_commit_snapshot(
 
         try:
             push_result = _run_git(["push"], cwd=snapshot_dir, timeout_s=push_timeout_s)
+            if push_result.returncode != 0 and _origin_without_upstream(snapshot_dir, timeout_s=timeout_s):
+                # A repo set up with `git remote add origin <url>` only. The
+                # first push has to name the branch, and -u records it.
+                push_result = _run_git(["push", "-u", "origin", "HEAD"], cwd=snapshot_dir, timeout_s=push_timeout_s)
         except (OSError, subprocess.TimeoutExpired) as exc:
             return GitOpResult(
                 ok=False,

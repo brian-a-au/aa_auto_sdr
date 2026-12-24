@@ -350,7 +350,7 @@ For deeper coverage see [`SNAPSHOT_DIFF.md`](SNAPSHOT_DIFF.md).
 | Flag | Behavior |
 |----|----|
 | `--trending-window DURATION` | Rollup across snapshots in a profile-scoped window (`Nh\|Nd\|Nw`). Reads existing snapshots; no API contact. A snapshot in the window that cannot be read or does not validate exits SNAPSHOT (16) and names the file on stderr. |
-| `--compare-with-prev` | Diff the latest snapshot against its baseline, scoped by `--profile` or `--snapshot-dir`. The baseline is the newest earlier snapshot whose scope covers the latest one, so filtered snapshots in between are skipped (listed in JSON `baseline_skipped`). Usually the same pair as `--diff <RSID>@previous <RSID>@latest`. |
+| `--compare-with-prev` | Diff the latest snapshot against its baseline, scoped by `--profile` or `--snapshot-dir`. The baseline is the newest earlier snapshot whose scope covers the latest one, so filtered snapshots in between are skipped, and so are ones with a degraded fetch where the latest is healthy (listed in JSON `baseline_skipped`). Usually the same pair as `--diff <RSID>@previous <RSID>@latest`. |
 | `--snapshot-dir PATH` | Override the active snapshot directory. Honored by `--snapshot`, `--auto-snapshot`, `--diff`, `--list-snapshots`, `--prune-snapshots`, `--compare-with-prev`, `--trending-window`, and `--watch`. |
 
 ```bash
@@ -464,7 +464,9 @@ aa_auto_sdr --inventory-summary --format json
 ## Batch tuning
 
 Batch, stats, and inventory runs share a successful organization-wide VRS
-fetch within the invocation, including a healthy empty response. Concurrent
+fetch within the invocation, including a healthy empty response. So does one
+name that matches several report suites. `--watch` shares one fetch between the
+report suites of a cycle, and fetches again in the next cycle. Concurrent
 batch workers join one in-flight fetch. Failed loads are not retained for later
 calls; existing retry and degraded-fetch reporting still apply. Sharing is
 scoped to the invocation and its client/company, requires no cache flag, and
@@ -484,7 +486,7 @@ When sampling actually applies, the summary banner prints `Sampled X of Y RSIDs 
 
 | Flag | Behavior |
 |----|----|
-| `--enable-cache` | Instantiate the validation cache (used by the quality severity engine). |
+| `--enable-cache` | Turn on the validation cache, which the quality severity engine uses. The cache lasts for one run. Each report suite is audited once in a run, so the cache normally gets no hits and does not make a run faster. |
 | `--clear-cache` | Clear cache state at run start. |
 | `--cache-ttl SECS` | Cache entry TTL (default `3600`). |
 | `--cache-size N` | LRU max entries (default `1000`). |

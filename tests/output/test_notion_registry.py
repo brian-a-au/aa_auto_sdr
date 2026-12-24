@@ -6,6 +6,9 @@ import concurrent.futures
 import json
 from pathlib import Path
 
+import pytest
+
+from aa_auto_sdr.core.exceptions import OutputError
 from aa_auto_sdr.output import notion_registry as reg
 from aa_auto_sdr.output.notion_registry import (
     REGISTRY_FILENAME,
@@ -36,26 +39,26 @@ def test_load_registry_reads_existing(tmp_path):
     assert load_registry(p) == {"examplersid1": {"current": "page-abc", "superseded": []}}
 
 
-def test_load_registry_malformed_returns_empty(tmp_path):
+def test_load_registry_empty_file_returns_empty(tmp_path):
     p = tmp_path / REGISTRY_FILENAME
-    p.write_text("{not valid json}")
+    p.write_text("\n")
     assert load_registry(p) == {}
 
 
-def test_load_registry_non_utf8_returns_empty(tmp_path):
-    # A registry file with non-UTF-8 bytes (e.g. corrupted on disk) raises
-    # UnicodeDecodeError on read_text(encoding="utf-8"). Treat the same as
-    # any other malformed-registry case: return {} so the next run starts
-    # clean rather than crashing the publish.
+@pytest.mark.parametrize("content", [b"{not valid json}", b"\xff\xfe\xfd not utf-8", b"[1, 2, 3]"])
+def test_unreadable_registry_is_an_error_and_is_never_overwritten(tmp_path, content):
+    # An unreadable file still holds page IDs, e.g. after a merge conflict.
+    # Reading it as empty would make new pages and then replace the file.
     p = tmp_path / REGISTRY_FILENAME
-    p.write_bytes(b"\xff\xfe\xfd not utf-8")
-    assert load_registry(p) == {}
+    p.write_bytes(content)
+    with pytest.raises(OutputError, match="notion_pages"):
+        load_registry(p)
+    with pytest.raises(OutputError):
+        store_page_id(p, "rs1", "page-new")
+    assert p.read_bytes() == content
 
 
-def test_load_registry_os_error_returns_empty(tmp_path, monkeypatch):
-    # Simulate the registry file existing but being unreadable (permissions,
-    # transient FS error). load_registry must swallow OSError and return {}
-    # so the next run cleanly starts a new registry rather than crashing.
+def test_load_registry_os_error_is_an_output_error(tmp_path, monkeypatch):
     p = tmp_path / REGISTRY_FILENAME
     p.write_text("{}")
 
@@ -63,7 +66,22 @@ def test_load_registry_os_error_returns_empty(tmp_path, monkeypatch):
         raise OSError("simulated read failure")
 
     monkeypatch.setattr("pathlib.Path.read_text", _raise_oserror)
-    assert load_registry(p) == {}
+    with pytest.raises(OutputError, match="simulated read failure"):
+        load_registry(p)
+
+
+@pytest.mark.parametrize("force_new", [False, True])
+def test_unreadable_registry_stops_before_any_notion_call(tmp_path, force_new):
+    from unittest.mock import MagicMock
+
+    from aa_auto_sdr.output.writers.notion import _create_or_update_page
+
+    p = tmp_path / REGISTRY_FILENAME
+    p.write_text("<<<<<<< HEAD")
+    client = MagicMock()
+    with pytest.raises(OutputError):
+        _create_or_update_page(client, "parent", "title", "rs1", [], p, force_new=force_new)
+    assert client.mock_calls == []
 
 
 def test_save_registry_writes_json_atomically(tmp_path):
@@ -179,3 +197,29 @@ def test_concurrent_store_page_id_no_lost_writes(tmp_path: Path):
     assert set(loaded.keys()) == set(rsids)
     for rsid in rsids:
         assert loaded[rsid]["current"] == f"page_{rsid}"
+
+
+@pytest.mark.parametrize("command", ["push", "prune"])
+def test_notion_commands_report_an_unreadable_registry(command, tmp_path, monkeypatch, capsys):
+    """Both commands exit 15 with one error line, and the file keeps its content."""
+    from unittest.mock import MagicMock
+
+    from aa_auto_sdr.cli.commands import notion_prune, push_to_notion
+
+    p = tmp_path / REGISTRY_FILENAME
+    p.write_text("<<<<<<< HEAD")
+    if command == "push":
+        client = MagicMock()
+        monkeypatch.setattr(push_to_notion, "_require_notion_client", lambda: lambda **_: client)
+        monkeypatch.setattr(push_to_notion, "resolve_notion_credentials", lambda: ("token", "parent"))
+        payload = tmp_path / "rs1.json"
+        payload.write_text(json.dumps({"schema": "aa-sdr-snapshot/v4", "rsid": "rs1", "components": {}}))
+        rc = push_to_notion.run_push_to_notion(str(payload), None, False)
+        assert client.mock_calls == []
+    else:
+        rc = notion_prune.run_notion_prune_orphans(str(tmp_path), dry_run=True)
+    assert rc == 15
+    err = capsys.readouterr().err
+    assert err.startswith("error: --")
+    assert REGISTRY_FILENAME in err
+    assert p.read_text() == "<<<<<<< HEAD"

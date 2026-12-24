@@ -228,6 +228,16 @@ def run_one_cycle(*, rsid: str, ctx: WatchContext) -> CycleResult:
         else:
             prev, skipped = ctx.snapshot_store.latest(rsid), []
         current_doc = ctx.fetcher.fetch_snapshot(rsid)
+        if choose is not None and prev is not None:
+            from aa_auto_sdr.snapshot.baseline import impaired_families
+
+            # The newest snapshot may have a degraded family that this capture
+            # fetched without a problem. Choose again, before the save adds
+            # this capture to the history, so changes there are not hidden.
+            impaired = frozenset(getattr(current_doc, "degraded_components", None) or ())
+            if impaired_families(prev) - impaired:
+                choice = choose(rsid, impaired=impaired)
+                prev, skipped = choice.envelope, list(choice.skipped)
         snapshot_path, current_envelope = ctx.snapshot_store.save(rsid, current_doc)
         if prev is None:
             return CycleResult.baseline(
@@ -517,6 +527,10 @@ def run_watch_loop(
     pending_notion: dict[str, Path] = {}
     while not stop.is_set():
         cycle_started = ctx.clock.utcnow()
+        # Optional hook: the real fetcher shares one VRS listing per cycle.
+        begin_cycle = getattr(ctx.fetcher, "begin_cycle", None)
+        if begin_cycle is not None:
+            begin_cycle()
         for rsid in rsids:
             if stop.is_set():
                 break

@@ -111,7 +111,10 @@ def _create_or_update_page(
     known_pages: dict[str, str] | None = None,
 ) -> str:
     # The registry is authoritative; memory preserves a new page only when persistence failed.
-    existing = None if force_new else (lookup_page_id(registry_path, rsid) or (known_pages or {}).get(rsid))
+    # Read it even when a new page is forced: an unreadable registry has to stop
+    # the run before a page exists that could not be recorded.
+    recorded = lookup_page_id(registry_path, rsid)
+    existing = None if force_new else (recorded or (known_pages or {}).get(rsid))
 
     if existing:
         if known_pages is not None:

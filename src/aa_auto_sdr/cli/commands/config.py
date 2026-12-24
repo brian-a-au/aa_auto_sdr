@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import getpass
 import json
 import logging
 import sys
@@ -40,7 +41,10 @@ def profile_add(name: str, *, base: Path | None = None) -> int:
         data: dict[str, str] = {}
         for key, label, prompt in fields:
             try:
-                answer = input(prompt).strip()
+                # The secret is not shown while it is typed. Piped input has
+                # no terminal to hide it on, so it is read like the others.
+                hidden = key == "secret" and sys.stdin is not None and sys.stdin.isatty()
+                answer = (getpass.getpass(prompt) if hidden else input(prompt)).strip()
             except KeyboardInterrupt:
                 # End the prompt line on stdout (where input() wrote it) so the
                 # one stderr line starts on a line of its own.

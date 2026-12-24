@@ -34,7 +34,7 @@ _aa_auto_sdr() {{
     cur="${{COMP_WORDS[COMP_CWORD]}}"
     COMPREPLY=( $(compgen -W "{flags}" -- "$cur") )
 }}
-complete -F _aa_auto_sdr aa_auto_sdr aa-auto-sdr
+complete -F _aa_auto_sdr -o default aa_auto_sdr aa-auto-sdr
 """
 
 

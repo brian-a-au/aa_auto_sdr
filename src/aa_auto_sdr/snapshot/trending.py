@@ -16,7 +16,7 @@ from pathlib import Path
 from typing import Any
 
 from aa_auto_sdr.core.exceptions import SnapshotError, SnapshotResolveError
-from aa_auto_sdr.snapshot.baseline import covers, scope_of, select_covering
+from aa_auto_sdr.snapshot.baseline import covers, impaired_families, scope_of, select_covering
 from aa_auto_sdr.snapshot.comparator import compare
 from aa_auto_sdr.snapshot.models import Comparability, ComponentDiff
 from aa_auto_sdr.snapshot.retention import restore_iso
@@ -220,18 +220,19 @@ def compute_trending(
     matching = [p for p in paths if _path_in_window(p, window)]
 
     series: list[SnapshotPoint] = []
-    # Latest envelope per distinct scope, oldest first. Each point is compared
-    # against the newest earlier snapshot whose scope covers it, so a filtered
-    # snapshot never becomes the baseline of a fuller one. Bounded by the
-    # number of distinct scopes, not the window size.
-    latest_by_scope: dict[tuple[str, ...] | None, dict[str, Any]] = {}
+    # Latest envelope per distinct scope and set of impaired families, oldest
+    # first. Each point is compared against the newest earlier snapshot that
+    # covers it, so a filtered or degraded snapshot never becomes the baseline
+    # of a fuller one. Bounded by the number of distinct keys, not the window size.
+    latest_by_scope: dict[tuple[tuple[str, ...] | None, frozenset[str]], dict[str, Any]] = {}
     last = None
     for p in matching:
         snap = _load_in_window(p)
         delta_by_type: dict[str, LifecycleDelta] | None = None
         settings_changes: int | None = None
         baseline_at: datetime | None = None
-        choice = select_covering(reversed(list(latest_by_scope.values())), scope_of(snap))
+        impaired = impaired_families(snap)
+        choice = select_covering(reversed(list(latest_by_scope.values())), scope_of(snap), target_impaired=impaired)
         if choice.envelope is not None:
             diff = compare(
                 a=choice.envelope,
@@ -245,7 +246,7 @@ def compute_trending(
                 baseline_at = datetime.fromisoformat(choice.envelope["captured_at"])
         series.append(_to_snapshot_point(snap, delta_by_type, settings_changes, baseline_at))
         scope = scope_of(snap)
-        key = tuple(sorted(scope)) if scope is not None else None
+        key = (tuple(sorted(scope)) if scope is not None else None, impaired)
         latest_by_scope.pop(key, None)
         latest_by_scope[key] = snap
         last = snap

@@ -222,3 +222,20 @@ def test_config_status_reports_a_damaged_config_json_without_a_traceback(
     assert "Resolution chain" in out
     # Env vars outrank config.json, so a damaged file only fails resolution when nothing else resolves.
     assert rc == (0 if env_set else 10)
+
+
+def test_profile_add_hides_the_secret_on_a_terminal(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    asked: list[str] = []
+    answers = iter(["O", "C", "openid"])
+
+    def visible(prompt: str = "") -> str:
+        asked.append(prompt)
+        return next(answers)
+
+    monkeypatch.setattr("sys.stdin.isatty", lambda: True, raising=False)
+    monkeypatch.setattr("builtins.input", visible)
+    monkeypatch.setattr("getpass.getpass", lambda *_: "hidden-value")
+    assert cmd.profile_add("prod", base=tmp_path) == 0
+    assert not any("SECRET" in prompt for prompt in asked)
+    saved = json.loads((tmp_path / "orgs" / "prod" / "config.json").read_text())
+    assert saved["secret"] == "hidden-value"

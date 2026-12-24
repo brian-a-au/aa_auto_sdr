@@ -29,7 +29,9 @@ def test_vrs_enumerated_once_per_command_invocation(command, monkeypatch, capsys
     monkeypatch.setattr(
         command.fetch,
         "fetch_report_suite",
-        lambda _, rsid: models.ReportSuite(rsid=rsid, name=rsid, timezone="UTC", currency="USD", parent_rsid=None),
+        lambda _, rsid, **__: models.ReportSuite(
+            rsid=rsid, name=rsid, timezone="UTC", currency="USD", parent_rsid=None
+        ),
     )
     for name in ("fetch_dimensions", "fetch_metrics", "fetch_segments", "fetch_calculated_metrics"):
         monkeypatch.setattr(command.fetch, name, lambda *_: [])

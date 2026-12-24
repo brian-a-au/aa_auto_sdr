@@ -14,6 +14,7 @@ import os
 import threading
 from pathlib import Path
 
+from aa_auto_sdr.core.exceptions import OutputError
 from aa_auto_sdr.core.json_io import write_json
 
 REGISTRY_FILENAME = ".notion_pages.json"
@@ -22,8 +23,6 @@ REGISTRY_FILENAME = ".notion_pages.json"
 # (pipeline/workers.py uses ThreadPoolExecutor). This lock serializes the
 # read-modify-write so concurrent --workers writes cannot lose entries.
 _REGISTRY_LOCK = threading.Lock()
-
-_LOAD_ERRORS: tuple[type[Exception], ...] = (json.JSONDecodeError, OSError, UnicodeDecodeError)
 
 
 def get_registry_path(output_dir: str | Path) -> Path:
@@ -44,15 +43,28 @@ def _normalize_entry(value: object) -> dict:
     return {"current": "", "superseded": []}
 
 
+def _unreadable(path: Path, reason: object) -> OutputError:
+    return OutputError(
+        f"the Notion page registry {path} could not be read: {reason}. It holds the ID of each suite's page. "
+        "Repair the file, or move it away to create new pages."
+    )
+
+
 def load_registry(path: Path) -> dict[str, dict]:
+    """The registry, or an empty one when there is no file or the file is empty.
+
+    A file that cannot be read raises OutputError. It still holds page IDs,
+    e.g. after a merge conflict, and reading it as empty would create a second
+    page for each suite and then replace the file."""
     if not os.path.exists(path):
         return {}
     try:
-        data = json.loads(path.read_text(encoding="utf-8"))
-    except _LOAD_ERRORS:
-        return {}
+        text = path.read_text(encoding="utf-8")
+        data = json.loads(text) if text.strip() else {}
+    except (OSError, ValueError) as exc:  # ValueError: bad JSON or bad UTF-8
+        raise _unreadable(path, exc) from exc
     if not isinstance(data, dict):
-        return {}
+        raise _unreadable(path, "it does not hold a JSON object")
     return {rsid: _normalize_entry(val) for rsid, val in data.items()}
 
 

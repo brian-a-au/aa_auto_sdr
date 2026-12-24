@@ -131,6 +131,18 @@ def _resolve_path(path: Path) -> dict[str, Any]:
     return env
 
 
+def _snapshot_files(rs_dir: Path) -> list[Path]:
+    """The suite's snapshot files, oldest first.
+
+    Files with no valid time in their name are left out, so a hand-made
+    `baseline.json` is never read as the latest snapshot. When the folder
+    holds no other files they are used, in name order."""
+    from aa_auto_sdr.snapshot.retention import has_time_name
+
+    files = sorted(rs_dir.glob("*.json")) if os.path.exists(rs_dir) else []
+    return [path for path in files if has_time_name(path)] or files
+
+
 def _resolve_rsid_at(
     token: str,
     *,
@@ -144,7 +156,7 @@ def _resolve_rsid_at(
     rs_dir = profile_snapshot_dir / rsid
     if not os.path.exists(rs_dir):
         raise SnapshotResolveError(f"no snapshots for {rsid} in profile dir {profile_snapshot_dir}")
-    files = sorted(rs_dir.glob("*.json"))
+    files = _snapshot_files(rs_dir)
     if not files:
         raise SnapshotResolveError(f"no snapshots for {rsid} in {rs_dir}")
     if spec == "latest":
@@ -191,14 +203,15 @@ def resolve_covering_pair(rsid: str, *, snapshot_dir: Path | None) -> CoveringPa
     """Resolve `--compare-with-prev`'s pair: the latest snapshot and its covering baseline.
 
     Unlike the literal `<rsid>@previous` token, earlier snapshots that did not
-    collect every family the latest one collected are skipped (see
-    snapshot/baseline.py) and reported in `skipped`."""
-    from aa_auto_sdr.snapshot.baseline import scope_of, select_covering
+    collect every family the latest one collected are skipped, and so are ones
+    with a degraded fetch where the latest is healthy (see
+    snapshot/baseline.py). They are reported in `skipped`."""
+    from aa_auto_sdr.snapshot.baseline import impaired_families, scope_of, select_covering
 
     if snapshot_dir is None:
         raise SnapshotResolveError(f"'{rsid}' requires --profile or --snapshot-dir (snapshots are profile-scoped)")
     rs_dir = snapshot_dir / rsid
-    files = sorted(rs_dir.glob("*.json")) if os.path.exists(rs_dir) else []
+    files = _snapshot_files(rs_dir)
     if not files:
         raise SnapshotResolveError(f"no snapshots for {rsid} in {rs_dir}")
     if len(files) < 2:
@@ -230,7 +243,7 @@ def resolve_covering_pair(rsid: str, *, snapshot_dir: Path | None) -> CoveringPa
             loaded.append(path)
             yield env
 
-    choice = select_covering(_candidates(), scope_of(target))
+    choice = select_covering(_candidates(), scope_of(target), target_impaired=impaired_families(target))
     if choice.envelope is None:
         raise SnapshotResolveError(
             f"no earlier snapshot for {rsid} covers the latest snapshot's scope "

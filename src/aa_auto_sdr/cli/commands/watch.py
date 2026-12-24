@@ -19,6 +19,7 @@ import signal
 import stat
 import sys
 import time
+from collections.abc import Collection
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from pathlib import Path
@@ -62,6 +63,13 @@ class _BuildSdrFetcher:
 
     client: Any  # AaClient — typed Any to avoid an import at module load
     tool_version: str
+    vrs_source: Any = None  # VrsSource for the current cycle
+
+    def begin_cycle(self) -> None:
+        """Start a new organization-wide VRS listing, shared by this cycle's suites."""
+        from aa_auto_sdr.api.vrs_source import VrsSource
+
+        self.vrs_source = VrsSource(self.client)
 
     def fetch_snapshot(self, rsid: str) -> Any:
         from aa_auto_sdr.sdr.builder import build_sdr
@@ -71,6 +79,7 @@ class _BuildSdrFetcher:
             rsid=rsid,
             captured_at=datetime.now(UTC),
             tool_version=self.tool_version,
+            vrs_source=self.vrs_source,
         )
 
 
@@ -82,19 +91,22 @@ class _SnapshotStoreAdapter:
         """The baseline envelope for the next comparison (see `baseline`)."""
         return self.baseline(rsid).envelope
 
-    def baseline(self, rsid: str):
+    def baseline(self, rsid: str, *, impaired: Collection[str] | None = None):
         """Newest usable snapshot whose scope covers a full capture.
 
         Watch always captures every family, so filtered snapshots (for
         example a `--metrics-only --snapshot` run sharing this store) are
         skipped and reported in `skipped`; snapshots without scope count as
-        full captures."""
+        full captures. `impaired` names the families whose fetch was degraded
+        in the current capture; when given, snapshots that are degraded in any
+        other family are looked past too."""
         from aa_auto_sdr.snapshot.baseline import select_covering
 
-        return select_covering(self._usable_history(rsid), None)
+        return select_covering(self._usable_history(rsid), None, target_impaired=impaired)
 
     def _usable_history(self, rsid: str):
         from aa_auto_sdr.core.exceptions import SnapshotCorruptError, SnapshotSchemaError
+        from aa_auto_sdr.snapshot.retention import history_order
         from aa_auto_sdr.snapshot.store import load_snapshot
 
         # Unlike Path.glob, scandir preserves directory access failures. Only
@@ -116,7 +128,7 @@ class _SnapshotStoreAdapter:
                 break
             return
         with entries:
-            paths = sorted(Path(entry.path) for entry in entries if Path(entry.name).match("*.json"))
+            paths = history_order(Path(entry.path) for entry in entries if Path(entry.name).match("*.json"))
 
         for path in reversed(paths):
             try:

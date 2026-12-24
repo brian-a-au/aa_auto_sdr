@@ -119,8 +119,8 @@ Snapshots are first-class, not an afterthought:
 
 ```bash
 uv sync                                  # Install
-uv run pytest tests/                     # Test
-uv run pytest tests/ -x -q               # Fast-fail
+uv run pytest tests/ -n auto             # Test, in parallel as CI does
+uv run pytest tests/ -x -q -n auto       # Fast-fail
 uv run ruff check src/ tests/            # Lint
 uv run ruff format src/ tests/           # Format
 uv run aa_auto_sdr <RSID>                # Generate SDR for one report suite

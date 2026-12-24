@@ -7,8 +7,10 @@ Archives Notion pages tombstoned by --notion-force-new. Preview by default;
 from __future__ import annotations
 
 import logging
+import sys
 from pathlib import Path
 
+from aa_auto_sdr.core.exceptions import OutputError
 from aa_auto_sdr.core.exit_codes import ExitCode
 from aa_auto_sdr.output.notion_client_guard import _require_notion_client, resolve_notion_token
 from aa_auto_sdr.output.notion_prune import archive_orphans, collect_orphans
@@ -34,7 +36,11 @@ def _is_notion_not_found(exc: BaseException) -> bool:
 
 def run_notion_prune_orphans(output_dir: str | None, dry_run: bool) -> int:
     registry_path = get_registry_path(output_dir) if output_dir else get_registry_path(Path.cwd())
-    orphans = collect_orphans(load_registry(registry_path))
+    try:
+        orphans = collect_orphans(load_registry(registry_path))
+    except OutputError as exc:
+        print(f"error: --notion-prune-orphans: {exc}", file=sys.stderr)
+        return int(ExitCode.OUTPUT)
 
     if not orphans:
         print("No orphaned Notion pages found.")

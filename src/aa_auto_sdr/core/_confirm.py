@@ -15,5 +15,9 @@ def confirm(message: str, *, assume_yes: bool = False) -> bool:
         return True
     if not sys.stdin.isatty():
         return False
-    response = input(f"{message} [y/N] ").strip().lower()
+    try:
+        response = input(f"{message} [y/N] ").strip().lower()
+    except EOFError:  # Ctrl+D at the prompt
+        sys.stdout.write("\n")
+        return False
     return response in ("y", "yes")

@@ -1093,6 +1093,11 @@ def _dispatch(ns: argparse.Namespace, parser: argparse.ArgumentParser, argv: lis
         getattr(ns, "list_calculated_metrics", None),
         getattr(ns, "list_classification_datasets", None),
         getattr(ns, "diff", None),
+        getattr(ns, "compare_with_prev", False),
+        getattr(ns, "trending_window", None),
+        getattr(ns, "interactive", False),
+        getattr(ns, "list_snapshots", False),
+        getattr(ns, "prune_snapshots", False),
     )
     _quality_flags_set = bool(
         getattr(ns, "fail_on_quality", None)
@@ -1102,7 +1107,7 @@ def _dispatch(ns: argparse.Namespace, parser: argparse.ArgumentParser, argv: lis
     if any(_non_sdr_actions) and _quality_flags_set:
         print(
             "error: --quality-report / --quality-policy / --fail-on-quality require "
-            "single-RSID or --batch SDR generation; not valid with list/inspect/diff actions.",
+            "single-RSID or --batch SDR generation; not valid with list/inspect/diff/trending/snapshot actions.",
             file=sys.stderr,
             flush=True,
         )
@@ -1178,12 +1183,18 @@ def _dispatch(ns: argparse.Namespace, parser: argparse.ArgumentParser, argv: lis
             a_label = ns.diff_labels[0].split("=", 1)[-1]
             b_label = ns.diff_labels[1].split("=", 1)[-1]
             labels = (a_label, b_label)
+        resolved_output = resolve_agent_output_path(
+            ns,
+            argv=argv,
+            output_format=(ns.format or "console"),
+            stdout_formats=DIFF_STDOUT_FORMATS,
+        )
         return compare_cmd.run(
             rsids=rsids,
             profile=ns.profile,
             snapshot_dir=resolve_snapshot_dir(ns),
             format_name=ns.format,
-            output=ns.output,
+            output=resolved_output,
             side_by_side=ns.side_by_side,
             summary=ns.summary,
             ignore_fields=ignore,

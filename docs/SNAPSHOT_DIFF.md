@@ -118,7 +118,7 @@ Each token is one of five forms:
 |----|----|----|
 | Filesystem path | `./snap-a.json` or `/abs/path.json` | Read JSON, validate schema, return envelope. |
 | `<rsid>@<timestamp>` | `demo.prod@2026-04-26T17-29-01+00-00` | Exact match in the active snapshot dir. |
-| `<rsid>@latest` | `demo.prod@latest` | Most-recent file in the active snapshot dir. |
+| `<rsid>@latest` | `demo.prod@latest` | Most-recent file in the active snapshot dir. A file with no valid time in its name, e.g., `baseline.json`, is not counted when the folder holds dated files. |
 | `<rsid>@previous` | `demo.prod@previous` | Second-most-recent file (errors if only one exists). |
 | `git:<ref>:<path>` | `git:HEAD~1:snapshots/demo.prod.json` | `git show <ref>:<path>` from cwd. |
 
@@ -212,8 +212,10 @@ A side with unknown scope that has rows counts as collected, since the rows show
 
 **Filtered snapshots in a history.** Automatic baselines skip snapshots that left out families the current capture collected. Watch, `--compare-with-prev`, and each `--trending-window` point compare against the newest earlier snapshot whose scope covers the current one: it collected every family the current capture collected, and a snapshot without scope counts as a full capture. So a `--metrics-only --snapshot` run between two full captures never hides changes to dimensions, segments, or the other families. A metrics-only capture compares against the last capture that included metrics.
 
+**Degraded snapshots in a history.** The same baselines look past a snapshot whose fetch of a family was degraded or partial, when the current capture fetched that family without a problem. Otherwise a change made around the failed fetch would never be reported. The older baseline is used for every family, so `--watch` can report a change a second time in the first healthy cycle after a degraded one. When no healthy earlier snapshot exists, the newest covering one is used.
+
 - Diff JSON (from `--compare-with-prev`) carries `baseline_skipped`, the `captured_at` values of the newer snapshots that were passed over; `a_captured_at` names the baseline used (`b_captured_at` with `--reverse-diff`). Older snapshots that cannot be read are passed over with a `baseline_candidate_skipped` warning; only the latest snapshot must load.
-- Watch `change` events carry `baseline: {captured_at, skipped}`. Watch always captures every family, so its baseline is the newest full capture; with only filtered history, the next cycle is a new `baseline` event that carries `baseline: {captured_at: null, skipped}`.
+- Watch `change` events carry `baseline: {captured_at, skipped}`. Watch always captures every family, so its baseline is the newest full capture that was not degraded where the current one is healthy; with only filtered history, the next cycle is a new `baseline` event that carries `baseline: {captured_at: null, skipped}`.
 - Trending series points carry `baseline_captured_at` (the snapshot each point was compared against) and `collected_components`. A point with no covering earlier snapshot has no deltas. Drift counts each change once: a point is left out of drift (but keeps its deltas) when a later point has the same or an earlier baseline and covers its scope, and only counted points enter `n_pairs` for volatility.
 - `--keep-last` / `--keep-since` pruning never deletes the newest full capture, so a covering baseline survives retention.
 - Explicit `--diff` tokens stay literal: `<RSID>@previous` is always the second-newest file, and paths or `<RSID>@<timestamp>` are used as given. If such a pair covers different scopes, the comparison logs a `diff_scope_mismatch` warning.
@@ -470,7 +472,7 @@ aa_auto_sdr --diff RS1@previous RS1@latest --profile prod --format pr-comment | 
 aa_auto_sdr --compare-with-prev <RSID> --profile prod
 ```
 
-`--compare-with-prev` diffs the latest snapshot against a baseline, much like `--diff <RSID>@previous <RSID>@latest --profile <name>`. The baseline is the newest earlier snapshot whose scope covers the latest one, so it is not always `@previous`: a filtered snapshot in between is skipped (see [Comparability](#comparability-capture-scope-and-fetch-quality)). It's the typical "what changed since last capture" form, so prefer it to the long form unless you need a non-default base.
+`--compare-with-prev` diffs the latest snapshot against a baseline, much like `--diff <RSID>@previous <RSID>@latest --profile <name>`. The baseline is the newest earlier snapshot whose scope covers the latest one, so it is not always `@previous`: a filtered snapshot in between is skipped, and so is one with a degraded fetch where the latest is healthy (see [Comparability](#comparability-capture-scope-and-fetch-quality)). It's the typical "what changed since last capture" form, so prefer it to the long form unless you need a non-default base.
 
 ### Multiple previous comparisons
 

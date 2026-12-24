@@ -231,13 +231,20 @@ class JSONFormatter(logging.Formatter):
 def infer_run_mode(ns: argparse.Namespace) -> str:
     """Map a parsed argparse Namespace to a run-mode string.
 
-    Returns one of: 'diff', 'batch', 'discovery', 'inspect', 'snapshot',
+    Returns one of: 'diff', 'watch', 'trending', 'compare', 'batch', 'discovery', 'inspect', 'snapshot',
     'profile', 'config', 'stats', 'interactive', 'render', 'single', 'other'.
     """
     if getattr(ns, "render_from", None):
         return "render"
     if getattr(ns, "diff", None):
         return "diff"
+    # These take their suites as positionals, so they come before batch and single.
+    if getattr(ns, "watch", False):
+        return "watch"
+    if getattr(ns, "trending_window", None):
+        return "trending"
+    if getattr(ns, "compare_with_prev", False):
+        return "compare"
     if getattr(ns, "batch", None) or len(getattr(ns, "rsids", []) or []) > 1:
         return "batch"
     if getattr(ns, "list_reportsuites", False) or getattr(ns, "list_virtual_reportsuites", False):
