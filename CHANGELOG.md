@@ -12,6 +12,8 @@ All notable changes to this project will be documented in this file. Format foll
 - **`--git-push` works after `git remote add origin <url>`.** The first push failed because the branch had no upstream. It now sets one.
 - **A hand-made file such as `baseline.json` is no longer read as the latest snapshot.** This applies to `@latest`, `@previous`, `--compare-with-prev` and `--watch`. A file whose name holds an impossible date no longer stops `--trending-window` or `--keep-since`.
 - **Quality flags are rejected where no audit runs.** `--quality-report`, `--quality-policy` and `--fail-on-quality` were ignored with `--compare-with-prev`, `--trending-window`, `--interactive`, `--list-snapshots` and `--prune-snapshots`, so a gate looked like it passed. These combinations now exit 2.
+- **`--watch-threshold` above 1 reports slow drift.** Each cycle was compared only with the one before it, so small changes that never reached the threshold in one cycle were never reported. Watch now keeps the same baseline until the changes add up to the threshold. `baseline.captured_at` in the event names the snapshot used. The thresholds 0 and 1 work as before.
+- **`scopes` can be a JSON list** in `config.json`, a profile and a `--config` file, as in `cja_auto_sdr`. Before, the list was sent to Adobe as text that it rejects.
 - `--profile-add` does not show the secret while it is typed on a terminal.
 - `--compare-with-prev --agent-mode` works with `--format console`, as `--diff` does.
 - `--stats` and `--inventory-summary` print an error and exit 13 when a suite cannot be found while they count. Before, they stopped with a traceback.
@@ -23,6 +25,7 @@ All notable changes to this project will be documented in this file. Format foll
 ### Changed
 
 - **Fewer API calls.** `--watch` loads the virtual report suite list once per cycle, and not once per suite. One name that matches several suites loads it once. `--stats` and `--inventory-summary` make one report suite call in total, and not one more per suite.
+- **JSON and Ossie reports follow your umask, as the other formats do.** They were written with mode 0600, so another user or a build step could not read them, and a rewrite reset the mode. This also applies to list output files and `.notion_pages.json`. Snapshots and profiles are still written with mode 0600.
 - The help and docs for `--enable-cache` say that the cache normally gets no hits within a run.
 
 ## [1.28.0] — 2026-12-22

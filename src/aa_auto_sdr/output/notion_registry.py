@@ -74,7 +74,7 @@ def save_registry(path: Path, registry: dict[str, dict]) -> None:
         rsid: {"current": entry.get("current", ""), "superseded": sorted(entry.get("superseded", []))}
         for rsid, entry in registry.items()
     }
-    write_json(path, normalized)
+    write_json(path, normalized, private=False)
 
 
 def lookup_page_id(registry_path: Path, rsid: str) -> str | None:

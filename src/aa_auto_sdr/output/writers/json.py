@@ -29,7 +29,7 @@ class JsonWriter:
         # appendix; the retained payload stays plain so snapshots never do.
         from aa_auto_sdr.sdr.definitions import enrich_payload
 
-        write_json(target, enrich_payload(doc, payload))
+        write_json(target, enrich_payload(doc, payload), private=False)
         duration_ms = int((time.monotonic() - started) * 1000)
         logger.info(
             "output_write format=json output_path=%s count=1 duration_ms=%s",

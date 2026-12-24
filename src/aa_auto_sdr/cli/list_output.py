@@ -13,12 +13,11 @@ from __future__ import annotations
 import csv as _csv
 import io
 import json
-import os
 import sys
-import tempfile
 from pathlib import Path
 from typing import Any
 
+from aa_auto_sdr.core.atomic_io import atomic_write_text
 from aa_auto_sdr.core.exit_codes import ExitCode
 from aa_auto_sdr.output._helpers import neutralize_formula, stringify_cell
 
@@ -216,18 +215,6 @@ def _write_or_report(path: Path, content: str, *, encoding: str) -> bool:
 
 
 def _atomic_write_text(path: Path, content: str, *, encoding: str) -> None:
-    """Atomic file write via tempfile + os.replace."""
+    """Atomic file write that creates missing parent folders."""
     path.parent.mkdir(parents=True, exist_ok=True)
-    fd, tmp_str = tempfile.mkstemp(
-        prefix=f".{path.name}.",
-        suffix=".tmp",
-        dir=str(path.parent),
-    )
-    tmp = Path(tmp_str)
-    try:
-        with os.fdopen(fd, "w", encoding=encoding, newline="") as fh:
-            fh.write(content)
-        os.replace(tmp, path)
-    except BaseException:
-        tmp.unlink(missing_ok=True)
-        raise
+    atomic_write_text(path, content, encoding=encoding, newline="")

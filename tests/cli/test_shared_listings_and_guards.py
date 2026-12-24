@@ -200,3 +200,88 @@ def test_config_exit_code_text_does_not_name_a_working_command() -> None:
     from aa_auto_sdr.core.exit_codes import EXPLANATIONS
 
     assert "`--auto-snapshot` used without `--profile`" not in EXPLANATIONS[ExitCode.CONFIG]
+
+
+# --- watch: changes that stay below the threshold add up ------------------
+
+
+class _GrowingHandle(FakeHandle):
+    """Metric IDs per cycle. None means the fetch fails in that cycle."""
+
+    def __init__(self, cycles: list[list[str] | None]) -> None:
+        super().__init__({"a": "Shop A"})
+        self.cycles = iter(cycles)
+
+    def getMetrics(self, rsid: str, **_: Any) -> list[dict]:
+        ids = next(self.cycles)
+        if ids is None:
+            raise ValueError("fetch failed")
+        return [{"id": f"metrics/{i}", "name": i} for i in ids]
+
+
+def _watch(handle: FakeHandle, store: Path, *, threshold: int, cycles: int) -> list[tuple[int, str, int]]:
+    """Run watch and return (cycle, event, added + removed) for each event."""
+    from aa_auto_sdr.cli.commands.watch import _BuildSdrFetcher, _SnapshotStoreAdapter
+    from aa_auto_sdr.pipeline.watch import StopToken, WatchContext, run_watch_loop
+
+    events: list[dict] = []
+    ctx = WatchContext(
+        fetcher=_BuildSdrFetcher(client=_client(handle), tool_version="0"),
+        snapshot_store=_SnapshotStoreAdapter(store),
+        clock=SimpleNamespace(utcnow=lambda: datetime.now(UTC)),
+        sleeper=SimpleNamespace(sleep=lambda _: None),
+        emitter=SimpleNamespace(emit=events.append),
+    )
+    run_watch_loop(
+        ctx=ctx, rsids=["a"], interval=timedelta(0), threshold=threshold, stop=StopToken(), max_cycles=cycles
+    )
+    return [
+        (e["cycle"], e["event"], e.get("summary", {}).get("added", 0) + e.get("summary", {}).get("removed", 0))
+        for e in events
+    ]
+
+
+def test_watch_reports_small_changes_once_they_add_up_to_the_threshold(tmp_path: Path) -> None:
+    cycles = [["m"], ["m", "1"], ["m", "1", "2"], ["m", "1", "2", "3"], ["m", "1", "2", "3", "4"]]
+    # One change a cycle: reported at the third, then counting starts again.
+    events = _watch(_GrowingHandle(cycles), tmp_path, threshold=3, cycles=5)
+    assert events == [(0, "baseline", 0), (3, "change", 3)]
+
+
+def test_watch_does_not_count_a_change_that_was_undone(tmp_path: Path) -> None:
+    cycles = [["m"], ["m", "1"], ["m"], ["m", "2"], ["m"]]
+    assert _watch(_GrowingHandle(cycles), tmp_path, threshold=2, cycles=5) == [(0, "baseline", 0)]
+
+
+def test_watch_keeps_counting_after_a_failed_cycle(tmp_path: Path) -> None:
+    cycles = [["m"], ["m", "1"], None, ["m", "1", "2"]]
+    events = _watch(_GrowingHandle(cycles), tmp_path, threshold=2, cycles=4)
+    assert events == [(0, "baseline", 0), (2, "error", 0), (3, "change", 2)]
+
+
+def test_watch_keeps_counting_when_the_held_snapshot_was_deleted(tmp_path: Path) -> None:
+    """The next older snapshot is used, so no change is lost."""
+    from aa_auto_sdr.cli.commands.watch import _SnapshotStoreAdapter
+
+    _watch(_GrowingHandle([["m"], ["m", "1"], ["m", "1", "2"]]), tmp_path, threshold=1, cycles=3)
+    first, held, _newest = sorted((tmp_path / "a").iterdir())
+    held_at = json.loads(held.read_text())["captured_at"]
+    held.unlink()
+    choice = _SnapshotStoreAdapter(tmp_path).baseline("a", until=held_at)
+    assert choice.envelope["captured_at"] == json.loads(first.read_text())["captured_at"]
+
+
+def test_watch_goes_on_from_the_newest_snapshot_when_older_ones_were_pruned(tmp_path: Path) -> None:
+    """Another command may prune the store while watch runs. That is not a new baseline."""
+
+    class Pruning(_GrowingHandle):
+        def getSegments(self, *_: Any, **__: Any) -> list[dict]:
+            # Runs in every fetch, before the save: keep only the newest file.
+            for old in sorted((tmp_path / "a").glob("*.json"))[:-1]:
+                old.unlink()
+            return []
+
+    cycles = [["m"], ["m", "1"], ["m", "1", "2"], ["m", "1", "2", "3"], ["m", "1", "2", "3", "4"]]
+    # Cycle 2 is still below 3, and its baseline is gone when cycle 3 looks for it.
+    events = _watch(Pruning(cycles), tmp_path, threshold=3, cycles=5)
+    assert [event for _cycle, event, _count in events] == ["baseline"]
