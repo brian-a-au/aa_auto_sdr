@@ -473,7 +473,7 @@ aa_auto_sdr/
 │       │   ├── parser.py
 │       │   ├── main.py
 │       │   ├── list_output.py # table/json/csv rendering for list/inspect
-│       │   └── commands/      # one module per command
+│       │   └── commands/      # one module per command; _generation.py is shared by generate and batch
 │       ├── core/              # cross-cutting utilities
 │       │   ├── version.py     # canonical __version__
 │       │   ├── exceptions.py  # typed exception hierarchy

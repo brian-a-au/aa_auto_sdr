@@ -732,7 +732,7 @@ _SECRET_TEXT = "client_secret=SUPERSECRET123"
 def test_generate_file_path_auth_error_is_redacted(monkeypatch: pytest.MonkeyPatch, tmp_path: Path, capsys) -> None:
     from aa_auto_sdr.core.exceptions import AuthError
 
-    monkeypatch.setattr(cmd.credentials, "resolve", lambda **_k: object())
+    monkeypatch.setattr("aa_auto_sdr.core.credentials.resolve", lambda **_k: object())
 
     def boom(*_a, **_k):
         raise AuthError(f"token request failed: {_SECRET_TEXT}")

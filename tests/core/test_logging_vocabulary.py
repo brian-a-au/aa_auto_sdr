@@ -182,6 +182,7 @@ INSTRUMENTED_MODULES = [
     Path("src/aa_auto_sdr/api/fetch.py"),
     Path("src/aa_auto_sdr/cli/main.py"),
     Path("src/aa_auto_sdr/cli/commands/generate.py"),
+    Path("src/aa_auto_sdr/cli/commands/_generation.py"),
     Path("src/aa_auto_sdr/cli/commands/batch.py"),
     Path("src/aa_auto_sdr/cli/commands/diff.py"),
     Path("src/aa_auto_sdr/cli/commands/discovery.py"),

@@ -19,7 +19,7 @@ def test_resolution_preload_paths(command, identifiers, preload_fails, monkeypat
         {"rsid": "two", "name": "Shared"},
         {"rsid": "other", "name": "Other"},
     ]
-    monkeypatch.setattr(command.credentials, "resolve", lambda **_kwargs: object())
+    monkeypatch.setattr("aa_auto_sdr.core.credentials.resolve", lambda **_kwargs: object())
     client = MagicMock(retry_policy=RetryPolicy())
     client.handle.getReportSuites.return_value = rows
     monkeypatch.setattr(command.AaClient, "from_credentials", lambda *_args, **_kwargs: client)
