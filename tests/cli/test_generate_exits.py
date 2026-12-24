@@ -1,6 +1,6 @@
-"""What `generate` leaves behind on each exit after the report suite is resolved.
+"""What `generate` prints, writes and passes on, for each way that a run can end.
 
-Every such exit writes the run summary, then prints the timings, then returns.
+Every exit after the report suite is resolved writes the run summary, then prints the timings, then returns.
 A failed suite has one row in the summary with its error."""
 
 from __future__ import annotations
@@ -24,6 +24,9 @@ from aa_auto_sdr.core.exceptions import (
     ReportSuiteNotFoundError,
 )
 from aa_auto_sdr.core.exit_codes import ExitCode
+from aa_auto_sdr.core.version import __version__
+from aa_auto_sdr.sdr.builder import ComponentFilter
+from aa_auto_sdr.sdr.quality import QualityRules, SeverityLevel
 
 FIXTURE = Path(__file__).parent.parent / "fixtures" / "sample_rs.json"
 TIMINGS_HEADER = "Timings:\n"
@@ -286,7 +289,9 @@ def test_quality_report_with_stdout_output_is_rejected_before_sign_in(tmp_path: 
     assert rc == ExitCode.OUTPUT.value
     captured = capsys.readouterr()
     assert captured.out == ""
-    assert "--quality-report cannot be combined with --output -" in json.loads(captured.err)["error"]["message"]
+    error = json.loads(captured.err)["error"]
+    assert error["code"] == ExitCode.OUTPUT.value
+    assert "--quality-report cannot be combined with --output -" in error["message"]
 
 
 def test_dry_run_writes_the_summary_and_prints_timings(tmp_path: Path, capsys) -> None:
@@ -298,3 +303,162 @@ def test_dry_run_writes_the_summary_and_prints_timings(tmp_path: Path, capsys) -
     ]
     assert capsys.readouterr().err.startswith(TIMINGS_HEADER)
     assert sorted(p.name for p in tmp_path.iterdir()) == ["summary.json"]
+
+
+# --- options and messages ---------------------------------------------------
+
+
+def test_every_option_reaches_the_file_run(tmp_path: Path, monkeypatch) -> None:
+    from aa_auto_sdr.pipeline import single
+    from aa_auto_sdr.pipeline.models import RunResult
+
+    seen: dict = {}
+
+    def record(**kwargs):
+        seen.update(kwargs)
+        return RunResult(rsid="demo.prod", success=True)
+
+    monkeypatch.setattr(single, "run_single", record)
+    forwarded = {
+        "audit_naming": True,
+        "flag_stale": True,
+        "quality_report": "csv",
+        "quality_rules": object(),
+        "git_commit": True,
+        "git_push": True,
+        "git_message": "message",
+        "template_path": tmp_path / "template.xlsx",
+        "template_organization": "Org",
+        "snapshot_dir": tmp_path / "snaps",
+        "notion_force_new": True,
+        "notion_registry_database": "db",
+        "no_notion_registry": True,
+        "notion_company": "Company",
+    }
+    retry_policy = object()
+    rc, _ = _run(
+        tmp_path, pipe=False, fail_on_quality="HIGH", metrics_only=True, retry_policy=retry_policy, **forwarded
+    )
+
+    assert rc == ExitCode.OK.value
+    assert cmd.AaClient.from_credentials.call_args.kwargs == {"retry_policy": retry_policy}
+    assert {name: seen[name] for name in forwarded} == forwarded
+    assert seen["fail_on_quality"] is SeverityLevel.HIGH
+    assert seen["component_filter"] == ComponentFilter.from_args(metrics_only=True, dimensions_only=False)
+    assert seen["tool_version"] == __version__
+    assert seen["output_dir"] == tmp_path / "out"
+    assert seen["formats"] == ["json"]
+
+
+def test_every_option_reaches_the_stdout_build(tmp_path: Path, monkeypatch) -> None:
+    from aa_auto_sdr.snapshot import store
+
+    real_build = cmd.build_sdr
+    real_save = store.save_snapshot
+    seen: dict = {}
+    payloads: list = []
+
+    def build(client, rsid, **kwargs):
+        seen.update(kwargs)
+        return real_build(client, rsid, **kwargs)
+
+    def save(doc, **kwargs):
+        payloads.append(kwargs["payload"])
+        return real_save(doc, **kwargs)
+
+    monkeypatch.setattr(cmd, "build_sdr", build)
+    monkeypatch.setattr(store, "save_snapshot", save)
+    rules = QualityRules()
+    rc, _ = _run(
+        tmp_path,
+        pipe=True,
+        snapshot=True,
+        audit_naming=True,
+        flag_stale=True,
+        fail_on_quality="CRITICAL",
+        quality_rules=rules,
+        metrics_only=True,
+    )
+
+    assert rc in (ExitCode.OK.value, ExitCode.QUALITY.value)
+    assert (seen["audit_naming"], seen["flag_stale"]) == (True, True)
+    assert seen["fail_on_quality"] is SeverityLevel.CRITICAL
+    assert seen["quality_rules"] is rules
+    assert seen["component_filter"] == ComponentFilter.from_args(metrics_only=True, dimensions_only=False)
+    assert seen["tool_version"] == __version__
+    # The document is serialized once, and the snapshot reuses it.
+    assert [payload["report_suite"]["rsid"] for payload in payloads] == ["demo.prod"]
+
+
+@pytest.mark.parametrize("pipe", [False, True], ids=["files", "stdout"])
+@pytest.mark.parametrize(
+    ("options", "message", "code"),
+    [
+        (
+            {"metrics_only": True, "dimensions_only": True},
+            "error: --metrics-only and --dimensions-only are mutually exclusive",
+            ExitCode.USAGE,
+        ),
+        ({"format_name": "bogus"}, "bogus", ExitCode.OUTPUT),
+        ({"writer": None}, "error: format 'json' is not available in this build", ExitCode.OUTPUT),
+    ],
+    ids=["component-filters", "unknown-format", "no-writer"],
+)
+def test_rejected_option_names_the_problem(options, message, code, pipe, tmp_path: Path, monkeypatch, capsys) -> None:
+    if "writer" in options:
+        options = {}
+        monkeypatch.setattr(cmd.registry, "get_writer", MagicMock(side_effect=KeyError("json")))
+    rc = cmd.run(
+        **{"rsid": "demo.prod", "format_name": "json", "profile": None, **options},
+        output_dir=Path("-") if pipe else tmp_path,
+    )
+    assert rc == code.value
+    captured = capsys.readouterr()
+    assert captured.out == ""
+    if pipe:
+        error = json.loads(captured.err)["error"]
+        assert error["code"] == code.value
+        assert message in error["message"]
+    else:
+        assert captured.err.startswith("error: ")
+        assert message in captured.err
+
+
+def test_format_that_cannot_go_to_stdout_is_named(capsys) -> None:
+    rc = cmd.run(rsid="demo.prod", output_dir=Path("-"), format_name="csv", profile=None)
+    assert rc == ExitCode.OUTPUT.value
+    captured = capsys.readouterr()
+    assert captured.out == ""
+    error = json.loads(captured.err)["error"]
+    assert error["code"] == ExitCode.OUTPUT.value
+    assert "format 'csv' cannot be piped to stdout" in error["message"]
+
+
+def test_stdout_messages_around_a_file_run(tmp_path: Path, capsys) -> None:
+    out = tmp_path / "out"
+    assert cmd.run(rsid="demo.prod", output_dir=out, format_name="json", profile=None) == ExitCode.OK.value
+    assert capsys.readouterr().out == f"wrote: {out / 'demo.prod.json'}\n"
+
+    rc = cmd.run(rsid="demo.prod", output_dir=out, format_name="json", profile=None, dry_run=True)
+    assert rc == ExitCode.OK.value
+    assert capsys.readouterr().out == (
+        f"DRY RUN — would generate:\n  {out / 'demo.prod.json'}\n(no files were written; remove --dry-run to execute)\n"
+    )
+
+
+def test_dry_run_exits_15_when_the_summary_cannot_be_written(tmp_path: Path) -> None:
+    rc = cmd.run(
+        rsid="demo.prod",
+        output_dir=tmp_path / "out",
+        format_name="json",
+        profile=None,
+        dry_run=True,
+        run_summary_json=str(tmp_path),  # a folder, not a file
+    )
+    assert rc == ExitCode.OUTPUT.value
+
+
+def test_timings_of_an_earlier_run_are_not_reported_again(tmp_path: Path) -> None:
+    _run(tmp_path, pipe=False)
+    _, summary = _run(tmp_path, pipe=False)
+    assert [label for label, _ in summary["timings"]].count("auth") == 1
