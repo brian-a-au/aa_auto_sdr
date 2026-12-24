@@ -115,12 +115,19 @@ def _text(value: Any) -> str:
     return "" if value is None else str(value).strip()
 
 
+def _scopes_text(value: Any) -> str:
+    """The scopes as one comma-separated text. A JSON list is joined in the order given."""
+    if isinstance(value, list):
+        return ",".join(text for item in value if (text := _text(item)))
+    return _text(value)
+
+
 def _from_dict(d: dict, source: str) -> Credentials:
     return Credentials(
         org_id=_text(d.get("org_id")),
         client_id=_text(d.get("client_id")),
         secret=_text(d.get("secret")),
-        scopes=_text(d.get("scopes")),
+        scopes=_scopes_text(d.get("scopes")),
         source=source,
     )
 

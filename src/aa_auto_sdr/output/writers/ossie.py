@@ -12,7 +12,7 @@ import time
 from pathlib import Path
 from typing import Any
 
-from aa_auto_sdr.core.json_io import write_text_atomic
+from aa_auto_sdr.core.atomic_io import atomic_write_text
 from aa_auto_sdr.output.registry import register_writer
 from aa_auto_sdr.sdr.document import SdrDocument
 from aa_auto_sdr.sdr.ossie import build_ossie
@@ -49,8 +49,10 @@ class OssieWriter:
         model, report = build_ossie(doc)
         model_text = serialize(model)
         report_text = serialize(report)
-        write_text_atomic(model_path, model_text)
-        write_text_atomic(report_path, report_text)
+        # newline="": the same bytes on every platform.
+        model_path.parent.mkdir(parents=True, exist_ok=True)
+        atomic_write_text(model_path, model_text, encoding="utf-8", newline="")
+        atomic_write_text(report_path, report_text, encoding="utf-8", newline="")
 
         duration_ms = int((time.monotonic() - started) * 1000)
         logger.info(

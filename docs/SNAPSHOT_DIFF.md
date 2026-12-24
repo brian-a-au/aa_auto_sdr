@@ -566,6 +566,8 @@ to Notion; the first baseline still publishes when configured.
 
 - `--interval Nh|Nd|Nw` — required with `--watch`.
 - `--watch-threshold N` — minimum changes to emit (default 1; `0` = heartbeat, emits every cycle).
+
+  With N above 1, a cycle whose changes are below N emits nothing, and watch keeps the same baseline. The next cycle is compared against that baseline too, so small changes are reported once they add up to N. A change that is undone in the meantime is not counted. After an event, counting starts again from the snapshot of that event. `baseline.captured_at` in the event names the snapshot used. The kept baseline is not stored on disk: after a restart, watch compares against the newest snapshot.
 - SIGINT / SIGTERM exit cleanly with code 0.
 - `--watch` accepts only `--format json` or `--format notion`. Any other format value exits 2.
 - `--quality-policy` and `--fail-on-quality` are rejected with `--watch` (exit 2).

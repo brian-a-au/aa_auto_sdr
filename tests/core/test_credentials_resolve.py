@@ -277,3 +277,19 @@ def test_resolution_chain_matches_resolve_when_an_env_var_is_blank(
     chain = credentials.resolution_chain(profiles_base=tmp_path, working_dir=tmp_path)
     assert [e.source for e in chain if e.matched] == []
     assert [(e.source, e.missing) for e in chain if e.missing] == [("env vars", ("secret",))]
+
+
+def test_scopes_given_as_a_json_list_are_joined_in_order(tmp_path) -> None:
+    """The Developer Console and cja_auto_sdr both use a list. No scope is added, dropped or moved."""
+    import json
+
+    from aa_auto_sdr.core.credentials import _read_json_source
+
+    path = tmp_path / "config.json"
+    fields = {"org_id": "O", "client_id": "C", "secret": "S"}
+    path.write_text(json.dumps({**fields, "scopes": ["openid", " AdobeID ", "read_organizations"]}))
+    creds, _sandbox = _read_json_source(path, "config.json", "config.json")
+    assert creds.scopes == "openid,AdobeID,read_organizations"
+    path.write_text(json.dumps({**fields, "scopes": []}))
+    creds, _sandbox = _read_json_source(path, "config.json", "config.json")
+    assert creds.scopes == ""

@@ -390,7 +390,9 @@ runs until SIGINT / SIGTERM (exit 0) or an unrecoverable fatal error. Per-cycle
 fetch failures emit `error` events and continue the loop — they do not
 terminate it. `--watch-threshold N` (default `1`) sets the minimum total
 change count to trigger a `change` event; `--watch-threshold 0` emits every
-cycle including zero-change cycles (heartbeat mode).
+cycle including zero-change cycles (heartbeat mode). With N above 1, a cycle
+below N emits nothing and keeps its baseline, so small changes are reported
+once they add up to N. A restart begins again from the newest snapshot.
 
 ```bash
 # Watch one report suite every hour; pipe events to jq

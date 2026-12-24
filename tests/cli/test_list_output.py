@@ -195,14 +195,14 @@ def test_implicit_table_empty_records_no_columns_prints_note(capsys) -> None:
 
 def test_atomic_write_cleans_up_temp_on_failure(tmp_path: Path, monkeypatch, capsys) -> None:
     """If os.replace fails mid-write, the temp file is removed and the run exits 15."""
-    import aa_auto_sdr.cli.list_output as lo
+    from aa_auto_sdr.core import atomic_io
 
     target = tmp_path / "out.json"
 
     def _boom(_src, _dst):
         raise OSError("disk full")
 
-    monkeypatch.setattr(lo.os, "replace", _boom)
+    monkeypatch.setattr(atomic_io.os, "replace", _boom)
     assert render_records(_RECORDS, format_name="json", output=target, columns=None) == 15
     assert "disk full" in capsys.readouterr().err
     # No target written and no orphaned temp file left behind.

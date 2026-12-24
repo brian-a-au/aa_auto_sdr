@@ -196,7 +196,7 @@ class CycleResult:
 from aa_auto_sdr.snapshot.comparator import compare  # noqa: E402 — import-after-types
 
 
-def run_one_cycle(*, rsid: str, ctx: WatchContext) -> CycleResult:
+def run_one_cycle(*, rsid: str, ctx: WatchContext, held_since: str | None = None) -> CycleResult:
     """Run a single watch cycle for one RSID.
 
     Steps:
@@ -209,6 +209,9 @@ def run_one_cycle(*, rsid: str, ctx: WatchContext) -> CycleResult:
       5. Otherwise, diff prior_envelope vs current_envelope and return a `diffed`
          result. Both sides are dicts — matches the shape used by --diff and
          v1.13 trending.
+
+    `held_since` is the `captured_at` of the baseline to keep, given by the loop
+    while changes since then are still below the threshold.
 
     Any non-control-flow exception from ANY step — reading the prior snapshot,
     fetching, saving, diffing — returns a `fetch_error` result so a long-running
@@ -223,7 +226,11 @@ def run_one_cycle(*, rsid: str, ctx: WatchContext) -> CycleResult:
         # snapshots they skipped; plain stores fall back to latest().
         choose = getattr(ctx.snapshot_store, "baseline", None)
         if choose is not None:
-            choice = choose(rsid)
+            choice = choose(rsid, until=held_since) if held_since is not None else choose(rsid)
+            if choice.envelope is None and held_since is not None:
+                # Pruned since the last cycle. Use the newest snapshot instead.
+                held_since = None
+                choice = choose(rsid)
             prev, skipped = choice.envelope, list(choice.skipped)
         else:
             prev, skipped = ctx.snapshot_store.latest(rsid), []
@@ -236,7 +243,8 @@ def run_one_cycle(*, rsid: str, ctx: WatchContext) -> CycleResult:
             # this capture to the history, so changes there are not hidden.
             impaired = frozenset(getattr(current_doc, "degraded_components", None) or ())
             if impaired_families(prev) - impaired:
-                choice = choose(rsid, impaired=impaired)
+                until = {} if held_since is None else {"until": held_since}
+                choice = choose(rsid, impaired=impaired, **until)
                 prev, skipped = choice.envelope, list(choice.skipped)
         snapshot_path, current_envelope = ctx.snapshot_store.save(rsid, current_doc)
         if prev is None:
@@ -525,6 +533,9 @@ def run_watch_loop(
     """
     cycle_n = 0
     pending_notion: dict[str, Path] = {}
+    # Per suite, the `captured_at` of the last baseline whose changes were too
+    # few to report. It stays the baseline until they add up to the threshold.
+    held_since: dict[str, str] = {}
     while not stop.is_set():
         cycle_started = ctx.clock.utcnow()
         # Optional hook: the real fetcher shares one VRS listing per cycle.
@@ -534,8 +545,13 @@ def run_watch_loop(
         for rsid in rsids:
             if stop.is_set():
                 break
-            result = run_one_cycle(rsid=rsid, ctx=ctx)
-            if _should_emit(result, threshold=threshold):
+            result = run_one_cycle(rsid=rsid, ctx=ctx, held_since=held_since.get(rsid))
+            if not _should_emit(result, threshold=threshold):
+                if result.diff is not None and _total_changes(result.diff) > 0:
+                    held_since[rsid] = result.diff.a_captured_at
+            else:
+                if result.kind != "fetch_error":
+                    held_since.pop(rsid, None)
                 result = _maybe_commit(ctx, result, cycle_n=cycle_n)
                 _emit_cycle(ctx, result, cycle_n=cycle_n)
             if ctx.notion_publisher is not None and result.kind != "fetch_error":

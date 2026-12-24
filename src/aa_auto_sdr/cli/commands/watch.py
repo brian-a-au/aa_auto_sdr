@@ -91,7 +91,7 @@ class _SnapshotStoreAdapter:
         """The baseline envelope for the next comparison (see `baseline`)."""
         return self.baseline(rsid).envelope
 
-    def baseline(self, rsid: str, *, impaired: Collection[str] | None = None):
+    def baseline(self, rsid: str, *, impaired: Collection[str] | None = None, until: str | None = None):
         """Newest usable snapshot whose scope covers a full capture.
 
         Watch always captures every family, so filtered snapshots (for
@@ -99,15 +99,16 @@ class _SnapshotStoreAdapter:
         skipped and reported in `skipped`; snapshots without scope count as
         full captures. `impaired` names the families whose fetch was degraded
         in the current capture; when given, snapshots that are degraded in any
-        other family are looked past too."""
+        other family are looked past too. `until` is the `captured_at` of the
+        snapshot that watch still compares against; newer ones are left out."""
         from aa_auto_sdr.snapshot.baseline import select_covering
 
-        return select_covering(self._usable_history(rsid), None, target_impaired=impaired)
+        return select_covering(self._usable_history(rsid, until=until), None, target_impaired=impaired)
 
-    def _usable_history(self, rsid: str):
+    def _usable_history(self, rsid: str, *, until: str | None = None):
         from aa_auto_sdr.core.exceptions import SnapshotCorruptError, SnapshotSchemaError
-        from aa_auto_sdr.snapshot.retention import history_order
-        from aa_auto_sdr.snapshot.store import load_snapshot
+        from aa_auto_sdr.snapshot.retention import has_time_name, history_order
+        from aa_auto_sdr.snapshot.store import captured_at_to_filename, load_snapshot
 
         # Unlike Path.glob, scandir preserves directory access failures. Only
         # an absent directory at open time means first-run history; incomplete
@@ -129,6 +130,10 @@ class _SnapshotStoreAdapter:
             return
         with entries:
             paths = history_order(Path(entry.path) for entry in entries if Path(entry.name).match("*.json"))
+
+        if until is not None:
+            newest = captured_at_to_filename(until)
+            paths = [path for path in paths if path.name <= newest or not has_time_name(path)]
 
         for path in reversed(paths):
             try:

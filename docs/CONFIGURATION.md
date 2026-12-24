@@ -102,7 +102,9 @@ Releases before 1.27.0 were less strict in three ways. They skipped a source tha
 
 ### File permissions
 
-The tool writes a profile file with mode 0600 and creates new profile folders with mode 0700. A folder that already exists keeps its mode.
+The tool writes a profile file with mode 0600 and creates new profile folders with mode 0700. A folder that already exists keeps its mode. Snapshot files are written with mode 0600 too.
+
+Reports, list output and `.notion_pages.json` hold no credential. A new file follows your umask, and a file that is written again keeps its mode.
 
 When the tool reads a credential file that the group or other users can read, it prints one warning with the fix, e.g., `chmod 600 config.json`. The check follows a symlink to its target. It is skipped on Windows.
 
@@ -250,6 +252,8 @@ cp config.json.example config.json
   "scopes": "openid,AdobeID,additional_info.projectedProductContext"
 }
 ```
+
+`scopes` can also be a JSON list, e.g., `["openid", "AdobeID"]`. The tool joins the list with commas, in the same order. This applies to a profile and a `--config` file as well.
 
 ### Option 4 — `.env` file
 
