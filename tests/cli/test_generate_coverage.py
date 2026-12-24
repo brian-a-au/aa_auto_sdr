@@ -478,7 +478,7 @@ def test_auto_prune_without_keep_rule_exits_10_before_any_fetch(
     output is written."""
     out_dir = tmp_path / "out"
     with (
-        patch("aa_auto_sdr.cli.commands.generate.credentials.resolve") as mock_resolve,
+        patch("aa_auto_sdr.core.credentials.resolve") as mock_resolve,
         patch("aa_auto_sdr.cli.commands.generate.AaClient") as mock_client_cls,
     ):
         raw = json.loads(FIXTURE.read_text())
@@ -505,7 +505,7 @@ def test_pipe_auto_prune_without_keep_rule_exits_10_before_any_fetch(env_creds, 
     """Pipe path: the early check emits the same one-line envelope as the
     after-run check, and stdout stays empty."""
     with (
-        patch("aa_auto_sdr.cli.commands.generate.credentials.resolve") as mock_resolve,
+        patch("aa_auto_sdr.core.credentials.resolve") as mock_resolve,
         patch("aa_auto_sdr.cli.commands.generate.AaClient") as mock_client_cls,
     ):
         raw = json.loads(FIXTURE.read_text())

@@ -14,6 +14,7 @@ import pandas as pd
 import pytest
 
 from aa_auto_sdr.cli.commands import batch as batch_cmd
+from aa_auto_sdr.cli.commands._generation import write_run_summary
 from aa_auto_sdr.core.exit_codes import ExitCode
 
 FIXTURE = Path(__file__).parent.parent / "fixtures" / "sample_rs.json"
@@ -70,10 +71,8 @@ def test_batch_run_summary_json_to_stdout(
     def fail_atomic_write(*args, **kwargs) -> None:
         raise AssertionError("stdout must not use atomic file output")
 
-    # Batch writes the summary through generate's shared writer.
-    from aa_auto_sdr.cli.commands import generate as generate_cmd
-
-    monkeypatch.setattr(generate_cmd, "atomic_write_text", fail_atomic_write)
+    # Batch and generate write the summary through one shared writer.
+    monkeypatch.setattr("aa_auto_sdr.cli.commands._generation.atomic_write_text", fail_atomic_write)
     rc = batch_cmd.run(
         rsids=["demo.prod"],
         output_dir=tmp_path,
@@ -162,16 +161,16 @@ def test_batch_run_summary_file_bytes_unchanged(case, tmp_path: Path, capsys) ->
         PerRsidResult(rsid="demo.dev", name=None, succeeded=False, error="ApiError: boom"),
     ]
     target = tmp_path / "summary.json"
-    ok = batch_cmd._emit_run_summary(
+    error = write_run_summary(
         run_summary_json=str(target),
         started_at=started,
         finished_at=finished,
         profile="prod",
         per_rsid=per_rsid,
         show_timings=False,
-        **kwargs,
+        extra=batch_cmd._sample_fields(kwargs[source_key]) if source_key else None,
     )
-    assert ok is True
+    assert error is None
     expected = _legacy_batch_summary_bytes(
         started_at=started,
         finished_at=finished,
@@ -586,7 +585,7 @@ def test_auto_prune_without_keep_rule_exits_10_before_any_fetch(
     output is written."""
     out_dir = tmp_path / "out"
     with (
-        patch("aa_auto_sdr.cli.commands.batch.credentials.resolve") as mock_resolve,
+        patch("aa_auto_sdr.core.credentials.resolve") as mock_resolve,
         patch("aa_auto_sdr.cli.commands.batch.AaClient") as mock_client_cls,
     ):
         mock_client_cls.from_credentials.return_value = MagicMock(handle=mock_handle, company_id="testco")

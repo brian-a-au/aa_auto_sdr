@@ -11,6 +11,7 @@ import pandas as pd
 import pytest
 
 from aa_auto_sdr.cli.commands import generate as cmd
+from aa_auto_sdr.cli.commands._generation import write_run_summary
 from aa_auto_sdr.core import timings
 from aa_auto_sdr.core.exit_codes import ExitCode
 
@@ -193,7 +194,7 @@ def test_run_summary_replace_failure_preserves_existing_file(
 
     monkeypatch.setattr("aa_auto_sdr.core.atomic_io.os.replace", fail_replace)
 
-    error = cmd._write_run_summary(
+    error = write_run_summary(
         run_summary_json=str(summary_path),
         started_at=now,
         finished_at=now,
@@ -225,7 +226,7 @@ def test_run_summary_json_to_stdout(
     def fail_atomic_write(*args, **kwargs) -> None:
         raise AssertionError("stdout must not use atomic file output")
 
-    monkeypatch.setattr(cmd, "atomic_write_text", fail_atomic_write)
+    monkeypatch.setattr("aa_auto_sdr.cli.commands._generation.atomic_write_text", fail_atomic_write)
     rc = cmd.run(
         rsid="demo.prod",
         output_dir=tmp_path,

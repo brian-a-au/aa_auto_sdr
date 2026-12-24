@@ -11,6 +11,7 @@ import pandas as pd
 import pytest
 
 from aa_auto_sdr.cli.commands import batch as cmd
+from aa_auto_sdr.cli.commands._generation import write_run_summary
 from aa_auto_sdr.core import timings
 from aa_auto_sdr.core.exit_codes import ExitCode
 
@@ -111,7 +112,7 @@ def test_batch_run_summary_replace_failure_preserves_existing_file(
 
     monkeypatch.setattr("aa_auto_sdr.core.atomic_io.os.replace", fail_replace)
 
-    ok = cmd._emit_run_summary(
+    error = write_run_summary(
         run_summary_json=str(summary_path),
         started_at=now,
         finished_at=now,
@@ -120,7 +121,7 @@ def test_batch_run_summary_replace_failure_preserves_existing_file(
         show_timings=False,
     )
 
-    assert ok is False
+    assert isinstance(error, PermissionError)
 
     assert summary_path.read_bytes() == b"original summary"
     assert [path for path in tmp_path.iterdir() if path.name.startswith(".")] == []

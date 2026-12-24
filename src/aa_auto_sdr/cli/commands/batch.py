@@ -19,88 +19,44 @@ import sys
 import time
 from datetime import UTC, datetime
 from pathlib import Path
-from typing import TYPE_CHECKING
+from typing import Any
 
 from aa_auto_sdr.api import fetch
 from aa_auto_sdr.api.cache import ValidationCache
 from aa_auto_sdr.api.client import AaClient
 from aa_auto_sdr.api.report_suite_index import ReportSuiteIndex
 from aa_auto_sdr.api.resilience import RetryPolicy
-from aa_auto_sdr.cli.commands.generate import _write_run_summary
-from aa_auto_sdr.core import colors, credentials, timings
+from aa_auto_sdr.cli.commands._generation import (
+    RunRecord,
+    SnapshotPlan,
+    check_options,
+    emit_timings_if_enabled,
+    git_failure,
+    label_and_code,
+    print_ambiguous_match,
+    print_planned_files,
+    resolve_credentials,
+    resolve_formats,
+    resolve_prune_policy,
+    sign_in,
+)
+from aa_auto_sdr.core import colors, timings
 from aa_auto_sdr.core.constants import BANNER_WIDTH
 from aa_auto_sdr.core.exceptions import (
     AmbiguousMatchError,
     ApiError,
-    AuthError,
-    ConfigError,
     ReportSuiteNotFoundError,
 )
 from aa_auto_sdr.core.exit_codes import ExitCode
-from aa_auto_sdr.core.run_summary import PerRsidResult
 from aa_auto_sdr.core.version import __version__
-from aa_auto_sdr.output import registry
 from aa_auto_sdr.pipeline import batch as batch_runner
 from aa_auto_sdr.pipeline._results import output_bytes
 from aa_auto_sdr.pipeline.batch import SampleOutcome
 from aa_auto_sdr.pipeline.models import BatchFailure, BatchResult
+from aa_auto_sdr.sdr.builder import ComponentFilter
 from aa_auto_sdr.sdr.quality import QualityRules
 
-if TYPE_CHECKING:
-    from aa_auto_sdr.snapshot.retention import RetentionPolicy
-
 logger = logging.getLogger(__name__)
-
-
-def _emit_timings_if_enabled(*, show_timings: bool) -> None:
-    if not show_timings:
-        return
-    import sys as _sys
-
-    _sys.stderr.write(timings.format_report())
-    _sys.stderr.flush()
-    timings.disable()
-
-
-def _emit_run_summary(
-    *,
-    run_summary_json: str | None,
-    started_at: datetime,
-    finished_at: datetime,
-    profile: str | None,
-    per_rsid: list[PerRsidResult],
-    show_timings: bool,
-    batch_result: BatchResult | None = None,
-    sample: SampleOutcome | None = None,
-) -> bool:
-    """Write the run summary. Returns False only when the file write failed.
-
-    `batch_result` carries the sample fields on a real run; `sample` supplies
-    them on the `--dry-run` path, which returns before `run_batch` and so has
-    no BatchResult. On a dry run without `--sample-seed` the recorded `rsids`
-    are one illustrative draw, not the draw a later real run will make."""
-    source = batch_result if batch_result is not None else sample
-    extra = (
-        None
-        if source is None
-        else {
-            "sampled": source.sampled,
-            "sample_size": source.sample_size,
-            "sample_seed": source.sample_seed,
-            "sample_strategy": source.sample_strategy,
-            "total_available": source.total_available,
-        }
-    )
-    error = _write_run_summary(
-        run_summary_json=run_summary_json,
-        started_at=started_at,
-        finished_at=finished_at,
-        profile=profile,
-        per_rsid=per_rsid,
-        show_timings=show_timings,
-        extra=extra,
-    )
-    return error is None
 
 
 def run(
@@ -272,286 +228,73 @@ def _run_impl(
         timings.clear()
         timings.enable()
 
-    if metrics_only and dimensions_only:
-        print(
-            "error: --metrics-only and --dimensions-only are mutually exclusive",
-            file=sys.stderr,
-            flush=True,
-        )
-        return ExitCode.USAGE.value
-
-    from aa_auto_sdr.sdr.builder import ComponentFilter
-
-    component_filter = ComponentFilter.from_args(
-        metrics_only=metrics_only,
-        dimensions_only=dimensions_only,
+    snapshots = SnapshotPlan(
+        # --git-commit implies a snapshot.
+        folder=snapshot_dir if snapshot or auto_snapshot or git_commit else None,
+        git_commit=git_commit,
+        git_push=git_push,
+        git_message=git_message,
+        auto_prune=auto_prune,
+        keep_last=keep_last,
+        keep_since=keep_since,
     )
 
-    save_required = snapshot or auto_snapshot or git_commit  # --git-commit implies snapshot
-    if not save_required:
-        snapshot_dir = None
+    bad_option = check_options(
+        is_pipe=False,
+        metrics_only=metrics_only,
+        dimensions_only=dimensions_only,
+        quality_report=quality_report,
+        dry_run=dry_run,
+        snapshots=snapshots,
+    )
+    if bad_option is not None:
+        return bad_option.value
 
-    # Check the retention policy before sign-in, so a policy that the prune
-    # step below would reject fails before any fetch or write. Same condition,
-    # message, and exit code as that step, which stays as a guard. A dry run
-    # never reaches the prune step, so it is not checked here either.
-    if (
-        auto_prune
-        and snapshot_dir is not None
-        and not dry_run
-        and _resolve_prune_policy(keep_last=keep_last, keep_since=keep_since) is None
-    ):
+    creds = resolve_credentials(profile, is_pipe=False)
+    if creds is None:
         return ExitCode.CONFIG.value
 
-    try:
-        creds = credentials.resolve(profile=profile)
-    except ConfigError as e:
-        print(credentials.error_line(e), file=sys.stderr, flush=True)
-        return ExitCode.CONFIG.value
-
-    try:
-        formats = registry.resolve_formats(format_name or "excel")
-    except KeyError as e:
-        # An unknown --format value is a format error, not a generic failure.
-        print(f"error: {e}", file=sys.stderr, flush=True)
+    formats = resolve_formats(format_name or "excel", template_path=template_path, is_pipe=False)
+    if formats is None:
         return ExitCode.OUTPUT.value
 
-    if template_path is not None:
-        from aa_auto_sdr.output.registry import swap_excel_for_template
+    client = sign_in(AaClient, creds, retry_policy=retry_policy, is_pipe=False)
+    if isinstance(client, ExitCode):
+        emit_timings_if_enabled(show_timings=show_timings)
+        return client.value
 
-        formats = swap_excel_for_template(formats)
-
-    registry.bootstrap()
-    for fmt in formats:
-        try:
-            registry.get_writer(fmt)
-        except KeyError:
-            print(f"error: format '{fmt}' is not available in this build", file=sys.stderr, flush=True)
-            return ExitCode.OUTPUT.value
-
-    try:
-        with timings.Timer("auth"):
-            client = AaClient.from_credentials(creds, retry_policy=retry_policy)
-    except AuthError as e:
-        print(f"auth error: {e}", file=sys.stderr, flush=True)
-        _emit_timings_if_enabled(show_timings=show_timings)
-        return ExitCode.AUTH.value
-    except ApiError as e:
-        # The company check failed without showing missing access: no answer
-        # after the retries, or ProductCheckFailedError for a lasting 429 or
-        # 5xx, another status, or an answer the tool cannot read.
-        print(f"api error: {e}", file=sys.stderr, flush=True)
-        _emit_timings_if_enabled(show_timings=show_timings)
-        return ExitCode.API.value
-
-    # Identifier resolution: print a one-line `error: ...` immediately on
-    # failure (matches single-RSID generate.py convention) AND collect the
-    # failure for the rolled-up summary banner. Successes accumulate canonically
-    # de-duped (so passing a name + its RSID doesn't generate twice).
-    canonical: list[str] = []
-    seen: set[str] = set()
-    pre_failures: list[BatchFailure] = []
-    resolved_identifiers: set[str] = set()
-    cancelled: set[str] = set()
-    with timings.Timer("resolve"):
-        try:
-            preloaded_suites = fetch.fetch_report_suites_raw(client)
-            if len(rsids) > 1:
-                preloaded_suites = ReportSuiteIndex(preloaded_suites)
-        except Exception:  # best-effort; any failure falls back to per-identifier fetch
-            preloaded_suites = None
-        for i, identifier in enumerate(rsids):
-            try:
-                resolved, _was_name = fetch.resolve_rsid(
-                    client, identifier, name_match=name_match, preloaded_suites=preloaded_suites
-                )
-            except AmbiguousMatchError as exc:
-                print(
-                    f"error: identifier '{identifier}' is ambiguous; matched {len(exc.candidates)} report suites:",
-                    file=sys.stderr,
-                )
-                for cand_rsid, cand_name in exc.candidates:
-                    print(f"  - {cand_rsid}  ({cand_name})", file=sys.stderr)
-                print(
-                    "Use a more specific identifier or pass `--name-match exact` (or the rsid directly).",
-                    file=sys.stderr,
-                )
-                pre_failures.append(
-                    BatchFailure(
-                        rsid=identifier,
-                        error_type=type(exc).__name__,
-                        message=str(exc),
-                        exit_code=ExitCode.NOT_FOUND.value,
-                    ),
-                )
-            except ReportSuiteNotFoundError as exc:
-                print(f"error: {exc}", file=sys.stderr, flush=True)
-                pre_failures.append(
-                    BatchFailure(
-                        rsid=identifier,
-                        error_type=type(exc).__name__,
-                        message=str(exc),
-                        exit_code=ExitCode.NOT_FOUND.value,
-                    ),
-                )
-            except ApiError as exc:
-                print(f"api error: {exc}", file=sys.stderr, flush=True)
-                pre_failures.append(
-                    BatchFailure(
-                        rsid=identifier,
-                        error_type=type(exc).__name__,
-                        message=str(exc),
-                        exit_code=ExitCode.API.value,
-                    ),
-                )
-            else:
-                resolved_identifiers.add(identifier)
-                for rs in resolved:
-                    if rs in seen:
-                        continue
-                    seen.add(rs)
-                    canonical.append(rs)
-                continue
-            # Reached only when resolve_rsid raised. Under --fail-fast, stop at
-            # the first resolution failure: cancel every remaining identifier so
-            # nothing after it generates, matching fail-fast in the generation
-            # phase. Without --fail-fast we continue so every bad identifier is
-            # reported in one run.
-            if fail_fast:
-                cancelled.add(identifier)  # its own failure row already exists
-                for skipped in rsids[i + 1 :]:
-                    if skipped in seen or skipped in resolved_identifiers or skipped in cancelled:
-                        continue  # already resolved (by rsid or name) or already cancelled
-                    cancelled.add(skipped)
-                    pre_failures.append(
-                        BatchFailure(
-                            rsid=skipped,
-                            error_type="CancelledError",
-                            message="cancelled",
-                            exit_code=ExitCode.GENERIC.value,
-                        ),
-                    )
-                break
+    resolved = _resolve_identifiers(client, rsids, name_match=name_match, fail_fast=fail_fast)
 
     captured_at = datetime.now(UTC)
+    record = RunRecord(
+        started_at=started_at,
+        profile=profile,
+        run_summary_json=run_summary_json,
+        show_timings=show_timings,
+        is_pipe=False,
+        formats=formats,
+    )
 
     if dry_run:
         # The real run samples inside run_batch, which this path returns
         # before. Sample here too, so the preview shows how many report
         # suites a real run would generate instead of the whole resolved
         # list. Which ones is only predictable with --sample-seed, since an
-        # unseeded draw differs between runs; the note below says so.
+        # unseeded draw differs between runs; the preview says so.
         sample = batch_runner.resolve_sample(
-            canonical,
+            resolved.rsids,
             sample_size=sample_size,
             sample_seed=sample_seed,
             sample_stratified=sample_stratified,
         )
-        canonical = sample.rsids
-        # Preview-only path (v1.2): credentials resolved + auth round-trip done +
-        # all identifiers resolved → list what would be written per RSID and
-        # exit. No component fetches, no file writes, no snapshot writes. We
-        # surface any pre-resolution failures already printed above as part of
-        # the dry-run report by listing canonical RSIDs only — unresolved
-        # identifiers were already reported with `error: ...` lines above.
-        print("DRY RUN — would generate:", flush=True)
-        ext_map = {
-            "excel": "xlsx",
-            "excel-template": "xlsx",
-            "json": "json",
-            "html": "html",
-            "markdown": "md",
-            "csv": "csv",
-        }
-        for canonical_rsid in canonical:
-            for fmt in formats:
-                if fmt == "csv":
-                    print(f"  {output_dir / f'{canonical_rsid}.<component>.csv'}")
-                    print(f"  {output_dir / f'{canonical_rsid}._manifest.json'} (CSV completion manifest)")
-                elif fmt == "notion":
-                    from aa_auto_sdr.output.notion_registry import REGISTRY_FILENAME
-
-                    print(
-                        f"  {output_dir / REGISTRY_FILENAME} (Notion page registry; pages are written to Notion, not disk)"
-                    )
-                elif fmt == "ossie":
-                    print(f"  {output_dir / f'{canonical_rsid}.ossie.json'}")
-                    print(f"  {output_dir / f'{canonical_rsid}.ossie.portability.json'} (Ossie portability report)")
-                else:
-                    ext = ext_map.get(fmt, fmt)
-                    print(f"  {output_dir / f'{canonical_rsid}.{ext}'}")
-            if save_required and snapshot_dir is not None:
-                from aa_auto_sdr.snapshot.store import snapshot_path
-
-                snap_path = snapshot_path(
-                    snapshot_dir=snapshot_dir,
-                    rsid=canonical_rsid,
-                    captured_at_iso=captured_at.isoformat(),
-                )
-                print(f"  {snap_path}")
-        if sample.sampled:
-            # The dry-run path returns before _print_summary, which is where a
-            # real run states its sample, so say it here. Otherwise the
-            # identifiers left out are simply missing from the preview.
-            caveat = (
-                ""
-                if sample.sample_seed is not None
-                else "; this draw is illustrative, pass --sample-seed N to preview the exact report suites"
-            )
-            print(
-                f"(--sample drew {len(canonical)} of {sample.total_available} report suites{caveat})",
-                flush=True,
-            )
-        print("(no files were written; remove --dry-run to execute)", flush=True)
-        dry_per_rsid: list[PerRsidResult] = [
-            PerRsidResult(
-                rsid=rs,
-                name=None,
-                succeeded=True,
-                formats=list(formats),
-                output_paths=[],
-                snapshot_path=None,
-                error=None,
-            )
-            for rs in canonical
-        ]
-        dry_per_rsid.extend(
-            PerRsidResult(
-                rsid=bad.rsid,
-                name=None,
-                succeeded=False,
-                formats=list(formats),
-                output_paths=[],
-                snapshot_path=None,
-                error=f"{bad.error_type}: {bad.message}",
-            )
-            for bad in pre_failures
+        return _preview(
+            record,
+            sample,
+            resolved.failures,
+            output_dir=output_dir,
+            captured_at=captured_at,
+            snapshots=snapshots,
         )
-        summary_ok = _emit_run_summary(
-            run_summary_json=run_summary_json,
-            started_at=started_at,
-            finished_at=datetime.now(UTC),
-            profile=profile,
-            per_rsid=dry_per_rsid,
-            show_timings=show_timings,
-            sample=sample,
-        )
-        _emit_timings_if_enabled(show_timings=show_timings)
-        # Mirror the real run's exit-code policy: unresolvable identifiers are
-        # failures even in preview, so CI catches typos without executing.
-        if pre_failures:
-            if canonical:
-                return ExitCode.PARTIAL_SUCCESS.value
-            # Synthetic cancellations must not mask the actual resolution error.
-            real_failures = [f for f in pre_failures if f.error_type != "CancelledError"]
-            return (real_failures or pre_failures)[-1].exit_code
-        return ExitCode.OK.value if summary_ok else ExitCode.OUTPUT.value
-
-    def _on_progress(i: int, total: int, rsid: str) -> None:
-        print(f"[{i}/{total}] generating {rsid}...", flush=True)
-
-    def _on_failure(i: int, total: int, rsid: str, message: str) -> None:
-        print(f"[{i}/{total}] {rsid}: FAILED — {message}", flush=True)
 
     cache: ValidationCache | None = None
     if enable_cache:
@@ -562,17 +305,18 @@ def _run_impl(
         if clear_cache:
             cache.clear()
 
-    if canonical:
+    if resolved.rsids:
+        component_filter = ComponentFilter.from_args(metrics_only=metrics_only, dimensions_only=dimensions_only)
         result = batch_runner.run_batch(
             client=client,
-            rsids=canonical,
+            rsids=resolved.rsids,
             formats=formats,
             output_dir=output_dir,
             captured_at=captured_at,
             tool_version=__version__,
             progress_callback=_on_progress,
             failure_callback=_on_failure,
-            snapshot_dir=snapshot_dir,
+            snapshot_dir=snapshots.folder,
             component_filter=component_filter,
             workers=workers,
             fail_fast=fail_fast,
@@ -587,7 +331,7 @@ def _run_impl(
             quality_rules=quality_rules,
             # The resolve-phase listing (None when that preload failed): each
             # build reads its report suite row from it, read-only.
-            report_suites=preloaded_suites,
+            report_suites=resolved.listing,
             git_commit=git_commit,
             git_push=git_push,
             git_message=git_message,
@@ -608,63 +352,177 @@ def _run_impl(
             total_output_bytes=0,
         )
 
-    all_failures = list(result.failures) + pre_failures
-    final = dataclasses.replace(result, failures=all_failures)
+    final = dataclasses.replace(result, failures=[*result.failures, *resolved.failures])
+    return _finish(
+        record,
+        final,
+        snapshots=snapshots,
+        quality_gate=bool(fail_on_quality),
+        open_folder=output_dir if open_after else None,
+    )
 
+
+@dataclasses.dataclass(frozen=True, slots=True)
+class _Resolved:
+    """The names of a batch after the lookup."""
+
+    rsids: list[str]  # each suite once, in the order given
+    failures: list[BatchFailure]
+    # The listing the names were looked up in; None when it could not be loaded.
+    listing: list[dict[str, Any]] | ReportSuiteIndex | None
+
+
+def _on_progress(i: int, total: int, rsid: str) -> None:
+    print(f"[{i}/{total}] generating {rsid}...", flush=True)
+
+
+def _on_failure(i: int, total: int, rsid: str, message: str) -> None:
+    print(f"[{i}/{total}] {rsid}: FAILED — {message}", flush=True)
+
+
+def _resolve_identifiers(client: AaClient, identifiers: list[str], *, name_match: str, fail_fast: bool) -> _Resolved:
+    """Look up every name or RSID of the batch.
+
+    Prints a one-line `error: ...` immediately on failure (matches the
+    single-RSID generate.py convention) AND collects the failure for the
+    rolled-up summary banner. Successes accumulate canonically de-duped (so
+    passing a name + its RSID doesn't generate twice)."""
+    rsids: list[str] = []
+    failures: list[BatchFailure] = []
+    seen: set[str] = set()  # the same RSIDs as `rsids`
+    resolved_names: set[str] = set()
+    listing: list[dict[str, Any]] | ReportSuiteIndex | None
+    with timings.Timer("resolve"):
+        try:
+            listing = fetch.fetch_report_suites_raw(client)
+            if len(identifiers) > 1:
+                listing = ReportSuiteIndex(listing)
+        except Exception:  # best-effort; any failure falls back to per-identifier fetch
+            listing = None
+        for i, identifier in enumerate(identifiers):
+            try:
+                matches, _was_name = fetch.resolve_rsid(
+                    client, identifier, name_match=name_match, preloaded_suites=listing
+                )
+            except AmbiguousMatchError as exc:
+                print_ambiguous_match(identifier, exc)
+                failures.append(_lookup_failure(identifier, exc, ExitCode.NOT_FOUND))
+            except (ReportSuiteNotFoundError, ApiError) as exc:
+                label, code = label_and_code(exc)
+                print(f"{label}: {exc}", file=sys.stderr, flush=True)
+                failures.append(_lookup_failure(identifier, exc, code))
+            else:
+                resolved_names.add(identifier)
+                for rsid in matches:
+                    if rsid not in seen:
+                        seen.add(rsid)
+                        rsids.append(rsid)
+                continue
+            # Reached only when resolve_rsid raised. Under --fail-fast, stop at
+            # the first resolution failure: cancel every remaining identifier so
+            # nothing after it generates, matching fail-fast in the generation
+            # phase. Without --fail-fast we continue so every bad identifier is
+            # reported in one run.
+            if fail_fast:
+                # Already resolved, by RSID or by name; and this one has its own failure row.
+                handled = {*seen, *resolved_names, identifier}
+                for skipped in identifiers[i + 1 :]:
+                    if skipped in handled:
+                        continue
+                    handled.add(skipped)
+                    failures.append(
+                        BatchFailure(
+                            rsid=skipped,
+                            error_type="CancelledError",
+                            message="cancelled",
+                            exit_code=ExitCode.GENERIC.value,
+                        ),
+                    )
+                break
+    return _Resolved(rsids=rsids, failures=failures, listing=listing)
+
+
+def _lookup_failure(identifier: str, exc: Exception, code: ExitCode) -> BatchFailure:
+    return BatchFailure(rsid=identifier, error_type=type(exc).__name__, message=str(exc), exit_code=code.value)
+
+
+def _preview(
+    record: RunRecord,
+    sample: SampleOutcome,
+    failures: list[BatchFailure],
+    *,
+    output_dir: Path,
+    captured_at: datetime,
+    snapshots: SnapshotPlan,
+) -> int:
+    """Preview-only path (v1.2): credentials resolved + auth round-trip done +
+    all identifiers resolved → list what would be written per RSID and
+    exit. No component fetches, no file writes, no snapshot writes. The list
+    has the resolved RSIDs only: an unresolved identifier already got its
+    `error: ...` line."""
+    print_planned_files(
+        sample.rsids, record.formats, output_dir=output_dir, captured_at=captured_at, snapshot_folder=snapshots.folder
+    )
+    if sample.sampled:
+        # The dry-run path returns before _print_summary, which is where a
+        # real run states its sample, so say it here. Otherwise the
+        # identifiers left out are simply missing from the preview.
+        caveat = (
+            ""
+            if sample.sample_seed is not None
+            else "; this draw is illustrative, pass --sample-seed N to preview the exact report suites"
+        )
+        print(
+            f"(--sample drew {len(sample.rsids)} of {sample.total_available} report suites{caveat})",
+            flush=True,
+        )
+    print("(no files were written; remove --dry-run to execute)", flush=True)
+    for rsid in sample.rsids:
+        record.add(rsid)
+    _add_failures(record, failures)
+    # On a dry run without `--sample-seed` the recorded `rsids` are one
+    # illustrative draw, not the draw a later real run will make.
+    summary_error = record.close(_sample_fields(sample))
+    # Mirror the real run's exit-code policy: unresolvable identifiers are
+    # failures even in preview, so CI catches typos without executing.
+    if failures:
+        return ExitCode.PARTIAL_SUCCESS.value if sample.rsids else _last_failure_code(failures)
+    return ExitCode.OK.value if summary_error is None else ExitCode.OUTPUT.value
+
+
+def _finish(
+    record: RunRecord,
+    final: BatchResult,
+    *,
+    snapshots: SnapshotPlan,
+    quality_gate: bool,
+    open_folder: Path | None,
+) -> int:
+    """Everything after the runner: banner, run summary, prune, timings and exit code."""
     _print_summary(final)
 
-    per_rsid_results: list[PerRsidResult] = [
-        PerRsidResult(
-            rsid=ok.rsid,
-            name=ok.report_suite_name,
-            succeeded=True,
-            formats=list(formats),
-            output_paths=[str(p) for p in ok.outputs],
-            snapshot_path=None,
-            error=None,
-            quality_verdict=ok.quality_verdict,
-        )
-        for ok in final.successes
-    ]
-    per_rsid_results.extend(
-        PerRsidResult(
-            rsid=bad.rsid,
-            name=None,
-            succeeded=False,
-            formats=list(formats),
-            output_paths=[],
-            snapshot_path=None,
-            error=f"{bad.error_type}: {bad.message}",
-        )
-        for bad in final.failures
-    )
-    summary_ok = _emit_run_summary(
-        run_summary_json=run_summary_json,
-        started_at=started_at,
-        finished_at=datetime.now(UTC),
-        profile=profile,
-        per_rsid=per_rsid_results,
-        show_timings=show_timings,
-        batch_result=final,
-    )
+    for ok in final.successes:
+        record.add(ok.rsid, name=ok.report_suite_name, outputs=ok.outputs, quality_verdict=ok.quality_verdict)
+    _add_failures(record, final.failures)
+    summary_error = record.write_summary(_sample_fields(final))
 
-    if auto_prune and snapshot_dir is not None:
+    if snapshots.auto_prune and snapshots.folder is not None:
         rc = _apply_auto_prune(
-            snapshot_dir=snapshot_dir,
+            snapshot_dir=snapshots.folder,
             rsids=[ok.rsid for ok in final.successes],
-            keep_last=keep_last,
-            keep_since=keep_since,
+            keep_last=snapshots.keep_last,
+            keep_since=snapshots.keep_since,
         )
         if rc != ExitCode.OK.value:
-            _emit_timings_if_enabled(show_timings=show_timings)
+            record.print_timings()
             return rc
 
-    if open_after and not dry_run:
+    if open_folder is not None:
         from aa_auto_sdr.core._open import os_open
 
-        os_open(output_dir)
+        os_open(open_folder)
 
-    _emit_timings_if_enabled(show_timings=show_timings)
+    record.print_timings()
 
     # v1.15.0 — escalate exit code when per-RSID git operations failed.
     # Spec §3.10 originally said batch exit codes wouldn't change on git
@@ -672,37 +530,52 @@ def _run_impl(
     # agent-mode deterministic-exit contract (same argument that justified
     # single-mode SNAPSHOT exit code). SDR succeeded but the side-effect
     # (commit/push) didn't → PARTIAL_SUCCESS (14).
-    git_failures = [s for s in final.successes if s.git_op is not None and not s.git_op.ok]
-    if git_failures:
-        for rs in git_failures:
-            print(
-                f"warning: rsid={rs.rsid} git {rs.git_op.error_kind or 'operation'} failed: "
-                f"{rs.git_op.error_message or '(no message)'}",
-                file=sys.stderr,
-            )
+    git_failed = False
+    for ok in final.successes:
+        if ok.git_op is not None and not ok.git_op.ok:
+            git_failed = True
+            print(f"warning: rsid={ok.rsid} {git_failure(ok.git_op)}", file=sys.stderr)
 
     # v1.12.0 — batch quality-gate evaluation. Per spec §3.10:
     #   PARTIAL_SUCCESS (14) outranks QUALITY (17). Build failures are more
     #   actionable than quality verdicts. Only when all RSIDs succeed AND at
     #   least one breached do we surface QUALITY.
-    if not final.failures:
-        if git_failures:
-            return ExitCode.PARTIAL_SUCCESS.value
-        if fail_on_quality and any(v == "fail" for v in final.quality_verdicts.values()):
-            return ExitCode.QUALITY.value
-        return ExitCode.OK.value if summary_ok else ExitCode.OUTPUT.value
-    if final.successes:
+    if final.failures:
+        return ExitCode.PARTIAL_SUCCESS.value if final.successes else _last_failure_code(final.failures)
+    if git_failed:
         return ExitCode.PARTIAL_SUCCESS.value
-    # All failed → exit code of the last *real* (non-cancelled) failure.
-    # Fail-fast and never-submitted RSIDs append synthetic CancelledError
-    # records (GENERIC); skipping them keeps the code an actionable
-    # API/auth/output/config code rather than GENERIC. This is the last real
-    # failure by list order — resolution pre_failures are appended last, and
-    # parallel completion order varies — so it is not necessarily the failure
-    # that triggered fail-fast.
-    real_failures = [f for f in final.failures if f.error_type != "CancelledError"]
-    relevant = real_failures or final.failures
-    return relevant[-1].exit_code
+    if quality_gate and any(v == "fail" for v in final.quality_verdicts.values()):
+        return ExitCode.QUALITY.value
+    return ExitCode.OK.value if summary_error is None else ExitCode.OUTPUT.value
+
+
+def _add_failures(record: RunRecord, failures: list[BatchFailure]) -> None:
+    for bad in failures:
+        record.add(bad.rsid, error=f"{bad.error_type}: {bad.message}")
+
+
+def _sample_fields(source: BatchResult | SampleOutcome) -> dict[str, Any]:
+    """The run summary fields that say how the batch was sampled."""
+    return {
+        "sampled": source.sampled,
+        "sample_size": source.sample_size,
+        "sample_seed": source.sample_seed,
+        "sample_strategy": source.sample_strategy,
+        "total_available": source.total_available,
+    }
+
+
+def _last_failure_code(failures: list[BatchFailure]) -> int:
+    """All failed → exit code of the last *real* (non-cancelled) failure.
+
+    Fail-fast and never-submitted RSIDs append synthetic CancelledError
+    records (GENERIC); skipping them keeps the code an actionable
+    API/auth/output/config code rather than GENERIC. This is the last real
+    failure by list order — resolution failures are appended last, and
+    parallel completion order varies — so it is not necessarily the failure
+    that triggered fail-fast."""
+    real_failures = [f for f in failures if f.error_type != "CancelledError"]
+    return (real_failures or failures)[-1].exit_code
 
 
 def _apply_auto_prune(
@@ -719,7 +592,7 @@ def _apply_auto_prune(
     """
     from aa_auto_sdr.snapshot.store import prune_snapshots
 
-    policy = _resolve_prune_policy(keep_last=keep_last, keep_since=keep_since)
+    policy = resolve_prune_policy(is_pipe=False, keep_last=keep_last, keep_since=keep_since)
     if policy is None:
         return ExitCode.CONFIG.value
     for rs in rsids:
@@ -794,26 +667,3 @@ def _humanize_bytes(n: int) -> str:
     if n < 1024 * 1024:
         return f"{n / 1024:.1f} KB"
     return f"{n / (1024 * 1024):.1f} MB"
-
-
-def _resolve_prune_policy(*, keep_last: int | None, keep_since: str | None) -> RetentionPolicy | None:
-    """Parse the retention policy for --auto-prune.
-
-    Returns the active policy, or None after printing the CONFIG error for a
-    bad value or for a policy with no keep rule.
-    """
-    from aa_auto_sdr.snapshot.retention import parse_policy
-
-    try:
-        policy = parse_policy(keep_last=keep_last, keep_since=keep_since)
-    except ConfigError as exc:
-        print(f"error: {exc}", file=sys.stderr, flush=True)
-        return None
-    if not policy.is_active():
-        print(
-            "error: --auto-prune requires --keep-last or --keep-since",
-            file=sys.stderr,
-            flush=True,
-        )
-        return None
-    return policy

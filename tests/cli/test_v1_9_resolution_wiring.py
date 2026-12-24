@@ -127,13 +127,15 @@ def test_generate_passes_name_match_to_resolve_rsid(tmp_path: Path) -> None:
     with (
         patch("aa_auto_sdr.cli.commands.generate.fetch.resolve_rsid") as resolve_mock,
         patch("aa_auto_sdr.cli.commands.generate.AaClient.from_credentials"),
-        patch("aa_auto_sdr.cli.commands.generate.credentials.resolve"),
-        patch("aa_auto_sdr.cli.commands.generate.registry") as mock_reg,
+        patch("aa_auto_sdr.core.credentials.resolve"),
+        patch.multiple(
+            "aa_auto_sdr.output.registry",
+            resolve_formats=MagicMock(return_value=["json"]),
+            get_writer=MagicMock(),
+            bootstrap=MagicMock(),
+        ),
     ):
-        # registry succeeds; resolve_rsid raises to stop execution after being called
-        mock_reg.resolve_formats.return_value = ["json"]
-        mock_reg.get_writer.return_value = MagicMock()
-        mock_reg.bootstrap.return_value = None
+        # resolve_rsid raises to stop execution after being called
         resolve_mock.side_effect = ReportSuiteNotFoundError("not found — test sentinel")
 
         from aa_auto_sdr.cli.commands import generate as gen_cmd
@@ -159,12 +161,14 @@ def test_generate_name_match_default_insensitive(tmp_path: Path) -> None:
     with (
         patch("aa_auto_sdr.cli.commands.generate.fetch.resolve_rsid") as resolve_mock,
         patch("aa_auto_sdr.cli.commands.generate.AaClient.from_credentials"),
-        patch("aa_auto_sdr.cli.commands.generate.credentials.resolve"),
-        patch("aa_auto_sdr.cli.commands.generate.registry") as mock_reg,
+        patch("aa_auto_sdr.core.credentials.resolve"),
+        patch.multiple(
+            "aa_auto_sdr.output.registry",
+            resolve_formats=MagicMock(return_value=["json"]),
+            get_writer=MagicMock(),
+            bootstrap=MagicMock(),
+        ),
     ):
-        mock_reg.resolve_formats.return_value = ["json"]
-        mock_reg.get_writer.return_value = MagicMock()
-        mock_reg.bootstrap.return_value = None
         resolve_mock.side_effect = ReportSuiteNotFoundError("not found — test sentinel")
 
         from aa_auto_sdr.cli.commands import generate as gen_cmd
@@ -195,12 +199,14 @@ def test_batch_passes_name_match_to_resolve_rsid(tmp_path: Path) -> None:
     with (
         patch("aa_auto_sdr.cli.commands.batch.fetch.resolve_rsid") as resolve_mock,
         patch("aa_auto_sdr.cli.commands.batch.AaClient.from_credentials"),
-        patch("aa_auto_sdr.cli.commands.batch.credentials.resolve"),
-        patch("aa_auto_sdr.cli.commands.batch.registry") as mock_reg,
+        patch("aa_auto_sdr.core.credentials.resolve"),
+        patch.multiple(
+            "aa_auto_sdr.output.registry",
+            resolve_formats=MagicMock(return_value=["json"]),
+            get_writer=MagicMock(),
+            bootstrap=MagicMock(),
+        ),
     ):
-        mock_reg.resolve_formats.return_value = ["json"]
-        mock_reg.get_writer.return_value = MagicMock()
-        mock_reg.bootstrap.return_value = None
         # Let resolve_rsid succeed to capture the call, then raise to stop execution
         resolve_mock.side_effect = ReportSuiteNotFoundError("not found — test sentinel")
 
@@ -415,12 +421,14 @@ def test_generate_ambiguous_match_returns_not_found(tmp_path: Path, capsys) -> N
     with (
         patch("aa_auto_sdr.cli.commands.generate.fetch.resolve_rsid") as resolve_mock,
         patch("aa_auto_sdr.cli.commands.generate.AaClient.from_credentials"),
-        patch("aa_auto_sdr.cli.commands.generate.credentials.resolve"),
-        patch("aa_auto_sdr.cli.commands.generate.registry") as mock_reg,
+        patch("aa_auto_sdr.core.credentials.resolve"),
+        patch.multiple(
+            "aa_auto_sdr.output.registry",
+            resolve_formats=MagicMock(return_value=["json"]),
+            get_writer=MagicMock(),
+            bootstrap=MagicMock(),
+        ),
     ):
-        mock_reg.resolve_formats.return_value = ["json"]
-        mock_reg.get_writer.return_value = MagicMock()
-        mock_reg.bootstrap.return_value = None
         resolve_mock.side_effect = AmbiguousMatchError("ambiguous", candidates=candidates)
 
         from aa_auto_sdr.cli.commands import generate as gen_cmd
@@ -454,13 +462,14 @@ def test_batch_ambiguous_match_records_failure_continues(tmp_path: Path, capsys)
     with (
         patch("aa_auto_sdr.cli.commands.batch.fetch.resolve_rsid", side_effect=resolve_side_effect),
         patch("aa_auto_sdr.cli.commands.batch.AaClient.from_credentials"),
-        patch("aa_auto_sdr.cli.commands.batch.credentials.resolve"),
-        patch("aa_auto_sdr.cli.commands.batch.registry") as mock_reg,
+        patch("aa_auto_sdr.core.credentials.resolve"),
+        patch.multiple(
+            "aa_auto_sdr.output.registry",
+            resolve_formats=MagicMock(return_value=["json"]),
+            get_writer=MagicMock(),
+            bootstrap=MagicMock(),
+        ),
     ):
-        mock_reg.resolve_formats.return_value = ["json"]
-        mock_reg.get_writer.return_value = MagicMock()
-        mock_reg.bootstrap.return_value = None
-
         from aa_auto_sdr.cli.commands import batch as batch_cmd
 
         batch_cmd.run(

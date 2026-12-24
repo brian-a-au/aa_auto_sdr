@@ -25,6 +25,7 @@ from aa_auto_sdr.core.exceptions import (
 )
 from aa_auto_sdr.core.exit_codes import ExitCode
 from aa_auto_sdr.core.version import __version__
+from aa_auto_sdr.output import registry
 from aa_auto_sdr.sdr.builder import ComponentFilter
 from aa_auto_sdr.sdr.quality import QualityRules, SeverityLevel
 
@@ -407,7 +408,7 @@ def test_every_option_reaches_the_stdout_build(tmp_path: Path, monkeypatch) -> N
 def test_rejected_option_names_the_problem(options, message, code, pipe, tmp_path: Path, monkeypatch, capsys) -> None:
     if "writer" in options:
         options = {}
-        monkeypatch.setattr(cmd.registry, "get_writer", MagicMock(side_effect=KeyError("json")))
+        monkeypatch.setattr(registry, "get_writer", MagicMock(side_effect=KeyError("json")))
     rc = cmd.run(
         **{"rsid": "demo.prod", "format_name": "json", "profile": None, **options},
         output_dir=Path("-") if pipe else tmp_path,
@@ -462,3 +463,14 @@ def test_timings_of_an_earlier_run_are_not_reported_again(tmp_path: Path) -> Non
     _run(tmp_path, pipe=False)
     _, summary = _run(tmp_path, pipe=False)
     assert [label for label, _ in summary["timings"]].count("auth") == 1
+
+
+def test_summary_write_warning_keeps_the_logger_name_of_the_command(tmp_path: Path, caplog, capsys) -> None:
+    """The logger name is part of the JSON log output."""
+    rc = cmd.run(
+        rsid="demo.prod", output_dir=Path("-"), format_name="json", profile=None, run_summary_json=str(tmp_path)
+    )
+    assert rc == ExitCode.OUTPUT.value
+    records = [r for r in caplog.records if r.getMessage().startswith("run_summary_write_failed")]
+    assert [(r.name, r.levelname) for r in records] == [("aa_auto_sdr.cli.commands.generate", "WARNING")]
+    assert json.loads(capsys.readouterr().out)["report_suite"]["rsid"] == "demo.prod"

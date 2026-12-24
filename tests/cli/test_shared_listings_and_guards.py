@@ -59,7 +59,7 @@ def _client(handle: FakeHandle) -> AaClient:
 @pytest.fixture
 def signed_in(monkeypatch: pytest.MonkeyPatch):
     def use(module, handle: FakeHandle) -> None:
-        monkeypatch.setattr(module.credentials, "resolve", lambda **_: object())
+        monkeypatch.setattr("aa_auto_sdr.core.credentials.resolve", lambda **_: object())
         monkeypatch.setattr(module.AaClient, "from_credentials", lambda *_, **__: _client(handle))
 
     return use
