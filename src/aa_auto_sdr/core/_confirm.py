@@ -5,7 +5,6 @@ from __future__ import annotations
 import enum
 import getpass
 import sys
-from collections.abc import Callable
 
 
 class PromptEnd(enum.Enum):
@@ -15,35 +14,32 @@ class PromptEnd(enum.Enum):
     END_OF_INPUT = "Ctrl+D, or input that ended"
 
 
-def _visible(prompt: str) -> str:
-    print(prompt, end="", file=sys.stderr, flush=True)  # noqa: T201
-    return input()
-
-
 def ask(prompt: str) -> str | PromptEnd:
     """Print `prompt` on stderr and read one answer, without the spaces around it.
 
     stdout stays free for the result of the command."""
-    return _read(_visible, prompt)
+    try:
+        print(prompt, end="", file=sys.stderr, flush=True)  # noqa: T201
+        return input().strip()
+    except (KeyboardInterrupt, EOFError) as exc:
+        return _ended(exc)
 
 
 def ask_hidden(prompt: str) -> str | PromptEnd:
     """`ask` for a secret: the answer is not shown while it is typed.
 
     Piped input has no terminal to hide it on, so it is read like any other answer."""
-    on_terminal = sys.stdin is not None and sys.stdin.isatty()
-    return _read(getpass.getpass if on_terminal else _visible, prompt)  # noqa: TID251 — the one prompt helper
-
-
-def _read(reader: Callable[[str], str], prompt: str) -> str | PromptEnd:
+    if sys.stdin is None or not sys.stdin.isatty():
+        return ask(prompt)
     try:
-        return reader(prompt).strip()
-    except KeyboardInterrupt:
-        end = PromptEnd.INTERRUPTED
-    except EOFError:
-        end = PromptEnd.END_OF_INPUT
+        return getpass.getpass(prompt).strip()  # noqa: TID251 — the one prompt helper
+    except (KeyboardInterrupt, EOFError) as exc:
+        return _ended(exc)
+
+
+def _ended(exc: BaseException) -> PromptEnd:
     print(file=sys.stderr, flush=True)  # noqa: T201 — ends the prompt line
-    return end
+    return PromptEnd.INTERRUPTED if isinstance(exc, KeyboardInterrupt) else PromptEnd.END_OF_INPUT
 
 
 def confirm(message: str, *, assume_yes: bool = False) -> bool:

@@ -10,9 +10,11 @@ import argparse
 import contextlib
 import copy
 import io
+import itertools
 import json
 import signal
 import sys
+import time
 import traceback
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -234,6 +236,9 @@ def ws(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Workspace:
     monkeypatch.setattr(
         "aa_auto_sdr.cli.commands.profiles.request_token", lambda _creds: StepResult(ok=True, code=None, message="ok")
     )
+    # The clock of Windows moves in steps of 16 ms, so a fast run can take 0 seconds and print fewer lines.
+    clock, readings = time.monotonic, itertools.count(1)
+    monkeypatch.setattr("time.monotonic", lambda: clock() + next(readings) / 1000)
     # No test waits: retries do not back off, and watch gets Ctrl+C at its first sleep, after one cycle.
     monkeypatch.setattr("time.sleep", lambda _s: None)
     monkeypatch.setattr(
