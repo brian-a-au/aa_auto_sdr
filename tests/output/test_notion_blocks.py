@@ -83,13 +83,13 @@ def _make_dimension(name="First eVar", id_="evar1", type_="string") -> models.Di
 
 
 def test_rich_text_returns_text_object():
-    out = nb._rich_text("hello")
+    out = nb.rich_text("hello")
     assert out == [{"type": "text", "text": {"content": "hello"}}]
 
 
 def test_rich_text_truncates_long_content_to_2000_chars_with_ellipsis():
     long = "x" * 5000
-    out = nb._rich_text(long)
+    out = nb.rich_text(long)
     content = out[0]["text"]["content"]
     assert len(content) == 2000
     assert content.endswith("…")

@@ -1,6 +1,9 @@
 """SDK-agnostic normalized component models. Only `api/` produces these;
 everything else consumes them. See design spec §2.
 
+Elements of a list field (`tags`, `categories`, `segment_list`) are kept as Adobe
+sends them, so their type is `Any`: a tag can be a text or an object.
+
 Field shapes were validated against real Adobe Analytics 2.0 API responses
 via the spike at docs/superpowers/spikes/2026-04-25-aanalytics2-shape-spike.md.
 """
@@ -41,7 +44,7 @@ class Dimension:
     parent: str
     pathable: bool
     description: str | None
-    tags: list[str] = field(default_factory=list)
+    tags: list[Any] = field(default_factory=list)
     extra: dict[str, Any] = field(default_factory=dict)
 
 
@@ -60,7 +63,7 @@ class Metric:
     precision: int
     segmentable: bool
     description: str | None
-    tags: list[str] = field(default_factory=list)
+    tags: list[Any] = field(default_factory=list)
     data_group: str | None = None
     extra: dict[str, Any] = field(default_factory=dict)
 
@@ -79,7 +82,7 @@ class Segment:
     owner_id: int | None
     definition: dict[str, Any]
     compatibility: dict[str, Any] = field(default_factory=dict)
-    tags: list[str] = field(default_factory=list)
+    tags: list[Any] = field(default_factory=list)
     created: str | None = None
     modified: str | None = None
     extra: dict[str, Any] = field(default_factory=dict)
@@ -102,8 +105,8 @@ class CalculatedMetric:
     precision: int
     type: str
     definition: dict[str, Any]
-    tags: list[str] = field(default_factory=list)
-    categories: list[str] = field(default_factory=list)
+    tags: list[Any] = field(default_factory=list)
+    categories: list[Any] = field(default_factory=list)
     extra: dict[str, Any] = field(default_factory=dict)
 
 
@@ -119,7 +122,7 @@ class VirtualReportSuite:
     parent_rsid: str
     timezone: str | None
     description: str | None
-    segment_list: list[str] = field(default_factory=list)
+    segment_list: list[Any] = field(default_factory=list)
     curated_components: list[Any] = field(default_factory=list)
     modified: str | None = None
     extra: dict[str, Any] = field(default_factory=dict)

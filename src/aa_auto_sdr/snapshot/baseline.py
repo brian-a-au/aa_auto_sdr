@@ -22,6 +22,7 @@ from collections.abc import Collection, Iterable, Sequence
 from dataclasses import dataclass
 from typing import Any
 
+from aa_auto_sdr.core.text import text_or
 from aa_auto_sdr.sdr.document import COMPONENT_FAMILIES
 
 
@@ -84,5 +85,5 @@ def select_covering(
             if not wanted & impaired_families(envelope):
                 return choice
             fallback = fallback or choice
-        skipped.append(str(envelope.get("captured_at", "")))
+        skipped.append(text_or(envelope.get("captured_at"), ""))
     return fallback or BaselineChoice(envelope=None, skipped=tuple(skipped))

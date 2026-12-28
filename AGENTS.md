@@ -14,6 +14,8 @@ Python 3.11+ required. See [`README.md`](README.md) for first-time install.
 
 ### Auth: Environment Variables
 
+<!-- check: credential-variables -->
+
 | Variable    | Required | Description                                                                  |
 |-------------|----------|------------------------------------------------------------------------------|
 | `ORG_ID`    | Yes      | Adobe Organization ID                                                        |
@@ -29,12 +31,13 @@ The four credential fields come from one source. The lookup uses the first sourc
 
 ```bash
 uv run aa_auto_sdr --profile-add <name>     # create interactively
+uv run aa_auto_sdr --profile-import <name> <file>   # create from a JSON file, with no prompt
 uv run aa_auto_sdr --profile <name> ...     # use profile
 export AA_PROFILE=<name>                    # set default
 uv run aa_auto_sdr --config <path> ...      # credential from a JSON file (not with --profile)
 ```
 
-Profiles stored in `~/.aa/orgs/<name>/`. Profile overrides env vars.
+Profiles stored in `~/.aa/orgs/<name>/`. Profile overrides env vars. `--profile-import` refuses a name that already exists; add `--profile-overwrite` to replace that profile.
 
 A profile name holds letters, digits, dots, underscores and hyphens only, starts with a letter or a digit, and is 64 characters or fewer. Every command that reads or writes a profile checks the name first. A name that breaks the rule exits `CONFIG` (10) with `error: invalid profile name '<name>'` and a short reason on stderr. A profile folder that already exists under such a name is not read and not written: every command that names it, including the credential lookup, `--profile-show`, `--profile-test` and snapshot reads, exits `CONFIG` (10) before sign-in and changes nothing. The error gives the command that renames the folder, which keeps the credential and the snapshots. `--profile-list` still lists such a folder, so a name from that list can be refused. `--profile-add` also exits `CONFIG` (10) when an answer is empty, and exits `130` with `cancelled; profile not written` on stderr when you press Ctrl+C. In each of these cases nothing is written.
 
@@ -53,6 +56,8 @@ Supports `--filter PATTERN`, `--exclude PATTERN`, `--limit N`, `--sort FIELD`.
 
 For per-RSID metadata + component counts, see `--describe-reportsuite` under Inspection below.
 
+`--interactive` shows a numbered list and asks a person to choose, so do not use it in unattended runs.
+
 ### Inspection (per report suite)
 
 ```bash
@@ -69,14 +74,18 @@ Supports `--filter`, `--exclude`, `--sort`, `--limit`.
 
 ### Generation
 
+<!-- check: formats-and-aliases -->
+
 | Format value | Output produced                       |
 |--------------|---------------------------------------|
 | `excel`      | `.xlsx` workbook (default)            |
-| `csv`        | CSV file set: `<RSID>.<component>.csv` per component, plus `summary`, `coverage`, `references`, and `quality_issues` (only when a quality audit ran), then `<RSID>._manifest.json` written last (`manifest_version`, `complete`, `generated_at`, `files: [{name, sheet, sha256, rows, bytes}]`). Files are staged and published together; read the manifest to confirm a complete set. |
+| `csv`        | CSV file set: `<RSID>.<component>.csv` per component, plus `summary`, `coverage`, `references`, and `quality_issues` (only when a quality audit ran), then `<RSID>._manifest.json` written last (`manifest_version`, `complete`, `generated_at`, `files: [{name, sheet, sha256, rows, bytes}]`). Files are staged and published together; read the manifest to confirm a complete set.<!-- check: csv-files --> |
 | `json`       | JSON file, with a top-level `coverage` object: `families: [{family, state, count, detail}]` and `quality: {state, detail, issue_count, severity_counts, gate}` |
+| `excel-template` | The same as `excel` with `--template PATH`, which it requires: fills a copy of the template workbook |
 | `html`       | HTML report                           |
 | `markdown`   | Markdown file                         |
 | `ossie`      | Two files: `<RSID>.ossie.json` (Apache Ossie semantic model, description only, no SQL) and `<RSID>.ossie.portability.json` (portability report, the `ossie_portability` input of sdr-grader). In no alias. Not valid with `--output -` (exit 15). Works with `--batch` and `--render-from`. See [`docs/OUTPUT_FORMATS.md`](docs/OUTPUT_FORMATS.md#apache-ossie-format). |
+| `notion`     | A Notion page. In no alias. See [Notion setup](docs/NOTION_SETUP.md) |
 | `all`        | All five file formats                 |
 | `reports`    | Alias: excel + markdown               |
 | `data`       | Alias: csv + json                     |
@@ -202,8 +211,8 @@ fields that snapshots never carry. Each calculated metric has
 `references` object lists, per calculated metric, segment, and virtual
 report suite, its direct `references` (`status` `resolved` or `unresolved`)
 and `referenced_by`. Summaries show definition parts outside the supported
-grammar as `[unparsed: <func>]`. See `docs/OUTPUT_FORMATS.md`
-("Definition summaries and references").
+grammar as `[unparsed: <func>]`. See
+[Definition summaries and references](docs/OUTPUT_FORMATS.md#definition-summaries-and-references).
 
 ### Name resolution
 
@@ -282,6 +291,8 @@ Naming audits (`--audit-naming`, `--flag-stale`) are severity-tagged and machine
 | `--fail-on-quality {CRITICAL,HIGH,MEDIUM,LOW,INFO}` | Exit `ExitCode.QUALITY` (17) if any non-excepted issue at or above the threshold exists. Case-insensitive. SDR output and snapshot still emit normally. |
 
 Severity ladder (most severe first):
+
+<!-- check: severities -->
 
 | Severity | Source | Examples |
 |----------|--------|----------|
@@ -458,9 +469,15 @@ fail during that invocation. A later explicit `--notion-force-new` replacement
 in the local registry takes precedence over the in-memory retry identity.
 A creation failure that returns no page ID cannot guarantee duplicate prevention.
 
+### Notion registry options
+
+With `--format notion` or `--push-to-notion`, `--no-notion-registry` skips the registry database for this run, and `--notion-company NAME` writes a company name to the registry row.
+
 ### Notion standalone modes
 
 Three maintenance modes operate without generating SDRs. All three default to **preview** (no changes) and require `--yes` to apply changes.
+
+<!-- check: notion-modes -->
 
 | Flag | Exit on success | What it does |
 |------|-----------------|--------------|
@@ -489,6 +506,8 @@ Without `--yes`, all three modes only preview and make no changes (including on 
 ### Template-fill Excel writer
 
 Hands-on workflow guide: [`docs/TEMPLATE_WORKFLOW.md`](docs/TEMPLATE_WORKFLOW.md) — covers first-run, batch, snapshot/git composition, coverage map, and the six `template_*` log events used as health signals in unattended runs.
+
+<!-- check: overflow-reasons -->
 
 A filled workbook also carries two appended sheets that agents can read without parsing logs. `Template Coverage` is always present: it counts rows matched, appended, and sent to overflow, lists skipped sheets (missing or unanchored) and template columns the writer cannot fill, and gives each component family's coverage state. `Overflow` is present only when a template sheet hit its `max_row + 50` soft cap or a template sheet was skipped: it holds every such row with its template sheet, a `Reason` (`clipped`, `sheet missing or unanchored`, `sheet has no id column`, `sheet has none of the expected columns`), component type, component ID, and the values the template sheet would have received. Overflow never changes the exit code.
 
@@ -549,11 +568,14 @@ Stdout holds only the SDR JSON. If a git step fails, the run exits `SNAPSHOT`
 event also commits. NDJSON event payload gains an optional `git` block
 on success:
 
+<!-- check: json-watch-change -->
+
 ```json
 {"schema": "aa-watch-event/v1", "event": "change", "cycle": 7,
  "rsid": "rs_a", "started_at": "…", "ended_at": "…",
  "snapshot_path": "/home/me/.aa/orgs/prod/snapshots/rs_a/2026-05-11T15-00-00+00-00.json",
  "summary": {},
+ "baseline": {"captured_at": "2026-05-11T14:00:00+00:00", "skipped": []},
  "git": {"committed": true, "commit_sha": "abc1234567…", "pushed": true}}
 ```
 
@@ -562,6 +584,8 @@ on success:
 On Git failure, the original baseline/change event emits first, followed by a
 separate `error` event. If the snapshot commit completed before a later failure,
 the snapshot event retains its `git` block and any known commit SHA:
+
+<!-- check: json-watch-error -->
 
 ```json
 {"schema": "aa-watch-event/v1", "event": "error", "cycle": 7,
@@ -600,7 +624,7 @@ uv run aa_auto_sdr --diff <a> <b> [--format json] [--output -]
 
 Diff inputs accept paths, `<rsid>@<ts>|@latest|@previous`, and `git:<ref>:<path>`.
 
-Key flags: `--changes-only`, `--summary`, `--show-only TYPES`, `--max-issues N`, `--side-by-side`, `--quiet-diff`, `--diff-labels A=… B=…`, `--reverse-diff`, `--ignore-fields description,tags`, `--warn-threshold N`. PR-comment renderer: `--format pr-comment`. CI integration: `$GITHUB_STEP_SUMMARY` auto-append for `--diff` runs.
+Key flags: `--color-theme {default,accessible}`, `--changes-only`, `--summary`, `--show-only TYPES`, `--max-issues N`, `--side-by-side`, `--quiet-diff`, `--diff-labels A=… B=…`, `--reverse-diff`, `--ignore-fields description,tags`, `--warn-threshold N`. PR-comment renderer: `--format pr-comment`. CI integration: `$GITHUB_STEP_SUMMARY` auto-append for `--diff` runs.
 
 ### Snapshots
 
@@ -644,6 +668,9 @@ uv run aa_auto_sdr --config-status --format json
 # Live test of a profile as JSON (schema adobe-credentials/v1/live-test)
 uv run aa_auto_sdr --profile-test <name> --format json
 
+# Print a config.json template
+uv run aa_auto_sdr --sample-config
+
 # Full-pipeline auth-and-resolve dry run (requires <RSID>)
 uv run aa_auto_sdr <RSID> --dry-run
 ```
@@ -651,6 +678,8 @@ uv run aa_auto_sdr <RSID> --dry-run
 ---
 
 ## Exit Codes
+
+<!-- check: exit-codes -->
 
 | Code | Meaning                                                     | Agent Action                                       |
 |------|-------------------------------------------------------------|----------------------------------------------------|
@@ -683,7 +712,9 @@ Exit code 1 takes precedence over 2 if both apply. Use `--explain-exit-code CODE
   than putting a human sentence in the stream a caller is parsing.
 - `--output -` implies `--quiet` (banner/progress and INFO records on stderr suppressed; errors, warnings, and final result paths still print; the per-run log file is unaffected). Same for `--run-summary-json -`.
 - Under `--agent-mode`, the preset always applies the implicit `--output -` *before* the per-command-family resolver suppresses it for file-only formats (single SDR / batch). The implicit `--quiet` is derived from that pre-suppression output, so `aa_auto_sdr <RSID> --agent-mode --format excel` runs silently on stderr even though the SDR artifact is written to a file. This is the intended UX for unattended runs. For verbose stderr under agent-mode, pass `--log-level DEBUG` (widens the file logger; the console stays quiet by contract). `--quiet=false` is not a supported override — for verbose stderr you must avoid the implicit `--output -` by passing a non-stdout `--output PATH` (or, for SDR generation, simply omit `--agent-mode`).
-- On failure under `--output -`, single SDR generation, `--diff`, `--compare-with-prev`, and `--render-from` write one JSON error envelope on one line to **stderr**, and its `code` is the process exit code:
+- On failure under `--output -`, single SDR generation, `--diff`, `--compare-with-prev`, and `--render-from` write one JSON error envelope on one line to **stderr**, and its `code` is the process exit code:<!-- check: error-envelope -->
+  <!-- check: json-error -->
+
   ```json
   {"error":{"code":10,"type":"ConfigError","message":"Missing credentials","hint":"..."}}
   ```
@@ -726,6 +757,8 @@ All fetchers — including VRS — use this single-rung formula. (An earlier red
 `--describe-reportsuite` and `--stats` JSON output gains an optional
 per-record `fetch_status` field that mirrors the snapshot envelope's
 `degraded_components` / `partial_components` semantics. Shape:
+
+<!-- check: json-describe excerpt -->
 
 ```json
 {
@@ -833,7 +866,7 @@ uv run aa_auto_sdr --config-status                       # full credential resol
 | Diff Family               | ✅              | JSON on stdout for `--diff` (the only stdout-capable diff format under the agent contract). PR-comment markdown (`--format pr-comment`) also writes to stdout when `--output PATH` is omitted — the agent-mode preset's implicit `--output -` does not suppress this, since `output=None` and `output="-"` follow the same stdout-write code path in the diff command. Agents using `--format pr-comment` should pipe to a file, pass an explicit `--output PATH`, or use `$GITHUB_STEP_SUMMARY` (auto-append on CI). |
 | Stats                     | ✅              | JSON on stdout (`--format json`). |
 | Validation / Preflight    | Partial        | `--config-status`, `--show-config` and `--profile-test` print JSON on stdout only when `--format json` is on the command line. The `--agent-mode` preset alone leaves their text output as it is. `--validate-config` is exit-code driven. Notices and warnings about the credential lookup are single lines on stderr that start with `notice:` or `warning:`. They never change the exit code. |
-| Fast-Path Flags           | Partial        | `--version`, `--exit-codes`, `--explain-exit-code`, `--completion {bash,zsh,fish}`, and `--notion-print-database-schema` work with the full parser in supported argument orders. Exact standalone forms use the lightweight fast path. `--version` and `--help`, when first on argv, take that fast path even if extra arguments follow; other diagnostic flags with extra arguments use normal parsing and validation. The agent-mode preset does not change their output contract. |
+| Fast-Path Flags           | Partial        | <!-- check: fast-path-flags -->`--version`, `--exit-codes`, `--explain-exit-code`, `--completion {bash,zsh,fish}`, and `--notion-print-database-schema` work with the full parser in supported argument orders. Exact standalone forms use the lightweight fast path. `--version` and `--help`, when first on argv, take that fast path even if extra arguments follow; other diagnostic flags with extra arguments use normal parsing and validation. The agent-mode preset does not change their output contract. |
 | Snapshots (list / prune)  | Partial        | `--profile <name> --list-snapshots --format json` emits JSON to stdout (no `--output` flag is needed). Standalone lifecycle commands require `--profile` or `--snapshot-dir`. `--prune-snapshots` requires `--yes` for non-tty stdin (or `--dry-run`); refuses with `USAGE` (2) otherwise. |
 
 ### Exact-ID Guidance

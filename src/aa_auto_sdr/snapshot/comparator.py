@@ -15,6 +15,7 @@ import math
 import time
 from typing import Any
 
+from aa_auto_sdr.core.text import text_or
 from aa_auto_sdr.snapshot.models import (
     AddedRemovedItem,
     Comparability,
@@ -215,8 +216,8 @@ def _diff_component_list(
     removed_ids = sorted(a_by_id.keys() - b_by_id.keys())
     common_ids = sorted(a_by_id.keys() & b_by_id.keys())
 
-    added = [AddedRemovedItem(id=i, name=str(b_by_id[i].get("name", i))) for i in added_ids]
-    removed = [AddedRemovedItem(id=i, name=str(a_by_id[i].get("name", i))) for i in removed_ids]
+    added = [AddedRemovedItem(id=i, name=text_or(b_by_id[i].get("name"), i)) for i in added_ids]
+    removed = [AddedRemovedItem(id=i, name=text_or(a_by_id[i].get("name"), i)) for i in removed_ids]
 
     modified: list[ModifiedItem] = []
     unchanged = 0
@@ -236,7 +237,7 @@ def _diff_component_list(
             modified.append(
                 ModifiedItem(
                     id=cid,
-                    name=str(b_by_id[cid].get("name", cid)),
+                    name=text_or(b_by_id[cid].get("name"), cid),
                     deltas=deltas,
                 ),
             )

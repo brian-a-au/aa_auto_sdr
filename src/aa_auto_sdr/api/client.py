@@ -20,7 +20,7 @@ from contextlib import contextmanager
 from dataclasses import dataclass
 from typing import Any
 
-import aanalytics2  # type: ignore[import-untyped]
+import aanalytics2
 
 from aa_auto_sdr.api.auth import credentials_to_aanalytics2_config
 from aa_auto_sdr.api.resilience import (
@@ -121,7 +121,8 @@ def _discover_companies(login: Any) -> list[Any]:
 
 def _page_number(params: Any) -> int:
     try:
-        return int((params or {}).get("page", 0))
+        page = (params or {}).get("page", 0)
+        return int(page)
     except (AttributeError, TypeError, ValueError):
         return 0
 

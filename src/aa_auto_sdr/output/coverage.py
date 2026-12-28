@@ -11,6 +11,7 @@ from dataclasses import dataclass
 from enum import StrEnum
 from typing import Any
 
+from aa_auto_sdr.core.text import text_or
 from aa_auto_sdr.output._helpers import stringify_cell
 from aa_auto_sdr.sdr.document import SdrDocument
 from aa_auto_sdr.sdr.quality import SeverityLevel, rule_id_for
@@ -137,7 +138,7 @@ def quality_status(quality: dict[str, Any] | None) -> QualityStatus:
             by_severity[sev] = int(raw_counts.get(sev, 0) or 0)
     else:
         for issue in issues:
-            sev = str(issue.get("severity", ""))
+            sev = text_or(issue.get("severity"), "")
             if sev in by_severity and not issue.get("excepted"):
                 by_severity[sev] += 1
     excepted_raw = summary.get("excepted")
@@ -173,7 +174,7 @@ QUALITY_ISSUE_COLUMNS: list[str] = [
 
 def issue_rule_id(issue: dict[str, Any]) -> str:
     """The finding's rule ID; derived from `type` for blocks that predate rule IDs."""
-    return str(issue.get("rule_id") or rule_id_for(str(issue.get("type", ""))))
+    return str(issue.get("rule_id") or rule_id_for(text_or(issue.get("type"), "")))
 
 
 def issue_exception_label(issue: dict[str, Any]) -> str:

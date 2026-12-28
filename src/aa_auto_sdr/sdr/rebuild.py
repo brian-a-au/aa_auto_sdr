@@ -28,16 +28,30 @@ from __future__ import annotations
 from dataclasses import MISSING, fields
 from datetime import datetime
 from pathlib import PurePosixPath, PureWindowsPath
-from typing import Any, Literal
+from typing import TYPE_CHECKING, Any, Literal, TypeVar
 
 from aa_auto_sdr.api import models
 from aa_auto_sdr.core.exceptions import AaAutoSdrError, SdrPayloadError, SnapshotCorruptError
 from aa_auto_sdr.sdr.document import COMPONENT_FAMILIES, FetchOutcomeMeta, RenderProvenance, SdrDocument
 
+if TYPE_CHECKING:
+    from _typeshed import DataclassInstance
+
+_Row = TypeVar("_Row", bound="DataclassInstance")
+
 PayloadKind = Literal["sdr_json", "envelope"]
 
+Component = (
+    models.CalculatedMetric
+    | models.ClassificationDataset
+    | models.Dimension
+    | models.Metric
+    | models.Segment
+    | models.VirtualReportSuite
+)
+
 # Family name -> model class, in COMPONENT_FAMILIES order.
-_FAMILY_MODELS: dict[str, type] = {
+_FAMILY_MODELS: dict[str, type[Component]] = {
     "calculated_metrics": models.CalculatedMetric,
     "classifications": models.ClassificationDataset,
     "dimensions": models.Dimension,
@@ -99,6 +113,33 @@ def document_from_payload(
     if payload_kind(payload) == "envelope":
         return _from_envelope(payload, rendered=rendered)
     return _from_sdr_json(payload, rendered=rendered)
+
+
+def check_shape(payload: dict[str, Any]) -> None:
+    """Check the parts that a reader of the saved JSON itself relies on: each
+    container has the right type and each row has an id.
+
+    `--push-to-notion` reads the JSON without a rebuild, so unlike
+    `document_from_payload` this lets a missing key or field through."""
+    err: type[AaAutoSdrError]
+    if payload_kind(payload) == "envelope":
+        err, components = SnapshotCorruptError, payload.get("components") or {}
+        degraded, partial = payload.get("degraded_components") or [], payload.get("partial_components") or {}
+        if not isinstance(components, dict) or not isinstance(degraded, list) or not isinstance(partial, dict):
+            raise err("'components' and 'partial_components' must be objects, and 'degraded_components' a list")
+        _envelope_fetch_status(degraded, partial, err)
+    else:
+        err, components = SdrPayloadError, payload
+        _sdr_json_fetch_status(payload.get("fetch_status") or {}, err)
+    for family in COMPONENT_FAMILIES:
+        rows = components.get(family) or []
+        if not isinstance(rows, list) or any(not isinstance(r, dict) or not isinstance(r.get("id"), str) for r in rows):
+            raise err(f"'{family}' must be a list of objects with a string 'id'")
+    quality = payload.get("quality")
+    if quality is not None:
+        if not isinstance(quality, dict):
+            raise err("'quality' must be an object or null")
+        _require_quality_parts(quality, err, label="saved")
 
 
 # --- shape-specific readers --------------------------------------------------
@@ -270,6 +311,7 @@ def _require_safe_rsid(rsid: str, field: str, err: type[AaAutoSdrError]) -> None
     unsafe = (
         not rsid
         or "\x00" in rsid
+        or any("\ud800" <= char <= "\udfff" for char in rsid)  # half a character: no file system takes it
         or "/" in rsid
         or "\\" in rsid
         or rsid.startswith(".")
@@ -301,18 +343,21 @@ def _rows(value: Any, family: str, err: type[AaAutoSdrError]) -> list[Any]:
     return out
 
 
-def _build_row(cls: type, row: dict[str, Any], where: str, err: type[AaAutoSdrError], *, id_field: str) -> Any:
+def _build_row(cls: type[_Row], row: dict[str, Any], where: str, err: type[AaAutoSdrError], *, id_field: str) -> _Row:
     ident = row.get(id_field)
     if not isinstance(ident, str) or not ident:
         raise err(f"{where} is missing a non-empty string '{id_field}'")
     kwargs: dict[str, Any] = {}
     for f in fields(cls):
-        check, type_name = _TYPE_CHECKS[f.type]  # type: ignore[index]
+        annotation = f.type
+        if not isinstance(annotation, str):
+            raise TypeError(f"{cls.__name__}.{f.name}: api/models.py must keep its annotations as text")
+        check, type_name = _TYPE_CHECKS[annotation]
         if f.name not in row:
             has_default = f.default is not MISSING or f.default_factory is not MISSING
             if has_default:
                 continue
-            if f.type.endswith("| None"):  # type: ignore[union-attr]
+            if annotation.endswith("| None"):
                 kwargs[f.name] = None
                 continue
             raise err(f"{where} ({ident!r}) is missing required field '{f.name}'")

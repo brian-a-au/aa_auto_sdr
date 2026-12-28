@@ -19,11 +19,28 @@ _AGENT_MODE_DEFAULTS: dict[str, str] = {
 }
 
 
+def _any_int(s: str) -> int:
+    """Any whole number, for an option with no bound or whose command checks the bound itself."""
+    return int(s)
+
+
 def _non_negative_int(s: str) -> int:
     v = int(s)
     if v < 0:
         raise argparse.ArgumentTypeError(f"must be non-negative, got {v}")
     return v
+
+
+def _non_empty(s: str) -> str:
+    """A text for which an empty value, e.g. from an unset shell variable, is a mistake."""
+    if not s:
+        raise argparse.ArgumentTypeError("must not be empty")
+    return s
+
+
+def _path(s: str) -> Path:
+    """A path. `Path("")` is the working folder, which nobody means with an empty value."""
+    return Path(_non_empty(s))
 
 
 def _positive_float(s: str) -> float:
@@ -184,7 +201,7 @@ def build_parser() -> argparse.ArgumentParser:
     actions.add_argument(
         "--explain-exit-code",
         metavar="CODE",
-        type=int,
+        type=_any_int,
         default=None,
         help="Print the meaning, likely causes, and remediation for an exit code",
     )
@@ -346,7 +363,7 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument(
         "--limit",
         default=None,
-        type=int,
+        type=_non_negative_int,
         metavar="N",
         help="Cap output to N records (list/inspect only; N>=0)",
     )
@@ -375,6 +392,7 @@ def build_parser() -> argparse.ArgumentParser:
     )
     p.add_argument(
         "--output",
+        type=_non_empty,
         default=None,
         metavar="PATH",
         help="Output path for list/inspect commands. '-' = stdout pipe.",
@@ -420,7 +438,7 @@ def build_parser() -> argparse.ArgumentParser:
     keep_group = p.add_mutually_exclusive_group()
     keep_group.add_argument(
         "--keep-last",
-        type=int,
+        type=_any_int,
         default=None,
         metavar="N",
         help="Retention: keep N most recent snapshots per RSID",
@@ -433,7 +451,7 @@ def build_parser() -> argparse.ArgumentParser:
     )
     p.add_argument(
         "--snapshot-dir",
-        type=Path,
+        type=_path,
         default=None,
         metavar="PATH",
         help=(
@@ -452,7 +470,7 @@ def build_parser() -> argparse.ArgumentParser:
     )
     p.add_argument(
         "--watch-threshold",
-        type=int,
+        type=_non_negative_int,
         default=1,
         metavar="N",
         help=(
@@ -477,7 +495,7 @@ def build_parser() -> argparse.ArgumentParser:
     )
     p.add_argument(
         "--git-message",
-        type=str,
+        type=_non_empty,
         default=None,
         metavar="TEXT",
         help="Override the auto-generated commit message. Requires --git-commit.",
@@ -486,7 +504,7 @@ def build_parser() -> argparse.ArgumentParser:
     # v1.16.0 — template-fill modifiers (NOT in any mutex group)
     p.add_argument(
         "--template",
-        type=Path,
+        type=_path,
         default=None,
         metavar="PATH",
         help=(
@@ -497,7 +515,7 @@ def build_parser() -> argparse.ArgumentParser:
     )
     p.add_argument(
         "--template-organization",
-        type=str,
+        type=_non_empty,
         default=None,
         metavar="NAME",
         help=("Organization name written to Glossary!C2. Defaults to the report suite name. Requires --template."),
@@ -539,6 +557,7 @@ def build_parser() -> argparse.ArgumentParser:
     )
     p.add_argument(
         "--diff-labels",
+        type=_non_empty,
         nargs=2,
         default=None,
         metavar=("A=LABEL_A", "B=LABEL_B"),
@@ -615,6 +634,7 @@ def build_parser() -> argparse.ArgumentParser:
     )
     p.add_argument(
         "--run-summary-json",
+        type=_non_empty,
         default=None,
         metavar="PATH",
         help="Emit a JSON run summary to PATH (or '-' for stdout)",
@@ -705,7 +725,7 @@ def build_parser() -> argparse.ArgumentParser:
     sample_grp = p.add_argument_group("batch sampling")
     sample_grp.add_argument(
         "--sample",
-        type=int,
+        type=_any_int,
         default=None,
         metavar="N",
         dest="sample_size",
@@ -713,7 +733,7 @@ def build_parser() -> argparse.ArgumentParser:
     )
     sample_grp.add_argument(
         "--sample-seed",
-        type=int,
+        type=_any_int,
         default=None,
         metavar="N",
         help="Integer seed for --sample RNG (default: non-deterministic).",
@@ -786,7 +806,7 @@ def build_parser() -> argparse.ArgumentParser:
     )
     quality_grp.add_argument(
         "--quality-policy",
-        type=Path,
+        type=_path,
         default=None,
         help="Path to a JSON quality-policy file. CLI flags win over policy values.",
     )
@@ -881,7 +901,7 @@ def build_parser() -> argparse.ArgumentParser:
     )
     notion_group.add_argument(
         "--notion-database-title",
-        type=str,
+        type=_non_empty,
         default=None,
         metavar="NAME",
         dest="notion_database_title",

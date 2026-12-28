@@ -32,8 +32,10 @@ Run these before you open a pull request. CI runs the same checks.
 
 ```bash
 uv run pytest tests/ -x -q -n auto
-uv run ruff check src/ tests/ scripts/
-uv run ruff format --check src/ tests/ scripts/
+uv run ruff check src/ tests/ scripts/ benchmarks/
+uv run ruff format --check src/ tests/ scripts/ benchmarks/
+uv run --group typecheck mypy
+uv lock --check
 ```
 
 CI runs the tests on Python 3.11 through 3.15 on Linux. It also runs them on
@@ -56,6 +58,28 @@ if a change breaks one of them.
   See `output/registry.py`.
 - Heavy packages, e.g., `pandas`, load only when a command needs them. This
   keeps `--version` and `--help` fast.
+
+### When a check fails
+
+These checks exist because each kind of bug happened here before. The message
+says what to change. Most of them read the parser, the writers, the exception
+classes or the models, so they include new code with no change to the tests.
+
+| Where | What it checks |
+| --- | --- |
+| `mypy`, `ruff` | Types of `src/`, a stated file encoding, and calls that have one safe home in this project |
+| `tests/meta/_code_rules.py` | Rules for this code base, each with an example of bad and good code |
+| `tests/contracts/` | Every command against every error, damaged file, flag value, unusual name and output format, with a stubbed Adobe and Notion |
+| `tests/docs/test_docs_*.py` | Commands, flags, exit codes, JSON examples and links in the docs against the code |
+| `tests/meta/test_workflow_rules.py`, `test_packaging_rules.py`, `test_test_rules.py` | The workflows, the package and the tests themselves |
+| `.github/workflows/scheduled-checks.yml` | Once a week: the newest dependencies, security advisories, and the repository settings |
+
+- A new command needs one line in `ACTIONS` in `tests/contracts/_harness.py`.
+  The tests name any other table that needs a line.
+- An exemption needs a reason, and it fails when it is no longer needed. Prefer
+  a fix to an exemption.
+- When you fix a bug, ask which general rule would have found it, and add the
+  rule and not only a test for that one case.
 
 The CLI flags, environment variables, profile layout, format names, and exit
 codes match the sister project

@@ -6,9 +6,21 @@ from aa_auto_sdr.core.exit_codes import EXPLANATIONS, ROWS, ExitCode
 
 
 def test_every_existing_exit_code_in_enum() -> None:
-    """Every code currently used by the CLI is in the enum."""
-    for value in (0, 1, 2, 10, 11, 12, 13, 14, 15, 16, 17):
-        assert ExitCode(value).value == value
+    """No code changes its number or goes away: scripts compare these."""
+    assert {code.value: code.name for code in ExitCode} == {
+        0: "OK",
+        1: "GENERIC",
+        2: "USAGE",
+        3: "WARN",
+        10: "CONFIG",
+        11: "AUTH",
+        12: "API",
+        13: "NOT_FOUND",
+        14: "PARTIAL_SUCCESS",
+        15: "OUTPUT",
+        16: "SNAPSHOT",
+        17: "QUALITY",
+    }
 
 
 def test_intenum_compares_to_int() -> None:

@@ -11,7 +11,6 @@ import pytest
 
 from aa_auto_sdr.core.exceptions import AaAutoSdrError, ApiError
 from aa_auto_sdr.core.exit_codes import ExitCode
-from aa_auto_sdr.pipeline._results import error_exit_code
 from aa_auto_sdr.pipeline.models import RunResult
 from aa_auto_sdr.pipeline.workers import run_parallel
 
@@ -54,7 +53,7 @@ def base_kwargs(tmp_path: Path, mock_client: MagicMock) -> dict:
 
 def test_exit_code_for_unmapped_error_falls_back_to_generic() -> None:
     """A bare AaAutoSdrError matches no mapped subclass; fallback is GENERIC."""
-    assert error_exit_code(AaAutoSdrError("boom")) == ExitCode.GENERIC.value
+    assert AaAutoSdrError("boom").exit_code == ExitCode.GENERIC
 
 
 # ---------------------------------------------------------------------------
@@ -241,7 +240,7 @@ def test_normal_keyboard_interrupt_cancels_and_reraises(base_kwargs: dict) -> No
         if rsid != "k1":
             # If the single worker picks up a later suite before the main
             # thread cancels, hold it so the cancel of the rest wins the race.
-            time.sleep(0.2)
+            time.sleep(0.2)  # noqa: TID251 — makes worker threads finish in a set order
         raise KeyboardInterrupt
 
     with (
@@ -279,7 +278,7 @@ def test_system_exit_from_worker_cancels_queue_and_reraises(base_kwargs: dict, f
             ran.append(rsid)
         if rsid == "x0":
             raise SystemExit(1)
-        time.sleep(0.05)
+        time.sleep(0.05)  # noqa: TID251 — makes worker threads finish in a set order
         return _success_result(rsid)
 
     rsids = [f"x{i}" for i in range(6)]

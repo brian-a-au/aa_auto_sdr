@@ -51,4 +51,6 @@ jobs:
             "$venv/bin/aa_auto_sdr" -V
             "$venv/bin/aa_auto_sdr" --exit-codes
             "$venv/bin/python" -m aa_auto_sdr --help >/dev/null
+            # The commands above import almost nothing.
+            "$venv/bin/python" scripts/import_every_module.py
           done

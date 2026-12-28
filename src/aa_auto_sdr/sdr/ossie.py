@@ -344,7 +344,7 @@ def build_ossie(doc: SdrDocument) -> tuple[dict[str, Any], dict[str, Any]]:
     # IDs are written as exact text, with no trimming and no change of case,
     # because sdr-grader compares them as text. Only the name and the source
     # use the trimmed form.
-    exact_rsid = suite.rsid if isinstance(suite.rsid, str) else rsid
+    exact_rsid = suite.rsid
     suite_name = _text(suite.name)
     model_name = slugify(rsid)
 

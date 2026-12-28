@@ -34,20 +34,43 @@ RUN_ID = uuid.uuid4().hex[:12]
 _atexit_registered = False
 
 
-_REDACTION_PATTERNS = (
-    # Character class covers URL-safe base64 (`-`, `_`) and standard base64 (`+`, `/`, `=`).
-    (re.compile(r"Bearer\s+[A-Za-z0-9._\-+/=]+", re.IGNORECASE), "Bearer [REDACTED]"),
-    (re.compile(r"Authorization:\s*[^\r\n]+", re.IGNORECASE), "Authorization: [REDACTED]"),
-    # The value runs to the next space, quote or `&`, so a value with `+`, `/`, `=` or `%` is covered whole.
-    (re.compile(r"client_secret=[^\s&'\"]+", re.IGNORECASE), "client_secret=[REDACTED]"),
-    (re.compile(r"access_token=[^\s&'\"]+", re.IGNORECASE), "access_token=[REDACTED]"),
-)
 _SENSITIVE_FIELDS = frozenset({"secret", "client_secret", "access_token", "authorization", "bearer"})
+_NAMES = "|".join(sorted(_SENSITIVE_FIELDS))
+# A quoted text with its escapes. The closing quote can be missing, since long texts are cut.
+_QUOTED = r"""(?:"(?:[^"\\]|\\.)*"?|'(?:[^'\\]|\\.)*'?)"""
+_REDACTION_PATTERNS = (
+    # JSON and Python dicts: "client_secret": "..."
+    (
+        re.compile(rf"""(["'])({_NAMES})\1\s*:\s*(?:{_QUOTED}|[^\s,}}]+)""", re.IGNORECASE),
+        r'\1\2\1: "[REDACTED]"',
+    ),
+    # Forms, URLs and keyword arguments. Without quotes the value runs to the next space, quote or `&`,
+    # so a value with `+`, `/`, `=` or `%` is covered whole.
+    (re.compile(rf"""\b({_NAMES})=(?:{_QUOTED}|[^\s&'"]+)""", re.IGNORECASE), r"\1=[REDACTED]"),
+    (re.compile(r"Bearer\s+\S+", re.IGNORECASE), "Bearer [REDACTED]"),
+    (re.compile(r"Authorization:\s*[^\r\n]+", re.IGNORECASE), "Authorization: [REDACTED]"),
+)
 _REDACTION_SENTINEL = "[log-redaction-error]"
+_hidden_values: dict[str, str] = {}
+
+
+def hide_values(values: dict[str, str]) -> None:
+    """Show each value of `values` as its replacement in later log records and error messages.
+
+    The patterns above only find a secret in a known context, such as
+    `client_secret=`. This finds the credential in use anywhere in a text.
+    The values of an earlier call are forgotten."""
+    from urllib.parse import quote
+
+    _hidden_values.clear()
+    for value, shown in values.items():
+        _hidden_values[value] = _hidden_values[quote(value, safe="", errors="replace")] = shown
 
 
 def _redact_text(text: str) -> str:
     try:
+        for value, shown in _hidden_values.items():
+            text = text.replace(value, shown)
         for pattern, replacement in _REDACTION_PATTERNS:
             text = re.sub(pattern, replacement, text)
         return text
@@ -82,7 +105,8 @@ class SensitiveDataFilter(logging.Filter):
     - **stack_info**: redacted in place when present.
     - **Sensitive attrs**: any record attribute whose name matches a
       known-sensitive field (``secret``, ``client_secret``, etc.) is replaced
-      with ``[REDACTED]``.
+      with ``[REDACTED]``. The text of any other ``extra`` value is redacted
+      like the message, because the JSON log format prints it.
 
     A regex failure surfaces as the sentinel ``[log-redaction-error]`` rather
     than leaking the raw value.
@@ -129,6 +153,8 @@ class SensitiveDataFilter(logging.Filter):
         for attr in list(vars(record)):
             if attr in _SENSITIVE_FIELDS or attr.lower() in _SENSITIVE_FIELDS:
                 setattr(record, attr, "[REDACTED]")
+            elif attr not in _RESERVED_LOGRECORD_FIELDS and isinstance(value := getattr(record, attr), str):
+                setattr(record, attr, _redact_text(value))
         record._redacted = True
         return True
 
@@ -212,6 +238,8 @@ class JSONFormatter(logging.Formatter):
         # (already redacted, safe to emit).
         if record.exc_text:
             payload["exc_text"] = record.exc_text
+        if record.stack_info:
+            payload["stack_info"] = record.stack_info
         try:
             return json.dumps(payload, default=str)
         except (TypeError, ValueError):
@@ -232,40 +260,37 @@ def infer_run_mode(ns: argparse.Namespace) -> str:
     """Map a parsed argparse Namespace to a run-mode string.
 
     Returns one of: 'diff', 'watch', 'trending', 'compare', 'batch', 'discovery', 'inspect', 'snapshot',
-    'profile', 'config', 'stats', 'interactive', 'render', 'single', 'other'.
+    'profile', 'config', 'stats', 'inventory', 'interactive', 'render', 'single', 'other'.
     """
-    if getattr(ns, "render_from", None):
+    if getattr(ns, "render_from", None) is not None:
         return "render"
-    if getattr(ns, "diff", None):
+    if getattr(ns, "diff", None) is not None:
         return "diff"
-    # These take their suites as positionals, so they come before batch and single.
     if getattr(ns, "watch", False):
         return "watch"
-    if getattr(ns, "trending_window", None):
+    if getattr(ns, "trending_window", None) is not None:
         return "trending"
     if getattr(ns, "compare_with_prev", False):
         return "compare"
-    if getattr(ns, "batch", None) or len(getattr(ns, "rsids", []) or []) > 1:
-        return "batch"
     if getattr(ns, "list_reportsuites", False) or getattr(ns, "list_virtual_reportsuites", False):
         return "discovery"
     if (
-        getattr(ns, "describe_reportsuite", None)
-        or getattr(ns, "list_metrics", None)
-        or getattr(ns, "list_dimensions", None)
-        or getattr(ns, "list_segments", None)
-        or getattr(ns, "list_calculated_metrics", None)
-        or getattr(ns, "list_classification_datasets", None)
+        getattr(ns, "describe_reportsuite", None) is not None
+        or getattr(ns, "list_metrics", None) is not None
+        or getattr(ns, "list_dimensions", None) is not None
+        or getattr(ns, "list_segments", None) is not None
+        or getattr(ns, "list_calculated_metrics", None) is not None
+        or getattr(ns, "list_classification_datasets", None) is not None
     ):
         return "inspect"
     if getattr(ns, "list_snapshots", False) or getattr(ns, "prune_snapshots", False):
         return "snapshot"
     if (
-        getattr(ns, "profile_add", None)
-        or getattr(ns, "profile_test", None)
-        or getattr(ns, "profile_show", None)
+        getattr(ns, "profile_add", None) is not None
+        or getattr(ns, "profile_test", None) is not None
+        or getattr(ns, "profile_show", None) is not None
         or getattr(ns, "profile_list", False)
-        or getattr(ns, "profile_import", None)
+        or getattr(ns, "profile_import", None) is not None
     ):
         return "profile"
     if (
@@ -277,26 +302,27 @@ def infer_run_mode(ns: argparse.Namespace) -> str:
         return "config"
     if getattr(ns, "stats", False):
         return "stats"
+    if getattr(ns, "inventory_summary", False):
+        return "inventory"
     if getattr(ns, "interactive", False):
         return "interactive"
+    # Generation has no flag of its own, so it comes after every action that takes suites.
+    if getattr(ns, "batch", None) or len(getattr(ns, "rsids", []) or []) > 1:
+        return "batch"
     if getattr(ns, "rsids", []):
         return "single"
     return "other"
 
 
-# Path separators keep an identifier one filename component. On Windows a ':'
-# would also open an NTFS alternate data stream and hide the log, so it goes too.
-# Other names the OS rejects fall back to console-only logging.
-_LOG_NAME_REPLACED_CHARS: tuple[str, ...] = tuple(c for c in (os.sep, os.altsep) if c) + (
-    (":",) if os.name == "nt" else ()
-)
+# Windows refuses these in a file name, or, for ":", writes the text where no
+# folder listing shows it. They are replaced everywhere, so that one identifier
+# gives one log name on every system.
+_NOT_IN_A_FILE_NAME = re.compile(r'[<>:"/\\|?*\x00-\x1f]')
 
 
 def _safe_log_component(text: str) -> str:
-    """Replace path separators (and ':' on Windows) so an identifier stays one filename component."""
-    for char in _LOG_NAME_REPLACED_CHARS:
-        text = text.replace(char, "_")
-    return text
+    """Replace the characters that some system refuses, so an identifier stays one filename component."""
+    return _NOT_IN_A_FILE_NAME.sub("_", text)
 
 
 def _log_filename(run_mode: str, ns: argparse.Namespace, ts: str) -> str:
@@ -382,6 +408,7 @@ def setup_logging(
                 maxBytes=LOG_FILE_MAX_BYTES,
                 backupCount=LOG_FILE_BACKUP_COUNT,
                 encoding="utf-8",
+                errors="backslashreplace",  # a name from a saved file can hold half a character
             )
         except OSError as exc:
             print(  # noqa: T201

@@ -15,7 +15,7 @@ from aa_auto_sdr.api import fetch
 from aa_auto_sdr.api.client import AaClient
 from aa_auto_sdr.api.resilience import RetryPolicy
 from aa_auto_sdr.cli._filters import apply_filters
-from aa_auto_sdr.cli.list_output import render_records
+from aa_auto_sdr.cli.list_output import reject_list_options, render_records
 from aa_auto_sdr.core import credentials
 from aa_auto_sdr.core.exceptions import (
     AaAutoSdrError,
@@ -58,6 +58,17 @@ def run_list_reportsuites(
     )
     exit_code = ExitCode.GENERIC.value
     try:
+        refused = reject_list_options(
+            format_name=format_name,
+            output=_resolve_output(output),
+            sort_field=sort_field,
+            limit=limit,
+            sort_allowlist=_REPORTSUITES_SORT_ALLOWLIST,
+        )
+        if refused is not None:
+            exit_code = refused
+            return exit_code
+
         try:
             creds = credentials.resolve(profile=profile)
         except ConfigError as e:
@@ -87,7 +98,7 @@ def run_list_reportsuites(
             return exit_code
         except AaAutoSdrError as e:
             print(f"error: {e}", flush=True, file=sys.stderr)
-            exit_code = ExitCode.GENERIC.value
+            exit_code = e.exit_code.value
             return exit_code
         # Convert to dicts for the existing renderer (which expects dict-shaped rows).
         suites = [{"rsid": s.rsid, "name": s.name or ""} for s in summaries]
@@ -137,6 +148,17 @@ def run_list_virtual_reportsuites(
     )
     exit_code = ExitCode.GENERIC.value
     try:
+        refused = reject_list_options(
+            format_name=format_name,
+            output=_resolve_output(output),
+            sort_field=sort_field,
+            limit=limit,
+            sort_allowlist=_VRS_SORT_ALLOWLIST,
+        )
+        if refused is not None:
+            exit_code = refused
+            return exit_code
+
         try:
             creds = credentials.resolve(profile=profile)
         except ConfigError as e:
@@ -166,7 +188,7 @@ def run_list_virtual_reportsuites(
             return exit_code
         except AaAutoSdrError as e:
             print(f"error: {e}", flush=True, file=sys.stderr)
-            exit_code = ExitCode.GENERIC.value
+            exit_code = e.exit_code.value
             return exit_code
         # Convert to dicts for the existing renderer (which expects dict-shaped rows).
         normalized = [{"id": s.id, "name": s.name or "", "parent_rsid": s.parent_rsid} for s in summaries]

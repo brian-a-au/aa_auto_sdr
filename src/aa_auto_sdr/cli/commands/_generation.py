@@ -24,17 +24,18 @@ from aa_auto_sdr.core.exceptions import (
     AuthError,
     ConfigError,
     OutputError,
-    ReportSuiteNotFoundError,
 )
 from aa_auto_sdr.core.exit_codes import ExitCode
 from aa_auto_sdr.core.run_summary import PerRsidResult, RunSummary
 from aa_auto_sdr.core.version import __version__
 from aa_auto_sdr.output import registry
 from aa_auto_sdr.output.error_envelope import emit_error_envelope
+from aa_auto_sdr.pipeline._results import quality_report_file
 
 if TYPE_CHECKING:
     from aa_auto_sdr.api.client import AaClient
     from aa_auto_sdr.api.resilience import RetryPolicy
+    from aa_auto_sdr.sdr.quality import QualityReportFormat
     from aa_auto_sdr.snapshot.git import GitOpResult
     from aa_auto_sdr.snapshot.retention import RetentionPolicy
 
@@ -87,7 +88,7 @@ def write_run_summary(
     else:
         payload = _json.dumps(summary.to_dict(), sort_keys=True, indent=2)
         try:
-            atomic_write_text(Path(run_summary_json), payload + "\n")
+            atomic_write_text(Path(run_summary_json), payload + "\n", encoding="utf-8")
         except OSError as exc:
             reason = exc.strerror or str(exc)
             error = type(exc)(exc.errno, reason, run_summary_json) if exc.errno is not None else exc
@@ -211,7 +212,7 @@ def check_options(
     is_pipe: bool,
     metrics_only: bool,
     dimensions_only: bool,
-    quality_report: str | None,
+    quality_report: QualityReportFormat | None,
     dry_run: bool,
     snapshots: SnapshotPlan,
 ) -> ExitCode | None:
@@ -345,13 +346,8 @@ def print_ambiguous_match(identifier: str, exc: AmbiguousMatchError) -> None:
 
 def label_and_code(exc: AaAutoSdrError) -> tuple[str, ExitCode]:
     """The stderr label and the exit code for an error from one suite."""
-    if isinstance(exc, ReportSuiteNotFoundError):
-        return "error", ExitCode.NOT_FOUND
-    if isinstance(exc, ApiError):
-        return "api error", ExitCode.API
-    if isinstance(exc, OutputError):
-        return "output error", ExitCode.OUTPUT
-    return "error", ExitCode.GENERIC
+    label = "api error" if isinstance(exc, ApiError) else "output error" if isinstance(exc, OutputError) else "error"
+    return label, exc.exit_code
 
 
 def git_failure(git_op: GitOpResult) -> str:
@@ -359,7 +355,13 @@ def git_failure(git_op: GitOpResult) -> str:
 
 
 def print_planned_files(
-    rsids: list[str], formats: list[str], *, output_dir: Path, captured_at: datetime, snapshot_folder: Path | None
+    rsids: list[str],
+    formats: list[str],
+    *,
+    output_dir: Path,
+    captured_at: datetime,
+    snapshot_folder: Path | None,
+    quality_report: QualityReportFormat | None,
 ) -> None:
     """The file list of a dry run: what the real run would write for each suite."""
     print("DRY RUN — would generate:", flush=True)
@@ -395,3 +397,5 @@ def print_planned_files(
             print(
                 f"  {snapshot_path(snapshot_dir=snapshot_folder, rsid=rsid, captured_at_iso=captured_at.isoformat())}"
             )
+        if quality_report is not None:
+            print(f"  {quality_report_file(output_dir, rsid=rsid, captured_at=captured_at, fmt=quality_report)}")

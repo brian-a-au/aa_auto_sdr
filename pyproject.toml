@@ -107,6 +107,17 @@ dev = [
     # brings pydantic and PyYAML into the dev environment only.
     "apache-ossie",
 ]
+# mypy and the stubs for the third-party packages. Only the type check installs
+# this group (`uv run --locked --no-dev --group typecheck mypy`), so the test
+# matrix does not depend on it. [tool.mypy] holds the settings.
+typecheck = [
+    "mypy>=2.5",
+    # Ships its own types. The `notion` extra is optional, so name it here too.
+    "notion-client>=3.0.0",
+    "pandas-stubs>=3.1.2",
+    "types-openpyxl>=3.1.5",
+    "types-requests>=2.33",
+]
 
 [tool.uv.sources]
 apache-ossie = { git = "https://github.com/apache/ossie", subdirectory = "python", rev = "d168c31c3295a4b8d01e6061d6ad8b7ea8a99fcc" }
@@ -120,12 +131,17 @@ src = ["src", "tests", "scripts"]
 extend-exclude = ["scripts/dependabot_review.py"]
 
 [tool.ruff.lint]
+# Preview rules are off, except those that `select` names in full.
+preview = true
+explicit-preview-rules = true
 select = [
     "E", "W", "F", "I", "UP", "B", "SIM", "RUF",
     "PERF", "DTZ", "RET", "S", "C4", "PT", "PIE", "ISC",
     "TID", "A", "PLE", "RSE", "PLW", "T", "LOG", "ARG",
     "FURB", "FLY", "FA", "YTT", "PD", "SLOT", "ICN",
     "EXE", "INT", "INP", "ERA", "Q", "COM", "TCH",
+    "PGH",      # `type: ignore` and `noqa` must name their rule
+    "PLW1514",  # text files are opened with an explicit encoding (a preview rule)
 ]
 ignore = [
     "E501",    # line too long (formatter handles)
@@ -142,6 +158,20 @@ ignore = [
     "TC003",
 ]
 
+# Each of these has one home, which carries a `noqa: TID251` with the reason. RUF100
+# reports a `noqa` that is no longer needed. Rules that need more than a name are in
+# tests/meta/test_code_rules.py.
+[tool.ruff.lint.flake8-tidy-imports.banned-api]
+"aanalytics2.LegacyAnalytics".msg = "It calls the 1.4 API. This tool uses only the 2.0 API."
+"csv.writer".msg = "Use `csv_text` in output/_helpers.py. It makes formulas in user text harmless."
+"csv.DictWriter".msg = "Use `csv_text` in output/_helpers.py. It makes formulas in user text harmless."
+"dotenv.load_dotenv".msg = "It searches parent folders and changes the environment. Read the file in the working folder as a source of its own."
+"dotenv.dotenv_values".msg = "Read `.env` only in core/credentials.py and output/notion_client_guard.py."
+"getpass.getpass".msg = "Use `ask(prompt, hidden=True)` in core/_confirm.py. It handles Ctrl+C and Ctrl+D."
+"tempfile.mkstemp".msg = "It makes files with mode 0600. Use core/atomic_io.py or `write_json`."
+"tempfile.NamedTemporaryFile".msg = "It makes files with mode 0600. Use core/atomic_io.py or `write_json`."
+"time.sleep".msg = "Tests use a fake clock or an event. In src, wait only in the retry layer and the watch loop."
+
 [tool.ruff.lint.per-file-ignores]
 "src/aa_auto_sdr/__main__.py"          = ["T201"]
 "src/aa_auto_sdr/cli/main.py"          = ["T201"]
@@ -154,6 +184,73 @@ ignore = [
 "scripts/*.py"                         = ["T201"]
 "benchmarks/*.py"                      = ["T201", "INP001"]
 
+[tool.mypy]
+files = ["src", "tests", "scripts", "benchmarks"]
+explicit_package_bases = true
+mypy_path = "src"
+python_version = "3.11"
+strict = true
+warn_unreachable = true
+enable_error_code = [
+    "possibly-undefined",
+    "redundant-expr",
+    "truthy-bool",
+    "truthy-iterable",
+    "unused-awaitable",
+    "ignore-without-code",
+    "exhaustive-match",
+]
+
+# These packages ship no types and have no stubs on PyPI. Name each one here, so
+# that a new untyped dependency is an error and not a silent `Any`.
+[[tool.mypy.overrides]]
+module = ["aanalytics2", "xlsxwriter.*"]
+ignore_missing_imports = true
+
+# Outside src/ only wrong calls are errors, e.g., an argument that Python 3.11 does
+# not have, or one that a function in src/ no longer has. Tests replace objects
+# with stubs all the time, so the other codes would only make noise.
+[[tool.mypy.overrides]]
+module = ["tests.*", "scripts.*", "benchmarks.*"]
+allow_any_generics = true
+allow_untyped_calls = true
+allow_untyped_decorators = true
+allow_untyped_defs = true
+allow_incomplete_defs = true
+warn_return_any = false
+warn_unreachable = false
+warn_unused_ignores = false
+strict_equality = false
+extra_checks = false
+disable_error_code = [
+    "arg-type",
+    "assignment",
+    "attr-defined",
+    "call-overload",
+    "dict-item",
+    "empty-body",
+    "exhaustive-match",
+    "func-returns-value",
+    "ignore-without-code",
+    "import-not-found",  # pytest is not in the typecheck group
+    "import-untyped",
+    "index",
+    "list-item",
+    "method-assign",
+    "misc",
+    "operator",
+    "possibly-undefined",
+    "redundant-expr",
+    "return-value",
+    "str-bytes-safe",
+    "truthy-bool",
+    "truthy-iterable",
+    "type-var",
+    "union-attr",
+    "valid-type",
+    "var-annotated",
+]
+
 [tool.pytest.ini_options]
 testpaths = ["tests"]
 addopts = "-q --cov=aa_auto_sdr --cov-report=term-missing --cov-fail-under=90"
@@ -162,4 +259,11 @@ markers = [
     "integration: end-to-end with mocked SDK",
     "smoke: subprocess CLI smoke tests",
     "e2e: real-API tests, gated by env var",
+]
+filterwarnings = [
+    # CI sets PYTHONWARNDEFAULTENCODING=1. Python then warns when text is read or
+    # written without `encoding=`. That is an error in the package, and nothing
+    # to act on in a dependency. The last line that matches wins.
+    "ignore::EncodingWarning",
+    "error::EncodingWarning:aa_auto_sdr",
 ]

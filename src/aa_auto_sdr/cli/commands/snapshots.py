@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import logging
+import os
 import sys
 import time
 from pathlib import Path
@@ -19,6 +20,15 @@ from aa_auto_sdr.snapshot.store import (
 )
 
 logger = logging.getLogger(__name__)
+
+
+def _snapshot_folder(profile: str | None, snapshot_dir: Path | None) -> Path:
+    """The active snapshot folder: --snapshot-dir, else the folder of the profile."""
+    if snapshot_dir is not None:
+        return snapshot_dir
+    if not profile:
+        raise ConfigError("the snapshot folder needs --profile or --snapshot-dir")
+    return profiles.snapshot_dir(profile)
 
 
 def list_run(
@@ -45,7 +55,7 @@ def list_run(
             )
             exit_code = ExitCode.CONFIG.value
             return exit_code
-        snap_dir = snapshot_dir or profiles.snapshot_dir(profile)
+        snap_dir = _snapshot_folder(profile, snapshot_dir)
         files = list_snapshots(snap_dir, rsid=rsid)
         fmt = format_name or "table"
         if fmt == "json":
@@ -55,10 +65,11 @@ def list_run(
             if not files:
                 print("(no snapshots)")
             else:
-                print(f"{'RSID':<20}  {'CAPTURED_AT':<32}  PATH")
-                for p in files:
-                    row = _to_row(p)
-                    print(f"{row['rsid']:<20}  {row['captured_at']:<32}  {row['path']}")
+                rows = [_to_row(p) for p in files]
+                width = max([20, *(len(row["rsid"]) for row in rows)])
+                print(f"{'RSID':<{width}}  {'CAPTURED_AT':<32}  PATH")
+                for row in rows:
+                    print(f"{row['rsid']:<{width}}  {row['captured_at']:<32}  {row['path']}")
         else:
             print(
                 f"error: --list-snapshots format must be json|table (got '{fmt}')",
@@ -127,7 +138,7 @@ def prune_run(
             exit_code = ExitCode.CONFIG.value
             return exit_code
         try:
-            snap_dir = snapshot_dir or profiles.snapshot_dir(profile)
+            snap_dir = _snapshot_folder(profile, snapshot_dir)
         except ConfigError as exc:
             from aa_auto_sdr.core import credentials
 
@@ -135,6 +146,7 @@ def prune_run(
             exit_code = ExitCode.CONFIG.value
             return exit_code
 
+        would_delete: list[Path] = []
         if not dry_run:
             from aa_auto_sdr.core._confirm import confirm
 
@@ -163,6 +175,11 @@ def prune_run(
             print(f"{label}: {len(deleted)} snapshots")
             for p in deleted:
                 print(f"  {p}")
+        kept = [str(path) for path in would_delete if os.path.lexists(path)]
+        if kept:
+            print(f"error: could not delete {len(kept)} snapshots: {', '.join(kept)}", flush=True, file=sys.stderr)
+            exit_code = ExitCode.SNAPSHOT.value
+            return exit_code
         exit_code = ExitCode.OK.value
         return exit_code
     finally:

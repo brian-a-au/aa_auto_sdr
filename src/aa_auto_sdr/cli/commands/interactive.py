@@ -17,6 +17,7 @@ from aa_auto_sdr.api import fetch
 from aa_auto_sdr.api.client import AaClient
 from aa_auto_sdr.api.resilience import RetryPolicy
 from aa_auto_sdr.core import credentials
+from aa_auto_sdr.core._confirm import PromptEnd, ask
 from aa_auto_sdr.core.exceptions import ApiError, AuthError, ConfigError
 from aa_auto_sdr.core.exit_codes import ExitCode
 
@@ -67,16 +68,11 @@ def run(*, profile: str | None, retry_policy: RetryPolicy | None = None) -> int:
         for i, s in enumerate(summaries, start=1):
             print(f"  [{i}] {s.rsid}  —  {s.name or ''}", file=sys.stderr)
 
-        # The prompt goes to stderr too; input("...") would write it to stdout.
-        print("Select index (1-N) or 'all': ", end="", file=sys.stderr, flush=True)
-        try:
-            choice = input().strip().lower()
-        except KeyboardInterrupt:
+        answer = ask("Select index (1-N) or 'all': ")
+        if isinstance(answer, PromptEnd):
             exit_code = 130
             return exit_code
-        except EOFError:
-            exit_code = 130
-            return exit_code
+        choice = answer.lower()
 
         if choice == "all":
             chosen = [s.rsid for s in summaries]

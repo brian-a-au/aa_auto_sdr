@@ -35,19 +35,19 @@ def _json_escape(exc: UnicodeError) -> tuple[str, int]:
 
 
 def _soften_stdout_errors() -> None:
-    """On a stdout that is not UTF-8, write characters it cannot encode as
-    \\uXXXX escapes instead of raising UnicodeEncodeError.
+    """Write characters that stdout cannot encode as \\uXXXX escapes instead of
+    raising UnicodeEncodeError.
 
     Python 3.11-3.14 on Windows uses the ANSI code page (cp1252) when stdout
     is a pipe or file, so a single glyph or non-Latin name killed the
-    command. Output a UTF-8 stdout can carry is never touched."""
+    command. A UTF-8 stdout can carry everything but half of a surrogate
+    pair, which a damaged name can hold; all other output is not touched."""
     stream = sys.stdout
     reconfigure = getattr(stream, "reconfigure", None)
     if reconfigure is None or getattr(stream, "errors", None) != "strict":
         return
     try:
-        if codecs.lookup(stream.encoding).name == "utf-8":
-            return
+        codecs.lookup(stream.encoding)
     except (LookupError, TypeError):
         return
     codecs.register_error(_STDOUT_ERRORS, _json_escape)

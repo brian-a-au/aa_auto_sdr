@@ -68,13 +68,13 @@ def test_dataframe_and_raw_paths_agree_on_missing_cells():
     DataFrame compatibility and the VRS fetcher."""
     import pandas as pd
 
-    from aa_auto_sdr.api.fetch import _records, _str_or_none
+    from aa_auto_sdr.api.fetch import _response_rows, _str_or_none
 
     # Ragged rows: the second lacks 'description'. DataFrame.to_dict fills NaN.
     df = pd.DataFrame([{"id": "a", "description": "d"}, {"id": "b"}])
-    df_recs = _records(df)
+    df_recs = _response_rows(df, component_type="segment")
     assert isinstance(df_recs[1]["description"], float)  # NaN reaches the helper
     assert _str_or_none(df_recs[1], "description") is None  # helper neutralizes it
 
-    raw_recs = _records([{"id": "a", "description": "d"}, {"id": "b"}])
+    raw_recs = _response_rows([{"id": "a", "description": "d"}, {"id": "b"}], component_type="segment")
     assert _str_or_none(raw_recs[1], "description") is None  # raw path is clean

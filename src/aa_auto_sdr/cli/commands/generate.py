@@ -9,7 +9,7 @@ import time
 from collections.abc import Callable
 from datetime import UTC, datetime
 from pathlib import Path
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Any
 
 from aa_auto_sdr.api import fetch
 from aa_auto_sdr.api.client import AaClient
@@ -45,7 +45,7 @@ from aa_auto_sdr.output.error_envelope import emit_error_envelope
 from aa_auto_sdr.pipeline import single
 from aa_auto_sdr.sdr.builder import ComponentFilter, build_sdr
 from aa_auto_sdr.sdr.definitions import enrich_payload
-from aa_auto_sdr.sdr.quality import QualityRules, SeverityLevel
+from aa_auto_sdr.sdr.quality import QualityReportFormat, QualityRules, SeverityLevel
 
 if TYPE_CHECKING:
     from aa_auto_sdr.pipeline.models import RunResult
@@ -75,9 +75,9 @@ def run(
     retry_policy: RetryPolicy | None = None,  # v1.7.0 — shared retry budget
     audit_naming: bool = False,  # v1.9.0
     flag_stale: bool = False,  # v1.9.0
-    name_match: str = "insensitive",  # v1.9.0
+    name_match: fetch.NameMatchStrategy = "insensitive",  # v1.9.0
     fail_on_quality: str | None = None,  # v1.12.0
-    quality_report: str | None = None,  # v1.12.0
+    quality_report: QualityReportFormat | None = None,  # v1.12.0
     quality_rules: QualityRules | None = None,
     git_commit: bool = False,  # v1.15.0
     git_push: bool = False,  # v1.15.0
@@ -168,9 +168,9 @@ def _run_impl(
     retry_policy: RetryPolicy | None = None,
     audit_naming: bool = False,  # v1.9.0
     flag_stale: bool = False,  # v1.9.0
-    name_match: str = "insensitive",  # v1.9.0
+    name_match: fetch.NameMatchStrategy = "insensitive",  # v1.9.0
     fail_on_quality: str | None = None,  # v1.12.0
-    quality_report: str | None = None,  # v1.12.0
+    quality_report: QualityReportFormat | None = None,  # v1.12.0
     quality_rules: QualityRules | None = None,
     git_commit: bool = False,  # v1.15.0
     git_push: bool = False,  # v1.15.0
@@ -228,7 +228,7 @@ def _run_impl(
 
     # resolve_rsid fills this with the listing it fetches, so each build below
     # reads its report suite row from it instead of listing again.
-    listing: list[dict] = []
+    listing: list[dict[str, Any]] = []
     rsids = _resolve_rsids(client, rsid, name_match=name_match, listing=listing, is_pipe=is_pipe)
     if isinstance(rsids, ExitCode):
         emit_timings_if_enabled(show_timings=show_timings)
@@ -245,7 +245,14 @@ def _run_impl(
     )
 
     if dry_run:
-        return _preview(record, rsids, output_dir=output_dir, captured_at=captured_at, snapshots=snapshots)
+        return _preview(
+            record,
+            rsids,
+            output_dir=output_dir,
+            captured_at=captured_at,
+            snapshots=snapshots,
+            quality_report=quality_report,
+        )
 
     component_filter = ComponentFilter.from_args(metrics_only=metrics_only, dimensions_only=dimensions_only)
     report_suites = listing or None
@@ -310,7 +317,12 @@ def _run_impl(
 
 
 def _resolve_rsids(
-    client: AaClient, identifier: str, *, name_match: str, listing: list[dict], is_pipe: bool
+    client: AaClient,
+    identifier: str,
+    *,
+    name_match: fetch.NameMatchStrategy,
+    listing: list[dict[str, Any]],
+    is_pipe: bool,
 ) -> list[str] | ExitCode:
     """The RSIDs that `identifier` matches, or the exit code after printing the error.
 
@@ -347,13 +359,24 @@ def _resolve_rsids(
 
 
 def _preview(
-    record: RunRecord, rsids: list[str], *, output_dir: Path, captured_at: datetime, snapshots: SnapshotPlan
+    record: RunRecord,
+    rsids: list[str],
+    *,
+    output_dir: Path,
+    captured_at: datetime,
+    snapshots: SnapshotPlan,
+    quality_report: QualityReportFormat | None,
 ) -> int:
     """Preview-only path (v1.2): credentials resolved + auth round-trip done +
     RSID resolved → list what would be written and exit. No component
     fetches (the heavy AA calls), no file writes, no snapshot writes."""
     print_planned_files(
-        rsids, record.formats, output_dir=output_dir, captured_at=captured_at, snapshot_folder=snapshots.folder
+        rsids,
+        record.formats,
+        output_dir=output_dir,
+        captured_at=captured_at,
+        snapshot_folder=snapshots.folder,
+        quality_report=quality_report,
     )
     print("(no files were written; remove --dry-run to execute)", flush=True)
     for rsid in rsids:
@@ -377,23 +400,25 @@ def _run_to_stdout(
 
     def stop(rsid: str, exc: AaAutoSdrError, *, name: str | None = None) -> int:
         _, code = label_and_code(exc)
-        emit_error_envelope(exc, code.value)
         record.add(rsid, name=name, error=str(exc))
-        return record.close_with(code)
+        record.close()  # first, because the envelope is the last line on stderr
+        emit_error_envelope(exc, code.value)
+        return code.value
 
-    docs: list[dict] = []
+    docs: list[dict[str, Any]] = []
     gate_failed = False
     for rsid in rsids:
         try:
             with timings.Timer(f"build:{rsid}"):
                 doc = build(rsid)
-        except (ReportSuiteNotFoundError, ApiError) as e:
+        except AaAutoSdrError as e:
             return stop(rsid, e)
         payload = doc.to_dict()
         # stdout matches the --format json file (derived definition
         # fields + references); the snapshot below keeps the plain payload.
         docs.append(enrich_payload(doc, payload))
-        if quality_gate and doc.quality is not None and doc.quality.get("summary", {}).get("verdict") == "fail":
+        verdict = str((doc.quality or {}).get("summary", {}).get("verdict") or "")
+        if quality_gate and verdict == "fail":
             gate_failed = True
         saved: Path | None = None
         if snapshots.folder is not None:
@@ -403,7 +428,11 @@ def _run_to_stdout(
                 saved = snapshot_store.save_snapshot(doc, snapshot_dir=snapshots.folder, payload=payload)
             except OutputError as e:
                 return stop(rsid, e, name=doc.report_suite.name)
-        record.add(rsid, name=doc.report_suite.name, snapshot=saved)
+            except ValueError as e:
+                # The data cannot be saved, e.g. a name that is not valid Unicode.
+                error = OutputError(f"snapshot write failed for rsid={rsid} at {snapshots.folder}: {e}")
+                return stop(rsid, error, name=doc.report_suite.name)
+        record.add(rsid, name=doc.report_suite.name, snapshot=saved, quality_verdict=verdict)
 
     sys.stdout.write(_json.dumps(docs[0] if len(rsids) == 1 else docs, indent=2, default=str) + "\n")
     sys.stdout.flush()
@@ -422,8 +451,9 @@ def _run_to_stdout(
                     push=snapshots.git_push,
                 )
             if not git_op.ok:
+                record.close()
                 emit_error_envelope(SnapshotError(git_failure(git_op)), ExitCode.SNAPSHOT.value)
-                return record.close_with(ExitCode.SNAPSHOT)
+                return ExitCode.SNAPSHOT.value
 
     if not _prune(snapshots, rsids, is_pipe=True):
         return record.close_with(ExitCode.CONFIG)
@@ -529,5 +559,13 @@ def _apply_auto_prune(
     if policy is None:
         return ExitCode.CONFIG.value
     for rs in rsids:
-        prune_snapshots(snapshot_dir, policy, rsid=rs)
+        try:
+            prune_snapshots(snapshot_dir, policy, rsid=rs)
+        except (OSError, SnapshotError) as exc:  # the report is written, so the run goes on, as in a batch
+            logger.warning(
+                "prune failed rsid=%s error_class=%s",
+                rs,
+                type(exc).__name__,
+                extra={"rsid": rs, "error_class": type(exc).__name__},
+            )
     return ExitCode.OK.value

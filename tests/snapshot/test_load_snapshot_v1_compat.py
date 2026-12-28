@@ -34,6 +34,7 @@ def _write_v1_envelope(path: Path) -> Path:
                 },
             },
         ),
+        encoding="utf-8",
     )
     return path
 
@@ -66,6 +67,7 @@ def _write_v2_envelope(path: Path) -> Path:
                 },
             },
         ),
+        encoding="utf-8",
     )
     return path
 

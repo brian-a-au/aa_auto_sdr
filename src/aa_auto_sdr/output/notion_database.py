@@ -14,8 +14,9 @@ from __future__ import annotations
 
 import logging
 from dataclasses import dataclass, field
-from typing import Any
+from typing import Any, NotRequired, TypedDict
 
+from aa_auto_sdr.output.notion_blocks import rich_text
 from aa_auto_sdr.sdr.document import SdrDocument
 
 logger = logging.getLogger(__name__)
@@ -23,7 +24,7 @@ logger = logging.getLogger(__name__)
 # Module-level cache: database_id → (data_source_id, db_properties).
 # Populated lazily by _resolve_data_source; cleared between tests (and on
 # explicit refresh) via clear_data_source_cache().
-_DATA_SOURCE_CACHE: dict[str, tuple[str, dict]] = {}
+_DATA_SOURCE_CACHE: dict[str, tuple[str, dict[str, Any]]] = {}
 
 
 def clear_data_source_cache() -> None:
@@ -36,10 +37,19 @@ def clear_data_source_cache() -> None:
     _DATA_SOURCE_CACHE.clear()
 
 
+class PropertySpec(TypedDict):
+    """One property of the registry database."""
+
+    type: str
+    required: bool
+    definition: dict[str, dict[str, Any]]
+    hint: NotRequired[str]
+
+
 # Single source of truth for the registry database schema. The upsert payload,
 # the repair command (--notion-repair-database), and the cheatsheet
 # (--notion-print-database-schema) all derive from this table.
-PROPERTY_SCHEMA: dict[str, dict] = {
+PROPERTY_SCHEMA: dict[str, PropertySpec] = {
     "Name": {"type": "title", "required": True, "definition": {"title": {}}},
     "RSID": {"type": "rich_text", "required": True, "definition": {"rich_text": {}}},
     "Last Updated": {"type": "date", "required": True, "definition": {"date": {}}},
@@ -78,11 +88,11 @@ class NotionRegistryError(Exception):
 
 
 def _rich_text(content: str) -> dict[str, Any]:
-    return {"rich_text": [{"type": "text", "text": {"content": content}}]}
+    return {"rich_text": rich_text(content)}
 
 
 def _title(content: str) -> dict[str, Any]:
-    return {"title": [{"type": "text", "text": {"content": content}}]}
+    return {"title": rich_text(content)}
 
 
 def _detail_page_url(page_id: str) -> str:
@@ -142,7 +152,9 @@ def build_row_properties(doc: SdrDocument, detail_page_id: str | None, company: 
     return props
 
 
-def build_row_properties_from_dict(payload: dict, detail_page_id: str | None, company: str = "") -> dict[str, Any]:
+def build_row_properties_from_dict(
+    payload: dict[str, Any], detail_page_id: str | None, company: str = ""
+) -> dict[str, Any]:
     """Same as :func:`build_row_properties` but reads the SDR-JSON or
     snapshot-envelope dict shape directly (push-to-notion path).
     """
@@ -273,6 +285,7 @@ def _resolve_data_source(client: Any, database_id: str) -> tuple[str, dict[str, 
 
 def _query_and_upsert(client: Any, data_source_id: str, rsid: str, payload: dict[str, Any], company: str = "") -> str:
     """Find the row for ``rsid`` (and ``company`` when present) and update it, else create it."""
+    flt: dict[str, Any]
     if company and "Company" in payload:
         flt = {
             "and": [
@@ -287,14 +300,15 @@ def _query_and_upsert(client: Any, data_source_id: str, rsid: str, payload: dict
     if len(results) > 1:
         logger.warning("notion_registry_duplicate_rows rsid=%s count=%d (updating first)", rsid, len(results))
     if results:
-        row_id = results[0]["id"]
+        row_id: str = results[0]["id"]
         client.pages.update(page_id=row_id, properties=payload)
         return row_id
     created = client.pages.create(
         parent={"type": "data_source_id", "data_source_id": data_source_id},
         properties=payload,
     )
-    return created["id"]
+    created_id: str = created["id"]
+    return created_id
 
 
 def upsert_row(
@@ -324,7 +338,7 @@ def upsert_row_from_dict(
     database_id: str,
     rsid: str,
     detail_page_id: str | None,
-    payload_dict: dict,
+    payload_dict: dict[str, Any],
     company: str = "",
 ) -> str:
     """Same as :func:`upsert_row` but builds from a JSON-shaped dict
@@ -419,7 +433,7 @@ def create_database(client: Any, *, parent_page_id: str, title: str) -> tuple[st
     """
     created = client.databases.create(
         parent={"type": "page_id", "page_id": parent_page_id},
-        title=[{"type": "text", "text": {"content": title}}],
+        title=rich_text(title),
         initial_data_source={"properties": build_create_properties()},
     )
     database_id = created["id"]

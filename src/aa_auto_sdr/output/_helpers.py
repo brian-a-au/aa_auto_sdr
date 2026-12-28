@@ -6,9 +6,12 @@ escape format-specific characters in cell content."""
 
 from __future__ import annotations
 
+import csv
 import html as _html
+import io
 import json
 import re
+from collections.abc import Iterable
 from typing import Any
 
 
@@ -48,12 +51,35 @@ def neutralize_formula(text: str) -> str:
     return text
 
 
+def csv_text(rows: Iterable[Iterable[Any]]) -> str:
+    """The rows as CSV text, header row included, with every cell safe to open in a spreadsheet.
+
+    The one CSV encoder of the tool. Rows end with "\\r\\n", so a file is written with
+    `newline=""` and stdout with `write_stdout_exact`."""
+    buf = io.StringIO()
+    writer = csv.writer(buf)  # noqa: TID251 — the one CSV encoder
+    writer.writerows([neutralize_formula(stringify_cell(cell)) for cell in row] for row in rows)
+    return buf.getvalue()
+
+
 def escape_pipe(text: str) -> str:
     """Escape Markdown-table-breaking characters in a cell value.
 
     Pipes become \\|. Line breaks (\\r\\n, \\r, \\n) become <br> (GFM-supported);
     a bare \\r also ends a line in CommonMark and would split the row."""
     return text.replace("|", r"\|").replace("\r\n", "<br>").replace("\r", "<br>").replace("\n", "<br>")
+
+
+# Line breaks of every kind, and the control characters a terminal acts on.
+_LINE_BREAK_OR_CONTROL = re.compile("\r\n|[\x00-\x1f\x7f-\x9f\u2028\u2029]")
+
+
+def one_line(text: str) -> str:
+    """`text` with each line break and control character replaced by a space.
+
+    For a value inside a line of a console table, a heading or a list item: it
+    cannot start a new line, and it cannot send an escape sequence to a terminal."""
+    return _LINE_BREAK_OR_CONTROL.sub(" ", text)
 
 
 _BACKTICK_RUN = re.compile("`+")

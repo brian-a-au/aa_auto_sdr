@@ -10,8 +10,10 @@ import stat
 import subprocess
 import threading as _threading
 import time
+from collections.abc import Mapping
 from dataclasses import dataclass
 from pathlib import Path
+from typing import Any
 
 from aa_auto_sdr.core.exceptions import SnapshotResolveError
 
@@ -213,7 +215,7 @@ def git_init_snapshot_repo(snapshot_dir: Path, *, _already_checked: bool = False
 
     readme_path = snapshot_dir / "README.md"
     try:
-        readme_path.write_text(_SNAPSHOT_README)
+        readme_path.write_text(_SNAPSHOT_README, encoding="utf-8")
         add = _run_git(["add", "--", "README.md"], cwd=snapshot_dir)
     except (OSError, subprocess.TimeoutExpired) as exc:
         return GitOpResult(ok=False, error_kind="GitInitError", error_message=f"initial README/add failed: {exc}")
@@ -279,7 +281,7 @@ def generate_commit_message(
     *,
     rsid: str,
     captured_at: str,
-    change_summary: dict[str, object] | None,
+    change_summary: Mapping[str, Any] | None,
     watch_cycle: int | None = None,
 ) -> str:
     """Build the default commit message for a snapshot commit.

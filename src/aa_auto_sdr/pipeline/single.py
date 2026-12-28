@@ -12,14 +12,16 @@ from aa_auto_sdr.core import timings
 from aa_auto_sdr.core.exceptions import OutputError
 from aa_auto_sdr.output import registry
 from aa_auto_sdr.output.notion_client_guard import resolve_notion_company
+from aa_auto_sdr.pipeline._results import quality_report_file
 from aa_auto_sdr.pipeline.models import RunResult
 from aa_auto_sdr.sdr.builder import ComponentFilter, build_sdr
-from aa_auto_sdr.sdr.quality import QualityRules, SeverityLevel
+from aa_auto_sdr.sdr.quality import QualityReportFormat, QualityRules, SeverityLevel
 from aa_auto_sdr.snapshot.git import GitOpResult
 
 if TYPE_CHECKING:
     from aa_auto_sdr.api.cache import ValidationCache
     from aa_auto_sdr.api.report_suite_index import ReportSuiteIndex
+    from aa_auto_sdr.sdr.quality import Issue
 
 
 def run_single(
@@ -35,7 +37,7 @@ def run_single(
     audit_naming: bool = False,  # v1.9.0
     flag_stale: bool = False,  # v1.9.0
     fail_on_quality: SeverityLevel | None = None,  # v1.12.0
-    quality_report: str | None = None,  # v1.12.0 — "json" | "csv" | None
+    quality_report: QualityReportFormat | None = None,  # v1.12.0
     quality_rules: QualityRules | None = None,
     cache: ValidationCache | None = None,  # v1.12.0
     vrs_source: VrsSource | None = None,
@@ -68,14 +70,18 @@ def run_single(
     if template_path is not None:
         # v1.16.0 — instance-attribute config. The 'excel-template' writer is
         # registered as a singleton; set the per-run attributes before write().
-        tw = registry.get_writer("excel-template")
+        from aa_auto_sdr.output.writers.excel_template import ExcelTemplateWriter
+
+        tw = registry.get_writer_as("excel-template", ExcelTemplateWriter)
         tw.template_path = template_path
         tw.organization = template_organization
     if "notion" in formats:
         # v1.18.0 — instance-attribute config for the singleton NotionWriter.
         # `--notion-force-new` is threaded onto the registered instance so it
         # applies to every iteration of the format loop below.
-        nw = registry.get_writer("notion")
+        from aa_auto_sdr.output.writers.notion import NotionWriter
+
+        nw = registry.get_writer_as("notion", NotionWriter)
         nw.force_new = bool(notion_force_new)
         # v1.19.0 — registry-database config threaded onto the same singleton.
         nw.database_id = notion_registry_database
@@ -156,8 +162,7 @@ def run_single(
         if quality_report:
             from aa_auto_sdr.sdr.quality_policy import write_quality_report
 
-            ts = captured_at.strftime("%Y%m%dT%H%M%S")
-            target = output_dir / f"quality_report_{rsid}_{ts}.{quality_report}"
+            target = quality_report_file(output_dir, rsid=rsid, captured_at=captured_at, fmt=quality_report)
             issues_raw = doc.quality.get("issues", [])
             issues = [_rehydrate_issue(d) for d in issues_raw]
             summary = doc.quality.get("summary", {})
@@ -186,7 +191,7 @@ def run_single(
     )
 
 
-def _rehydrate_issue(d: dict):
+def _rehydrate_issue(d: dict[str, Any]) -> Issue:
     """Rebuild an Issue from its to_dict() form (used inside the quality block)."""
     from aa_auto_sdr.sdr.quality import Issue, SeverityLevel
 

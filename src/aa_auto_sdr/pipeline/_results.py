@@ -3,33 +3,15 @@
 from __future__ import annotations
 
 import os
+from datetime import datetime
+from pathlib import Path
 
-from aa_auto_sdr.core.exceptions import (
-    AaAutoSdrError,
-    ApiError,
-    AuthError,
-    ConfigError,
-    OutputError,
-    ReportSuiteNotFoundError,
-)
-from aa_auto_sdr.core.exit_codes import ExitCode
 from aa_auto_sdr.pipeline.models import RunResult
 
-_EXIT_CODE_BY_TYPE: dict[type[AaAutoSdrError], int] = {
-    ConfigError: ExitCode.CONFIG.value,
-    AuthError: ExitCode.AUTH.value,
-    ApiError: ExitCode.API.value,
-    ReportSuiteNotFoundError: ExitCode.NOT_FOUND.value,
-    OutputError: ExitCode.OUTPUT.value,
-}
 
-
-def error_exit_code(exc: AaAutoSdrError) -> int:
-    """Match the single-run policy; most-specific class wins."""
-    for cls in type(exc).__mro__:
-        if cls in _EXIT_CODE_BY_TYPE:
-            return _EXIT_CODE_BY_TYPE[cls]
-    return ExitCode.GENERIC.value
+def quality_report_file(output_dir: Path, *, rsid: str, captured_at: datetime, fmt: str) -> Path:
+    """Where a run writes the quality report of a suite. The dry-run preview lists the same path."""
+    return output_dir / f"quality_report_{rsid}_{captured_at.strftime('%Y%m%dT%H%M%S')}.{fmt}"
 
 
 def output_bytes(result: RunResult) -> int:

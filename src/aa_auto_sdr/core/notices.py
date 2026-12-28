@@ -2,7 +2,7 @@
 
 A notice or a warning is one line on stderr. It never goes to stdout, and it
 never changes the exit code, so machine output on stdout stays clean. The same
-line is printed once per process, however many times the lookup runs (watch
+line is printed once per run, however many times the lookup runs (watch
 mode and batch runs look the credential up more than once).
 """
 
@@ -28,5 +28,5 @@ def say(kind: str, message: str, *, code: str | None = None) -> None:
 
 
 def reset() -> None:
-    """Forget what was printed. For tests, which share one process."""
+    """Forget what was printed. Each CLI run starts with this, and so does each test."""
     _printed.clear()

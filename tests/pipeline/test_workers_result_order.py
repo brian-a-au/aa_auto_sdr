@@ -40,7 +40,7 @@ def _run(rsids: list[str], *, fail_fast: bool = False, workers_count: int = 3):
 @pytest.fixture
 def slowest_first(monkeypatch: pytest.MonkeyPatch) -> None:
     def fake(*, rsid: str, **_kwargs) -> RunResult:
-        time.sleep(_DELAYS[rsid])
+        time.sleep(_DELAYS[rsid])  # noqa: TID251 — makes worker threads finish in a set order
         return RunResult(rsid=rsid, success=True, outputs=[], report_suite_name=rsid)
 
     monkeypatch.setattr(workers, "_run_single_for_batch", fake)
@@ -58,7 +58,7 @@ def test_successes_follow_input_order_with_one_worker_pool(slowest_first) -> Non
 
 def test_failures_follow_input_order(monkeypatch: pytest.MonkeyPatch) -> None:
     def fake(*, rsid: str, **_kwargs) -> RunResult:
-        time.sleep(_DELAYS[rsid])
+        time.sleep(_DELAYS[rsid])  # noqa: TID251 — makes worker threads finish in a set order
         raise ApiError(f"{rsid} unavailable")
 
     monkeypatch.setattr(workers, "_run_single_for_batch", fake)
@@ -68,7 +68,7 @@ def test_failures_follow_input_order(monkeypatch: pytest.MonkeyPatch) -> None:
 
 def test_mixed_outcomes_each_follow_input_order(monkeypatch: pytest.MonkeyPatch) -> None:
     def fake(*, rsid: str, **_kwargs) -> RunResult:
-        time.sleep(_DELAYS[rsid])
+        time.sleep(_DELAYS[rsid])  # noqa: TID251 — makes worker threads finish in a set order
         if rsid in ("rs_a", "rs_c"):
             raise ApiError(f"{rsid} unavailable")
         return RunResult(rsid=rsid, success=True, outputs=[], report_suite_name=rsid)
@@ -84,7 +84,7 @@ def test_fail_fast_exit_code_comes_from_the_last_real_failure(monkeypatch: pytes
     worker happened to finish first."""
 
     def fake(*, rsid: str, **_kwargs) -> RunResult:
-        time.sleep(_DELAYS[rsid])
+        time.sleep(_DELAYS[rsid])  # noqa: TID251 — makes worker threads finish in a set order
         if rsid == "rs_a":
             raise ReportSuiteNotFoundError("rs_a missing")
         raise ApiError(f"{rsid} unavailable")

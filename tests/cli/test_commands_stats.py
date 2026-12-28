@@ -237,7 +237,7 @@ def test_stats_preload_listing_failure_falls_back_to_per_identifier_resolve(
 
 
 @pytest.mark.parametrize("command_name", ["stats", "inventory"])
-def test_mixed_identifiers_preserve_order_duplicates_and_listing_count(command_name, env_creds, capsys):
+def test_mixed_identifiers_preserve_order_and_listing_count(command_name, env_creds, capsys):
     from importlib import import_module
 
     command = import_module(f"aa_auto_sdr.cli.commands.{command_name}")
@@ -253,8 +253,6 @@ def test_mixed_identifiers_preserve_order_duplicates_and_listing_count(command_n
     assert rc == ExitCode.OK.value
     output = json.loads(capsys.readouterr().out)
     rows = output if command_name == "stats" else output["per_rsid"]
-    # Stats keeps a repeated suite; inventory counts it once.
-    expected = ["z", "a", "a"] if command_name == "stats" else ["z", "a"]
-    assert [row["rsid"] for row in rows] == expected
+    assert [row["rsid"] for row in rows] == ["z", "a"]  # a repeated suite counts once
     # The one listing also gives each suite's name, so no suite is looked up again.
     assert handle.getReportSuites.call_count == 1

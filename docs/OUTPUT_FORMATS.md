@@ -4,6 +4,8 @@
 
 ## Base formats (generation)
 
+<!-- check: formats -->
+
 | Format | Extension | File layout | Use case |
 |--------|-----------|-------------|----------|
 | `excel` | `.xlsx` | Single workbook: `Summary`, `Coverage`, and `Quality` sheets, one sheet per component type, then a `References` sheet | Human review; default format |
@@ -20,6 +22,8 @@
 Every local report format (Excel, CSV, Markdown, HTML) states, for each of the
 six component families, what the capture actually holds. A reader can tell an
 empty family apart from one that was never fetched without opening the logs.
+
+<!-- check: coverage-states -->
 
 | State | CSV `state` value | Meaning |
 |-------|-------------------|---------|
@@ -77,6 +81,8 @@ top-level `coverage` object with the same per-family states and quality
 status the other formats show. Its shape matches the SDR JSON `coverage`
 block in `cja_auto_sdr`; the state values are aa's.
 
+<!-- check: json-coverage -->
+
 ```json
 "coverage": {
   "families": [
@@ -117,6 +123,8 @@ directory (`.<stem>.csv-*`) next to the target. It then moves the files into pla
 together and writes `<stem>._manifest.json` last. File names and locations
 do not change: the files stay flat in the output directory as
 `<stem>.<section>.csv`.
+
+<!-- check: json-manifest -->
 
 ```json
 {
@@ -402,6 +410,8 @@ The model file is JSON, which is an accepted Ossie form. A YAML parser reads the
 
 **The portability report** is the `ossie_portability` input of the `ossie-portability` pack of sdr-grader (`--extra-input ossie_portability=<file>`). It has these keys and no others:
 
+<!-- check: ossie-report-keys -->
+
 | Key | Value |
 |-----|-------|
 | `protocol_version` | `1` |
@@ -416,6 +426,8 @@ The model file is JSON, which is an accepted Ossie form. A YAML parser reads the
 - `outcome` uses the Apache Ossie portability vocabulary. Every component in the model is `SURVIVED_VENDOR_ONLY`, because it keeps only its Adobe form. A component that has an ID and is left out is `DROPPED_DIAGNOSED`, so no component with an ID is dropped without a row.
 - The rows are ordered by kind, in the order above, and then by `component_id`. Each ID appears once for a kind.
 - Grade the report together with the `--format json` file of the same capture. The simplest way is to write the JSON file first and then write the Ossie files from it, with `--render-from <RSID>.json --format ossie`. Two separate live runs can differ, because a component can change between them. sdr-grader compares the two files by kind and ID. When one file holds a component that the other does not, sdr-grader does not assess the portability rules and says so in its report. This is not a pass.
+
+<!-- check: ossie-reasons -->
 
 | `reason` | Meaning |
 |----------|---------|
@@ -432,6 +444,8 @@ A component with no ID at all cannot be named in the report, so it has no row. T
 ## Format aliases
 
 Generate multiple formats at once:
+
+<!-- check: aliases -->
 
 | Alias | Resolves to | When to use |
 |-------|-------------|-------------|
@@ -509,6 +523,8 @@ CSV multi-file layout per RS keys off canonical RSID (e.g. `RS1.dimensions.csv`,
 
 The `--diff` action has its own format set:
 
+<!-- check: diff-formats -->
+
 | Format | Suitable for | Notes |
 |--------|--------------|-------|
 | `console` (default) | Human review in terminal | ANSI-colored; auto-disabled for non-TTY / `NO_COLOR=1` |
@@ -517,9 +533,9 @@ The `--diff` action has its own format set:
 | `pr-comment` | GitHub PR comments | Compact GFM with collapsible `<details>`; 60K-char cap |
 
 ```bash
-uv run aa_auto_sdr --diff a.json b.json                              # console
-uv run aa_auto_sdr --diff a.json b.json --format json --output -     # JSON to stdout
-uv run aa_auto_sdr --diff a.json b.json --format markdown -o diff.md # Markdown to file
+uv run aa_auto_sdr --diff a.json b.json                                         # console
+uv run aa_auto_sdr --diff a.json b.json --format json --output -                # JSON to stdout
+uv run aa_auto_sdr --diff a.json b.json --format markdown --output diff.md      # Markdown to file
 ```
 
 `--format console --output -` is rejected (exit 15) — use `json` or `markdown` for pipes.
@@ -542,6 +558,8 @@ keeps its append semantics.
 ## Machine-readable error envelope
 
 When an error occurs on a pipe-path invocation (`--output -` for generation, `--format json|markdown --output -` for diff), the tool writes a one-line JSON error envelope to **stderr** while keeping stdout silent:
+
+<!-- check: json-error -->
 
 ```json
 {"error":{"code":11,"type":"AuthError","message":"...","hint":"Verify credentials in Adobe Developer Console."}}

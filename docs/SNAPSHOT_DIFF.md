@@ -15,6 +15,8 @@ Diffs run on the **normalized model**, not on rendered files — renaming a colu
 
 Schema: `aa-sdr-snapshot/v4` for a full capture, `aa-sdr-snapshot/v5` for a filtered one. Sorted keys, atomic writes, git-diff-friendly out of the box. Loaders read older majors (`v1`, `v2`, `v3`) and `v4` files without `collected_components` forward-compat — see `CHANGELOG.md` for the per-version field additions.
 
+<!-- check: json-snapshot -->
+
 ```json
 {
   "schema": "aa-sdr-snapshot/v4",
@@ -109,7 +111,7 @@ The snapshot file is appended to `RunResult.outputs`, so the `wrote: <path>` tra
 ## The `--diff` action
 
 ```text
-aa_auto_sdr --diff <a> <b> [--format console|json|markdown|pr-comment] [--output -|<path>] [--profile <name> | --snapshot-dir <path>]
+aa_auto_sdr --diff <a> <b> [--format console|json|markdown|pr-comment] [--output <path>|-] [--profile <name> | --snapshot-dir <path>]
 ```
 
 Each token is one of five forms:
@@ -196,6 +198,8 @@ These rules were adopted from the sister project `cja_auto_sdr`'s diff comparato
 
 Before diffing a component family, the comparator decides whether the two sides can be compared at all. When they cannot, the section is suppressed: it counts toward no totals or thresholds, renderers show its `suppression_reason` instead of rows, and it carries a `comparability` value. For `excluded` and `unknown` sections the JSON `added` / `removed` / `modified` lists are empty, because one side holds no data for the family. For `degraded` and `partial` sections the JSON keeps the raw rows as evidence. The rules apply in this order; the first match wins.
 
+<!-- check: comparability -->
+
 | Situation for the family | `comparability` | `suppression_reason` |
 | --- | --- | --- |
 | Neither side collected it | `excluded` | `not collected in either snapshot` |
@@ -256,6 +260,8 @@ Metrics: +0 added, -1 removed, ~0 modified, 32 unchanged
 
 ### `json`
 
+<!-- check: json-diff -->
+
 ```json
 {
   "a_rsid": "demo.prod",
@@ -264,6 +270,7 @@ Metrics: +0 added, -1 removed, ~0 modified, 32 unchanged
   "b_captured_at": "2026-04-26T17:29:01+00:00",
   "a_tool_version": "1.21.0",
   "b_tool_version": "1.21.15",
+  "baseline_skipped": [],
   "report_suite_deltas": [
     {"field": "timezone", "before": "US/Pacific", "after": "US/Mountain"}
   ],
@@ -302,6 +309,8 @@ Sorted keys, stable shape, jq-friendly. Pipe-safe via `--output -`. Keys are emi
 
 The top-level `coverage` object says what the comparison compared, so a reader can judge the evidence behind it. Its shape follows the diff `coverage` object in `cja_auto_sdr`, with aa's field names. It describes the full comparison, before `--show-only`, `--changes-only`, or `--max-issues` trim the rendered `components`, and it is kept in `--summary` mode.
 
+<!-- check: diff-coverage-keys -->
+
 | Key | Meaning |
 |-----|---------|
 | `compare_fields` | Sorted top-level component fields that were compared. The identity fields `id` and `rsid` are never deltas, and ignored fields are left out. Keys nested under these fields are compared too. |
@@ -313,6 +322,8 @@ The top-level `coverage` object says what the comparison compared, so a reader c
 | `limitations` | Stable string IDs, listed below. |
 
 Limitation IDs:
+
+<!-- check: diff-limitations -->
 
 - `warn_threshold_counts_components_only`: always present. `--warn-threshold` counts added, removed, and modified components in comparable sections only.
 - `baseline_chosen_by_time`: an explicit `--diff` side was `<RSID>@latest` or `<RSID>@previous`. Those tokens pick snapshots by time, not by capture scope. `--compare-with-prev` never reports it, because it chooses a covering baseline.
@@ -483,6 +494,8 @@ Markdown, and PR-comment output include a section for every suite with its
 diff format.
 
 JSON uses this envelope (each result contains exactly one of `report` or `error`):
+
+<!-- check: json-compare excerpt -->
 
 ```json
 {

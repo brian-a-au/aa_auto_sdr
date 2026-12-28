@@ -79,9 +79,9 @@ def select_for_deletion(
     to_delete: set[Path] = set()
     if policy.keep_last is not None:
         # Only timestamp-named files are counted or deleted. A file whose stem
-        # does not match _TS_RE is kept and does not take a keep slot, the
+        # holds no valid time is kept and does not take a keep slot, the
         # same fail-closed default as the keep_since branch below.
-        dated = [f for f in sorted_files if _TS_RE.match(f.stem)]
+        dated = [f for f in sorted_files if has_time_name(f)]
         # Slice form, not a membership scan: `keep_last` is validated >= 1 by
         # every production entry point (parse_policy raises ConfigError for
         # keep_last < 1 before a RetentionPolicy is ever constructed), so

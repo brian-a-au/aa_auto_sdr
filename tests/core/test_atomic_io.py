@@ -83,7 +83,7 @@ def test_atomic_write_path_cleans_up_for_base_exception(tmp_path: Path) -> None:
         pass
 
     def abort(staged: Path) -> None:
-        staged.write_text("partial")
+        staged.write_text("partial", encoding="utf-8")
         raise AbortWrite
 
     with pytest.raises(AbortWrite):
@@ -107,7 +107,7 @@ def test_cleanup_failure_does_not_mask_serializer_failure(
         real_unlink(path, missing_ok=missing_ok)
 
     def fail_serializer(staged: Path) -> None:
-        staged.write_text("partial")
+        staged.write_text("partial", encoding="utf-8")
         raise failure
 
     with monkeypatch.context() as patch:
@@ -157,7 +157,7 @@ def test_atomic_write_path_retries_staging_name_collision(
     tokens = iter(("collision", "available"))
     monkeypatch.setattr("aa_auto_sdr.core.atomic_io.secrets.token_hex", lambda _length: next(tokens))
 
-    atomic_write_text(target, "complete")
+    atomic_write_text(target, "complete", encoding="utf-8")
 
     assert target.read_text() == "complete"
     assert collision.read_bytes() == b"belongs to another writer"
@@ -174,7 +174,7 @@ def test_atomic_write_path_reports_exhausted_staging_names(
     monkeypatch.setattr("aa_auto_sdr.core.atomic_io.secrets.token_hex", lambda _length: "collision")
 
     with pytest.raises(FileExistsError, match="Unable to allocate staging file"):
-        atomic_write_text(target, "complete")
+        atomic_write_text(target, "complete", encoding="utf-8")
 
     assert not target.exists()
 
@@ -198,7 +198,7 @@ def test_atomic_write_path_cleans_stage_when_descriptor_close_fails(
     monkeypatch.setattr("aa_auto_sdr.core.atomic_io.os.close", fail_first_close)
 
     with pytest.raises(OSError) as exc_info:
-        atomic_write_text(target, "complete")
+        atomic_write_text(target, "complete", encoding="utf-8")
 
     assert exc_info.value is failure
     assert not target.exists()
@@ -255,7 +255,7 @@ def test_atomic_write_path_follows_destination_symlink(tmp_path: Path) -> None:
 
     def serialize(staged: Path) -> None:
         staged_paths.append(staged)
-        staged.write_text("replacement")
+        staged.write_text("replacement", encoding="utf-8")
 
     atomic_write_path(link, serialize)
 
@@ -278,7 +278,7 @@ def test_atomic_write_path_preserves_symlink_target_on_failure(tmp_path: Path) -
     failure = RuntimeError("serializer failed")
 
     def fail(staged: Path) -> None:
-        staged.write_text("partial")
+        staged.write_text("partial", encoding="utf-8")
         raise failure
 
     with pytest.raises(RuntimeError) as exc_info:
@@ -294,7 +294,7 @@ def test_atomic_write_path_does_not_create_missing_parent(tmp_path: Path) -> Non
     target = tmp_path / "missing" / "report.txt"
 
     with pytest.raises(FileNotFoundError):
-        atomic_write_text(target, "content")
+        atomic_write_text(target, "content", encoding="utf-8")
 
     assert not target.parent.exists()
 
@@ -305,7 +305,7 @@ def test_atomic_write_path_preserves_existing_destination_mode(tmp_path: Path) -
     target.write_text("original")
     target.chmod(0o640)
 
-    atomic_write_text(target, "replacement")
+    atomic_write_text(target, "replacement", encoding="utf-8")
 
     assert stat.S_IMODE(target.stat().st_mode) == 0o640
 
@@ -316,6 +316,6 @@ def test_atomic_write_path_new_destination_matches_direct_creation_mode(tmp_path
     target = tmp_path / "atomic.txt"
     direct.write_text("direct")
 
-    atomic_write_text(target, "atomic")
+    atomic_write_text(target, "atomic", encoding="utf-8")
 
     assert stat.S_IMODE(target.stat().st_mode) == stat.S_IMODE(direct.stat().st_mode)

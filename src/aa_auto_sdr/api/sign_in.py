@@ -74,6 +74,12 @@ def _without_secret(text: str, creds: Credentials) -> str:
     return scrub(text, creds)[:MESSAGE_LIMIT]
 
 
+def _text(body: dict[str, Any], key: str) -> str:
+    """The text at `key` of Adobe's answer, or "" when it holds no text."""
+    value = body.get(key)
+    return value if isinstance(value, str) else ""
+
+
 def _failed(code: str, *, no_answer: bool = False) -> StepResult:
     return StepResult(ok=False, code=code, message=MESSAGES[code], no_answer=no_answer)
 
@@ -109,11 +115,11 @@ def request_token(creds: Credentials) -> StepResult:
     if 300 <= resp.status_code < 400:
         # Adobe's sign-in service does not redirect a token request. Something between did.
         return _failed("unreachable")
-    error = str(body.get("error") or "")
-    description = str(body.get("error_description") or "")
+    error = _text(body, "error")
+    description = _text(body, "error_description")
     if resp.status_code == 429 or resp.status_code >= 500:
         # The tool does not try again. The status names the cause, whatever the body says.
-        said = description or error or str(body.get("message") or "")
+        said = description or error or _text(body, "message")
         message = (
             f"Adobe's sign-in service answered HTTP {resp.status_code}. The cause can be at Adobe, "
             "e.g., a rate limit or a fault. Wait a few minutes and try again."

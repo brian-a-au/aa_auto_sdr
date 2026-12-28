@@ -4,6 +4,7 @@ import subprocess
 import sys
 
 from aa_auto_sdr.__main__ import main
+from aa_auto_sdr.core.exit_codes import ExitCode
 from aa_auto_sdr.core.version import __version__
 
 
@@ -68,8 +69,8 @@ def test_exit_codes_outputs_full_table() -> None:
         check=True,
     )
     assert "Code" in result.stdout
-    for code in (0, 10, 11, 12, 13, 14, 15, 16):
-        assert str(code) in result.stdout
+    rows = {line.split()[0] for line in result.stdout.splitlines() if line.strip()}
+    assert {str(code.value) for code in ExitCode} <= rows
 
 
 def test_completion_does_not_import_aanalytics2() -> None:
@@ -336,17 +337,17 @@ def test_softened_stdout_keeps_json_valid(monkeypatch) -> None:
     assert "ó" in first  # cp1252 can encode it, so its bytes are unchanged
 
 
-def test_soften_leaves_utf8_stdout_alone(monkeypatch) -> None:
+def test_soften_changes_only_invalid_text_on_a_utf8_stdout(monkeypatch) -> None:
     import io
 
     from aa_auto_sdr.__main__ import _soften_stdout_errors
 
-    stream = io.TextIOWrapper(io.BytesIO(), encoding="utf-8", errors="strict")
-    calls: list[dict] = []
-    monkeypatch.setattr(stream, "reconfigure", lambda **kw: calls.append(kw), raising=False)
+    buf = io.BytesIO()
+    stream = io.TextIOWrapper(buf, encoding="utf-8", errors="strict", newline="")
     monkeypatch.setattr(sys, "stdout", stream)
     _soften_stdout_errors()
-    assert calls == []
+    print("Łódź 📊", "half \ud83d", flush=True)
+    assert buf.getvalue() == "Łódź 📊 half \\ud83d\n".encode()
 
 
 def test_soften_ignores_an_unknown_stdout_encoding(monkeypatch) -> None:

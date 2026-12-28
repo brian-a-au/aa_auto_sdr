@@ -268,7 +268,7 @@ $ uv run aa_auto_sdr <RSID> --format all     # all five formats at once
 $ uv run aa_auto_sdr <RSID> --output-dir /tmp/sdr  # custom directory
 ```
 
-Browse [`sample_outputs/`](https://github.com/brian-a-au/aa_auto_sdr/tree/main/sample_outputs) for examples of the core file formats and three diff renderers. Template-filled workbooks and Notion pages are not included; see the [template workflow](https://github.com/brian-a-au/aa_auto_sdr/blob/main/docs/TEMPLATE_WORKFLOW.md) and [Notion setup guide](https://github.com/brian-a-au/aa_auto_sdr/blob/main/docs/NOTION_SETUP.md).
+Browse [`sample_outputs/`](https://github.com/brian-a-au/aa_auto_sdr/tree/main/sample_outputs) for examples of the core file formats and of a diff report in console, JSON and Markdown form. Template-filled workbooks and Notion pages are not included; see the [template workflow](https://github.com/brian-a-au/aa_auto_sdr/blob/main/docs/TEMPLATE_WORKFLOW.md) and [Notion setup guide](https://github.com/brian-a-au/aa_auto_sdr/blob/main/docs/NOTION_SETUP.md).
 
 ## Common Use Cases
 
@@ -323,7 +323,7 @@ Browse [`sample_outputs/`](https://github.com/brian-a-au/aa_auto_sdr/tree/main/s
 | Auto-snapshot every run | `aa_auto_sdr <RSID> --auto-snapshot --profile prod` |
 | **Diff** | |
 | Diff two snapshot files | `aa_auto_sdr --diff a.json b.json` |
-| Diff `@latest` vs `@previous` | `aa_auto_sdr --diff <RSID>@latest <RSID>@previous --profile prod` |
+| Diff `@previous` against `@latest` | `aa_auto_sdr --diff <RSID>@previous <RSID>@latest --profile prod` |
 | Diff at a specific timestamp | `aa_auto_sdr --diff <RSID>@2026-04-26T17-29-01+00-00 <RSID>@latest --profile prod` |
 | Diff at a git ref | `aa_auto_sdr --diff git:HEAD~1:snapshots/x.json git:HEAD:snapshots/x.json` |
 | Diff to JSON pipe | `aa_auto_sdr --diff a.json b.json --format json --output -` |

@@ -8,7 +8,6 @@ import os
 import sys
 import time
 from pathlib import Path
-from typing import Any
 
 from aa_auto_sdr.api.resilience import RetryPolicy
 from aa_auto_sdr.api.sign_in import NOT_RUN, StepResult, request_token
@@ -22,6 +21,7 @@ from aa_auto_sdr.core.exceptions import (
     ProductCheckFailedError,
 )
 from aa_auto_sdr.core.exit_codes import ExitCode
+from aa_auto_sdr.core.json_io import read_json
 from aa_auto_sdr.core.version import __version__
 from aa_auto_sdr.snapshot.store import list_snapshots
 
@@ -217,18 +217,15 @@ def test_run(
         )
 
 
-def _shown_profile(data: dict[str, Any]) -> tuple[str, str, str, str]:
+def _shown_profile(creds: credentials.Credentials) -> tuple[str, str, str, str]:
     """The four lines of --profile-show: org_id, client ID, mask, scopes. None holds the secret.
 
     The client ID is masked. The mask is the fixed `****` when a secret is set, and empty when not."""
-    # str(): a hand-written config.json can hold null or a number here.
-    client_id = "" if data.get("client_id") is None else str(data["client_id"])
-    mask = credentials.MASK if data.get("secret") not in (None, "") else ""
     return (
-        str(data.get("org_id", "")),
-        credentials.mask_client_id(client_id) if client_id else "",
-        mask,
-        str(data.get("scopes", "")),
+        creds.org_id,
+        credentials.mask_client_id(creds.client_id) if bool(creds.client_id) else "",
+        credentials.mask_secret(creds.secret),
+        creds.scopes,
     )
 
 
@@ -239,14 +236,15 @@ def show_run(name: str, *, base: Path | None = None) -> int:
     exit_code = ExitCode.GENERIC.value
     try:
         try:
-            data = profiles.read_profile(name, base=base)
+            # The same reading as the credential lookup, so the lines show what a run would use.
+            creds = credentials.from_fields(profiles.read_profile(name, base=base), f"profile:{name}")
         except ConfigError as exc:
             print(credentials.error_line(exc, default_code=None), flush=True, file=sys.stderr)
             exit_code = ExitCode.CONFIG.value
             return exit_code
         snap_dir = profiles.snapshot_dir(name, base=base)
         snap_count = len(list_snapshots(snap_dir))
-        org_id, masked_client_id, mask, scopes = _shown_profile(data)
+        org_id, masked_client_id, mask, scopes = _shown_profile(creds)
         path = profiles.profile_config_path(name, base=base)
         if profiles.readable_by_others(path):
             notices.say(
@@ -298,14 +296,13 @@ def import_run(
             print(credentials.error_line(exc, default_code=None), flush=True, file=sys.stderr)
             exit_code = ExitCode.CONFIG.value
             return exit_code
-        src = Path(file_path).expanduser()
+        src = Path(os.path.expanduser(file_path))
         if not os.path.exists(src):
             print(f"error: file not found: {src}", flush=True, file=sys.stderr)
             exit_code = ExitCode.CONFIG.value
             return exit_code
         try:
-            with src.open(encoding="utf-8-sig") as fh:  # accepts a PowerShell 5 BOM
-                data = json.load(fh)
+            data = read_json(src)
         except (ValueError, OSError) as exc:  # ValueError covers JSONDecodeError and UnicodeDecodeError
             print(f"error: could not read {src}: {exc}", flush=True, file=sys.stderr)
             exit_code = ExitCode.CONFIG.value
@@ -314,10 +311,15 @@ def import_run(
             print(f"error: {src} must hold a JSON object, got {type(data).__name__}", flush=True, file=sys.stderr)
             exit_code = ExitCode.CONFIG.value
             return exit_code
-        required = {"org_id", "client_id", "secret", "scopes"}
-        missing = required - data.keys()
+        # A profile that no run could use is not written.
+        try:
+            missing = credentials.missing_fields(credentials.from_fields(data, str(src)))
+        except ConfigError as exc:
+            print(credentials.error_line(exc, default_code=None), flush=True, file=sys.stderr)
+            exit_code = ExitCode.CONFIG.value
+            return exit_code
         if missing:
-            print(f"error: missing required fields: {sorted(missing)}", flush=True, file=sys.stderr)
+            print(f"error: {src}: missing required fields: {sorted(missing)}", flush=True, file=sys.stderr)
             exit_code = ExitCode.CONFIG.value
             return exit_code
 
@@ -337,7 +339,12 @@ def import_run(
             exit_code = ExitCode.CONFIG.value
             return exit_code
 
-        path = profiles.write_profile(name, data, base=base)
+        try:
+            path = profiles.write_profile(name, data, base=base)
+        except OSError as exc:
+            print(f"error: could not write profile '{name}': {exc}", flush=True, file=sys.stderr)
+            exit_code = ExitCode.OUTPUT.value
+            return exit_code
         print(f"profile imported: {path}")
         exit_code = ExitCode.OK.value
         return exit_code

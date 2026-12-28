@@ -42,8 +42,20 @@ jobs:
             python-version: "3.13"
           - os: ${{ github.event_name == 'pull_request' && 'windows-latest' || 'none' }}
             python-version: "3.14"
+        # Rows that match a cell above add a value to it and start no new job.
+        # One cell runs the tests in reverse order: a test that passes only
+        # after another one fails there.
+        include:
+          - os: ubuntu-latest
+            python-version: "3.12"
+            pytest-options: --reverse-order
     runs-on: ${{ matrix.os }}
     timeout-minutes: 20
+    env:
+      PYTEST_OPTIONS: ${{ matrix.pytest-options }}
+      # Python warns when text is read or written without encoding=, on every OS.
+      # `filterwarnings` in pyproject.toml makes that an error for the package.
+      PYTHONWARNDEFAULTENCODING: "1"
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
       - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
@@ -75,7 +87,8 @@ jobs:
           # tee. Without it, tee's success would mask test failures and the
           # matrix gate would silently green-light a broken run.
           set -o pipefail
-          uv run --locked pytest -q -n auto 2>&1 | tee pytest-output.txt
+          # shellcheck disable=SC2086  # no option, or one option without spaces
+          uv run --locked pytest -q -n auto $PYTEST_OPTIONS 2>&1 | tee pytest-output.txt
       - name: Emit coverage + test count to step summary
         # Surface the same metrics the `update-badges` workflow consumes,
         # but on EVERY tests run (PRs and main alike), so reviewers see
@@ -87,38 +100,12 @@ jobs:
         if: ${{ matrix.os == 'ubuntu-latest' && matrix.python-version == '3.14' && success() }}
         shell: bash
         run: |
-          # Coverage % from the `TOTAL` row of pytest-cov's term-missing
-          # report (already in pytest-output.txt from the previous step).
-          # `|| true` inside each substitution: the step runs as
-          # `bash -eo pipefail`, so a grep that finds nothing would end the
-          # step before it reaches the warning branch below.
-          COV=$(grep -E '^TOTAL' pytest-output.txt | awk '{print $NF}' | tr -d '%' || true)
-          # Test count: pytest's `-q` + pytest-cov suppresses the "N passed
-          # in X.XXs" summary in non-tty output, so we count via a separate
-          # `--collect-only --no-cov` pass (no test execution; <1s wall time).
-          # The summary line we grep for has the form `1089 tests collected
-          # in 0.74s` and only appears with --collect-only.
-          TESTS=$(uv run --locked pytest --collect-only --no-cov 2>&1 | grep -oE '[0-9]+ tests collected' | head -1 | awk '{print $1}' || true)
-          if [ -z "$COV" ] || [ -z "$TESTS" ]; then
-            echo "::warning::Could not parse coverage (got '$COV') or test count (got '$TESTS') — emitting placeholder summary"
-            {
-              echo "## Test metrics"
-              echo ""
-              echo "_Could not parse metrics from pytest output. See run logs._"
-            } >> "$GITHUB_STEP_SUMMARY"
-            exit 0
-          fi
-          {
-            echo "## Test metrics"
-            echo ""
-            echo "| Metric | Value |"
-            echo "|---|---|"
-            echo "| Coverage | **${COV}%** |"
-            echo "| Tests collected | **${TESTS}** |"
-            echo ""
-            echo "_Source: \`update-badges\` workflow consumes the same parse from this run on \`main\` to refresh the README badges. PR drift from main is informational here, not gated._"
-          } >> "$GITHUB_STEP_SUMMARY"
-          printf 'coverage=%s\ntests=%s\n' "$COV" "$TESTS" > test-metrics.txt
+          # Coverage comes from pytest-output.txt of the previous step. The test
+          # count needs a `--collect-only` pass (no test runs; <1s): `-q` with
+          # pytest-cov prints no "N passed" line in non-tty output.
+          uv run --locked pytest --collect-only --no-cov > collect-output.txt 2>&1
+          uv run --locked python scripts/report_test_metrics.py pytest-output.txt collect-output.txt \
+            --summary "$GITHUB_STEP_SUMMARY" --metrics test-metrics.txt
       - name: Upload metrics for update-badges
         # update-badges reads this instead of re-running the suite, and only
         # for pushes to main, so PR runs skip the upload.

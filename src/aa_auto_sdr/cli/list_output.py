@@ -10,16 +10,16 @@ output=Path(other) (file). Implicit table format rejects file output."""
 
 from __future__ import annotations
 
-import csv as _csv
-import io
 import json
 import sys
 from pathlib import Path
 from typing import Any
 
+from aa_auto_sdr.cli._filters import check_filters
 from aa_auto_sdr.core.atomic_io import atomic_write_text
 from aa_auto_sdr.core.exit_codes import ExitCode
-from aa_auto_sdr.output._helpers import neutralize_formula, stringify_cell
+from aa_auto_sdr.core.stdout import write_stdout_exact
+from aa_auto_sdr.output._helpers import csv_text, one_line, stringify_cell
 
 
 def build_footer(records: list[dict[str, Any]]) -> list[str]:
@@ -78,6 +78,39 @@ def annotate_cells(records: list[dict[str, Any]]) -> list[dict[str, Any]]:
     return out
 
 
+def _format_error(format_name: str | None, output: Path | None) -> str | None:
+    """Why `render_records` cannot use this format and output, or None."""
+    if format_name is None and output not in (None, Path("-")):
+        return "implicit table format cannot be written to a file; use --format json or csv"
+    if format_name not in (None, "json", "csv"):
+        return f"unknown format {format_name!r}"
+    return None
+
+
+def reject_list_options(
+    *,
+    format_name: str | None,
+    output: Path | None,
+    sort_field: str | None = None,
+    limit: int | None = None,
+    sort_allowlist: tuple[str, ...] = (),
+) -> int | None:
+    """Print the error for options that the listing cannot use, before the sign-in.
+
+    Returns the exit code, or None when the options are fine. The command
+    without --sort and --limit leaves out the last three."""
+    try:
+        if sort_allowlist:
+            check_filters(sort_field=sort_field or sort_allowlist[0], limit=limit, sort_field_allowlist=sort_allowlist)
+    except ValueError as exc:
+        print(f"error: {exc}", file=sys.stderr, flush=True)
+        return ExitCode.USAGE.value
+    if error := _format_error(format_name, output):
+        print(f"error: {error}", file=sys.stderr, flush=True)
+        return ExitCode.OUTPUT.value
+    return None
+
+
 def render_records(
     records: list[dict[str, Any]],
     *,
@@ -89,17 +122,14 @@ def render_records(
     cols = columns if columns is not None else _derive_columns(records)
 
     is_pipe = output == Path("-")
-    is_file = output is not None and not is_pipe
+    file_path = None if is_pipe else output
+
+    if error := _format_error(format_name, output):
+        print(f"error: {error}", file=sys.stderr, flush=True)
+        return ExitCode.OUTPUT.value
 
     if format_name is None:
         # Implicit table — stdout only
-        if is_file:
-            print(
-                "error: implicit table format cannot be written to a file; use --format json or csv",
-                file=sys.stderr,
-                flush=True,
-            )
-            return ExitCode.OUTPUT.value
         _print_table(records, cols)
         if footers:
             for line in footers:
@@ -110,8 +140,8 @@ def render_records(
 
     if format_name == "json":
         body = json.dumps([_project(r, cols) for r in records], indent=2, default=str)
-        if is_file:
-            target = output if output.suffix == ".json" else output.with_suffix(".json")
+        if file_path is not None:
+            target = file_path if file_path.suffix == ".json" else file_path.with_suffix(".json")
             if not _write_or_report(target, body + "\n", encoding="utf-8"):
                 return ExitCode.OUTPUT.value
         else:
@@ -120,43 +150,17 @@ def render_records(
             print("# 0 records", file=sys.stderr, flush=True)
         return ExitCode.OK.value
 
-    if format_name == "csv":
-        body = _format_csv(records, cols)
-        if is_file:
-            target = output if output.suffix == ".csv" else output.with_suffix(".csv")
-            if not _write_or_report(target, body, encoding="utf-8-sig"):
-                return ExitCode.OUTPUT.value
-        else:
-            # No BOM for stdout; write the body as-is
-            write_stdout_exact(body)
-        if not records:
-            print("# 0 records", file=sys.stderr, flush=True)
-        return ExitCode.OK.value
-
-    print(f"error: unknown format {format_name!r}", file=sys.stderr, flush=True)
-    return ExitCode.OUTPUT.value
-
-
-def write_stdout_exact(text: str) -> None:
-    """Write `text` to stdout with no newline translation.
-
-    CSV text already ends each row with "\\r\\n". A Windows text stdout turns
-    each "\\n" into "\\r\\n" again, which gives "\\r\\r\\n" and a blank line
-    between rows. So when stdout has a byte buffer, encode the text with the
-    stream's own encoding and error handler (which keeps the handler that
-    __main__ installs on a non-UTF-8 stdout) and write the bytes there.
-    Streams without a buffer get a plain text write."""
-    stream = sys.stdout
-    buffer = getattr(stream, "buffer", None)
-    if buffer is None:
-        stream.write(text)
-        stream.flush()
-        return
-    stream.flush()
-    encoding = getattr(stream, "encoding", None) or "utf-8"
-    errors = getattr(stream, "errors", None) or "strict"
-    buffer.write(text.encode(encoding, errors))
-    buffer.flush()
+    body = csv_text([cols, *([r.get(c) for c in cols] for r in records)])
+    if file_path is not None:
+        target = file_path if file_path.suffix == ".csv" else file_path.with_suffix(".csv")
+        if not _write_or_report(target, body, encoding="utf-8-sig"):
+            return ExitCode.OUTPUT.value
+    else:
+        # No BOM for stdout; write the body as-is
+        write_stdout_exact(body)
+    if not records:
+        print("# 0 records", file=sys.stderr, flush=True)
+    return ExitCode.OK.value
 
 
 def _derive_columns(records: list[dict[str, Any]]) -> list[str]:
@@ -179,22 +183,11 @@ def _project(record: dict[str, Any], cols: list[str]) -> dict[str, Any]:
     return {c: record[c] for c in cols if c in record}
 
 
-def _format_csv(records: list[dict[str, Any]], cols: list[str]) -> str:
-    buf = io.StringIO()
-    writer = _csv.writer(buf)
-    writer.writerow(cols)
-    for r in records:
-        # Component names are org-authored; defuse leading formula characters
-        # the same way the SDR CSV writer does.
-        writer.writerow([neutralize_formula(stringify_cell(r.get(c))) for c in cols])
-    return buf.getvalue()
-
-
 def _print_table(records: list[dict[str, Any]], cols: list[str]) -> None:
     """Print a fixed-width table to stdout. Columns sized to widest cell."""
     if not cols:
         return
-    str_rows = [{c: stringify_cell(r.get(c)) for c in cols} for r in records]
+    str_rows = [{c: one_line(stringify_cell(r.get(c))) for c in cols} for r in records]
     widths = {c: max(len(c), max((len(row[c]) for row in str_rows), default=0)) for c in cols}
     header = "  ".join(c.ljust(widths[c]) for c in cols)
     sep = "  ".join("-" * widths[c] for c in cols)

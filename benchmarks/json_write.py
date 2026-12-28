@@ -23,7 +23,7 @@ from aa_auto_sdr.core.json_io import write_json
 
 def streaming_write_json(path: Path, payload: object, *, indent: int = 2) -> None:
     """write_json as it was before the change: json.dump() onto the handle."""
-    fd, tmp_str = tempfile.mkstemp(prefix=f".{path.name}.", suffix=".tmp", dir=str(path.parent))
+    fd, tmp_str = tempfile.mkstemp(prefix=f".{path.name}.", suffix=".tmp", dir=str(path.parent))  # noqa: TID251 — copies write_json
     with os.fdopen(fd, "w", encoding="utf-8") as fh:
         json.dump(payload, fh, indent=indent, sort_keys=True, ensure_ascii=False)
         fh.write("\n")

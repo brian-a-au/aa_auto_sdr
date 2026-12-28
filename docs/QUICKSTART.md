@@ -273,6 +273,8 @@ uv run aa_auto_sdr --sample-config > config.json
 # Then edit config.json with your four values
 ```
 
+<!-- check: json-config -->
+
 ```json
 {
   "org_id": "YOUR_ORG_ID@AdobeOrg",
@@ -475,7 +477,7 @@ Runs that reach logging setup also write a per-run log under `./logs/` (e.g. `lo
 
 ## Step 6: Understand the Output
 
-Open the generated Excel file. It contains **9 sheets**: `Summary`, `Coverage` (what each component family's capture holds), `Quality` (the audit verdict and issues, or a note that no audit ran), and one sheet per component type. The Summary, Coverage, and component sheets have a frozen header row and an autofilter. The column tables below list the primary fields; component sheets also carry a trailing `extra` column that holds any API fields not broken out into their own column (often empty).
+Open the generated Excel file. It contains **10 sheets**: `Summary`, `Coverage` (what each component family's capture holds), `Quality` (the audit verdict and issues, or a note that no audit ran), one sheet per component type, and `References`. The Summary, Coverage, and component sheets have a frozen header row and an autofilter. The column tables below list the primary fields; component sheets also carry a trailing `extra` column that holds any API fields not broken out into their own column (often empty).
 
 ### Sheet 1: Summary
 
@@ -502,6 +504,8 @@ When a quality audit ran (`--audit-naming`, `--flag-stale`, `--quality-report`, 
 
 Every dimension (eVar, prop, event, and so on):
 
+<!-- check: columns Dimensions -->
+
 | Column | Description |
 |--------|-------------|
 | id | Unique dimension identifier |
@@ -512,10 +516,13 @@ Every dimension (eVar, prop, event, and so on):
 | pathable | Whether the dimension supports pathing |
 | description | Documentation text (when available) |
 | tags | Associated tags |
+| extra | Other fields that the API returned |
 
 ### Sheet 5: Metrics
 
 Every metric (numeric counter or rate):
+
+<!-- check: columns Metrics -->
 
 | Column | Description |
 |--------|-------------|
@@ -528,10 +535,13 @@ Every metric (numeric counter or rate):
 | description | Documentation text (when available) |
 | tags | Associated tags |
 | data_group | Data group (when available) |
+| extra | Other fields that the API returned |
 
 ### Sheet 6: Segments
 
 Every segment definition:
+
+<!-- check: columns Segments -->
 
 | Column | Description |
 |--------|-------------|
@@ -544,10 +554,15 @@ Every segment definition:
 | compatibility | Compatibility metadata |
 | tags | Associated tags |
 | created / modified | Timestamps |
+| extra | Other fields that the API returned |
+| definition_summary | The segment rule in plain text |
+| metric_references / segment_references / dimension_references | IDs of the components that the segment uses |
 
 ### Sheet 7: Calculated Metrics
 
 Every calculated metric:
+
+<!-- check: columns Calculated Metrics -->
 
 | Column | Description |
 |--------|-------------|
@@ -561,10 +576,15 @@ Every calculated metric:
 | type | Metric type |
 | definition | The formula definition (the API field is `definition`, not `formula`) |
 | tags / categories | Associated tags and categories |
+| extra | Other fields that the API returned |
+| formula_summary | The formula as arithmetic |
+| metric_references / segment_references / dimension_references | IDs of the components that the formula uses |
 
 ### Sheet 8: Virtual Report Suites
 
 Every virtual report suite — a filtered view of a parent report suite:
+
+<!-- check: columns Virtual Report Suites -->
 
 | Column | Description |
 |--------|-------------|
@@ -576,18 +596,26 @@ Every virtual report suite — a filtered view of a parent report suite:
 | segment_list | Segments applied to the view |
 | curated_components | Curated component list |
 | modified | Last modification timestamp |
+| extra | Other fields that the API returned |
 
 ### Sheet 9: Classifications
 
 Classification datasets compatible with the report suite:
+
+<!-- check: columns Classifications -->
 
 | Column | Description |
 |--------|-------------|
 | id | Unique identifier |
 | name | Display name |
 | rsid | Owning report suite |
+| extra | Other fields that the API returned |
 
 > **Note on classifications:** Adobe Analytics 2.0 has no endpoint that lists classifications attached to a given dimension (that was a 1.4-only capability). This sheet reflects what the 2.0 API actually exposes — datasets compatible with the report suite — rather than a per-dimension classification view.
+
+### Sheet 10: References
+
+One row per reference between components, for example a segment that a calculated metric uses. See [Definition summaries and references](OUTPUT_FORMATS.md#definition-summaries-and-references) for the columns.
 
 ---
 

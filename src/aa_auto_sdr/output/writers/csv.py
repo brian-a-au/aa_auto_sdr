@@ -8,9 +8,7 @@ completion manifest last (10 or 11 paths). Files are staged and published togeth
 
 from __future__ import annotations
 
-import csv as _csv
 import hashlib
-import io
 import json
 import logging
 import os
@@ -21,10 +19,11 @@ from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
+from aa_auto_sdr.core.atomic_io import existing_mode_of, write_errors
 from aa_auto_sdr.output._helpers import (
     component_headers,
     component_values,
-    neutralize_formula,
+    csv_text,
     render_provenance_pairs,
     stringify_cell,
 )
@@ -108,11 +107,7 @@ def _encode_csv(headers: list[str], rows: list[list[str]]) -> str:
 
     Data cells are formula-neutralized: component names are user-authored in
     AA, and Excel evaluates leading-`=` cells on CSV import."""
-    buf = io.StringIO()
-    writer = _csv.writer(buf)
-    writer.writerow(headers)
-    writer.writerows([neutralize_formula(cell) for cell in row] for row in rows)
-    return buf.getvalue()
+    return csv_text([headers, *rows])
 
 
 class CsvWriter:
@@ -183,15 +178,17 @@ def _publish_bundle(
     same run. Replacing several files is not atomic as a set; a failure while
     publishing leaves no manifest. Files not in the new run are never deleted.
     The manifest is stem-scoped so several report suites can share a directory."""
-    parent.mkdir(parents=True, exist_ok=True)
-    staging = Path(tempfile.mkdtemp(prefix=f".{stem}.csv-", dir=str(parent)))
+    with write_errors(parent):
+        parent.mkdir(parents=True, exist_ok=True)
+        staging = Path(tempfile.mkdtemp(prefix=f".{stem}.csv-", dir=str(parent)))
     try:
         names: list[str] = []
         entries: list[dict[str, Any]] = []
         for key, sheet, headers, rows in sections:
             name = f"{stem}.{key}.csv"
-            data = _encode_csv(headers, rows).encode("utf-8-sig")
-            (staging / name).write_bytes(data)
+            with write_errors(parent / name):
+                data = _encode_csv(headers, rows).encode("utf-8-sig")
+                (staging / name).write_bytes(data)
             names.append(name)
             entries.append(
                 {
@@ -209,12 +206,21 @@ def _publish_bundle(
             "generated_at": _utcnow().isoformat(),
             "files": entries,
         }
-        (staging / manifest_name).write_text(json.dumps(manifest, indent=2, sort_keys=True) + "\n", encoding="utf-8")
+        with write_errors(parent / manifest_name):
+            (staging / manifest_name).write_text(
+                json.dumps(manifest, indent=2, sort_keys=True) + "\n", encoding="utf-8"
+            )
 
-        (parent / manifest_name).unlink(missing_ok=True)
-        for name in names:
-            os.replace(staging / name, parent / name)
-        os.replace(staging / manifest_name, parent / manifest_name)
+        # A rewrite keeps the mode of the file it replaces, as every other format does.
+        for name in [*names, manifest_name]:
+            mode = existing_mode_of(parent / name)
+            if mode is not None:
+                os.chmod(staging / name, mode)
+        with write_errors(parent / manifest_name):
+            (parent / manifest_name).unlink(missing_ok=True)
+        for name in [*names, manifest_name]:
+            with write_errors(parent / name):
+                os.replace(staging / name, parent / name)
     finally:
         shutil.rmtree(staging, ignore_errors=True)
     return [parent / name for name in names] + [parent / manifest_name]

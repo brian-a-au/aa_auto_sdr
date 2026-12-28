@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from io import StringIO
 
+from aa_auto_sdr.output._helpers import one_line
 from aa_auto_sdr.snapshot.trending import TrendingReport, not_comparable_by_reason
 
 _COMPONENT_TYPE_ABBREV = {
@@ -32,7 +33,7 @@ def render_console(reports: list[TrendingReport]) -> str:
 
 
 def _render_one(report: TrendingReport, out: StringIO) -> None:
-    name_part = f" — {report.name}" if report.name else ""
+    name_part = f" — {one_line(report.name)}" if report.name else ""
     out.write(f"TRENDING WINDOW ({report.rsid}{name_part})\n")
     out.write(
         f"Window: {report.window.duration} "

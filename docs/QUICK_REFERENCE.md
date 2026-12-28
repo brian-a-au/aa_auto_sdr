@@ -129,7 +129,7 @@ aa_auto_sdr --prune-snapshots demo.prod --keep-last 10 --dry-run --profile prod
 aa_auto_sdr --diff a.json b.json
 
 # Diff profile-scoped aliases (most common workflow)
-aa_auto_sdr --diff demo.prod@latest demo.prod@previous --profile prod
+aa_auto_sdr --diff demo.prod@previous demo.prod@latest --profile prod
 
 # Diff at a specific timestamp, or against a git ref
 aa_auto_sdr --diff demo.prod@2026-04-26T17-29-01+00-00 demo.prod@latest --profile prod
@@ -285,6 +285,8 @@ Profiles live in `~/.aa/orgs/<name>/`. Snapshots are profile-scoped: `~/.aa/orgs
 
 ## Format support by mode
 
+<!-- check: format-support -->
+
 | Format | Generate | Diff | List/Inspect | Inventory | Description |
 |--------|----------|------|--------------|-----------|-------------|
 | `excel` | ✅ (default) | ❌ | ❌ | ❌ | Single workbook: Summary, Coverage, Quality, then one sheet per component type |
@@ -292,6 +294,8 @@ Profiles live in `~/.aa/orgs/<name>/`. Snapshots are profile-scoped: `~/.aa/orgs
 | `json` | ✅ | ✅ | ✅ | ✅ | Machine-readable; jq pipelines |
 | `html` | ✅ | ❌ | ❌ | ❌ | Self-contained static report |
 | `markdown` | ✅ | ✅ | ❌ | ❌ | GFM; PR/wiki friendly |
+| `excel-template` | ✅ (with `--template`) | ❌ | ❌ | ❌ | Fills a copy of a template workbook |
+| `ossie` | ✅ (opt-in) | ❌ | ❌ | ❌ | Apache Ossie semantic model and portability report |
 | `notion` | ✅ (opt-in) | ❌ | ❌ | ❌ | Publish to a Notion page |
 | `console` / `table` | ❌ | ✅ (default) | ✅ (default) | ✅ (default) | Terminal output |
 | `pr-comment` | ❌ | ✅ | ❌ | ❌ | Compact GFM with collapsible `<details>` for GitHub PRs |
@@ -299,6 +303,8 @@ Profiles live in `~/.aa/orgs/<name>/`. Snapshots are profile-scoped: `~/.aa/orgs
 > The List/Inspect column covers `--describe-reportsuite` and the `--list-*` commands. For these, `table` is the implicit default only — it **cannot** be passed via `--format`; only `json` and `csv` are accepted values. An unsupported `--format` value here exits 15 (OUTPUT, "format mismatch"), not 2. `table` is also accepted as an explicit `--format` value for `--inventory-summary` (`table`/`json`/`csv`), `--stats` (`table`/`json`), `--list-snapshots` (`table`/`json`), and `--profile-list` (`table`/`json`).
 
 ### Format aliases (generation)
+
+<!-- check: aliases -->
 
 | Alias | Resolves to | Use case |
 |-------|-------------|----------|
@@ -402,6 +408,8 @@ aa_auto_sdr --completion zsh > ~/.zsh/completions/_aa_auto_sdr
 **Excel sheet order:** 1. Summary · 2. Coverage · 3. Quality · 4. Dimensions · 5. Metrics · 6. Segments · 7. Calculated Metrics · 8. Virtual Report Suites · 9. Classifications · 10. References. Every sheet except Quality has a frozen header row and an autofilter. See [`OUTPUT_FORMATS.md`](OUTPUT_FORMATS.md) for full file layouts.
 
 ## Exit codes
+
+<!-- check: exit-codes -->
 
 | Code | Meaning |
 |------|---------|

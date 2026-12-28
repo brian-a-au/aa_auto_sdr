@@ -13,7 +13,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
-from aa_auto_sdr.output.notion_registry import collect_superseded, drop_superseded
+from aa_auto_sdr.output.notion_registry import RegistryEntry, collect_superseded, drop_superseded
 
 logger = logging.getLogger(__name__)
 
@@ -25,7 +25,7 @@ class PruneResult:
     failed: list[tuple[str, str, str]] = field(default_factory=list)
 
 
-def collect_orphans(registry: dict[str, dict]) -> list[tuple[str, str]]:
+def collect_orphans(registry: dict[str, RegistryEntry]) -> list[tuple[str, str]]:
     return collect_superseded(registry)
 
 

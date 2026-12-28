@@ -9,19 +9,17 @@ Output format dispatch supports table | json | csv.
 
 from __future__ import annotations
 
-import csv
 import json
 import logging
 import sys
 import time
-from io import StringIO
 from typing import Any
 
 from aa_auto_sdr.api import fetch
 from aa_auto_sdr.api.client import AaClient
 from aa_auto_sdr.api.report_suite_index import ReportSuiteIndex
 from aa_auto_sdr.api.resilience import RetryPolicy
-from aa_auto_sdr.cli.list_output import build_footer, write_stdout_exact
+from aa_auto_sdr.cli.list_output import build_footer
 from aa_auto_sdr.core import credentials
 from aa_auto_sdr.core.exceptions import (
     AmbiguousMatchError,
@@ -31,7 +29,8 @@ from aa_auto_sdr.core.exceptions import (
     ReportSuiteNotFoundError,
 )
 from aa_auto_sdr.core.exit_codes import ExitCode
-from aa_auto_sdr.output._helpers import neutralize_formula
+from aa_auto_sdr.core.stdout import write_stdout_exact
+from aa_auto_sdr.output._helpers import csv_text, one_line
 
 logger = logging.getLogger(__name__)
 
@@ -78,7 +77,7 @@ def run(
     profile: str | None,
     format_name: str | None,
     retry_policy: RetryPolicy | None = None,
-    name_match: str = "insensitive",
+    name_match: fetch.NameMatchStrategy = "insensitive",
 ) -> int:
     started_ms = time.monotonic()
     logger.info("command_start command=inventory", extra={"command": "inventory"})
@@ -253,7 +252,7 @@ def _print_table(rows: list[dict[str, Any]], summary: dict[str, Any]) -> None:
     if rows:
         print()
         print("Per-RSID (dim/met/seg/calc/vrs/cls):")
-        labels = [f"{row['rsid']}  ({row.get('name') or ''})".rstrip() for row in rows]
+        labels = [one_line(f"{row['rsid']}  ({row.get('name') or ''})").rstrip() for row in rows]
         # Size the label column to the longest label so counts stay aligned.
         width = max(40, *(len(label) for label in labels))
         for row, label in zip(rows, labels, strict=True):
@@ -269,12 +268,7 @@ def _print_table(rows: list[dict[str, Any]], summary: dict[str, Any]) -> None:
 
 
 def _emit_csv(rows: list[dict[str, Any]], summary: dict[str, Any]) -> None:
-    buf = StringIO()
-    writer = csv.writer(buf)
-    writer.writerow(["rsid", "name", *_COMPONENT_TYPES])
-    for row in rows:
-        c = row["counts"]
-        name = neutralize_formula(row.get("name") or "")
-        writer.writerow([neutralize_formula(row["rsid"]), name, *(c[ct] for ct in _COMPONENT_TYPES)])
-    writer.writerow(["TOTAL", "", *(summary["totals"][ct] for ct in _COMPONENT_TYPES)])
-    write_stdout_exact(buf.getvalue())
+    table: list[list[Any]] = [["rsid", "name", *_COMPONENT_TYPES]]
+    table += [[row["rsid"], row.get("name"), *(row["counts"][ct] for ct in _COMPONENT_TYPES)] for row in rows]
+    table.append(["TOTAL", "", *(summary["totals"][ct] for ct in _COMPONENT_TYPES)])
+    write_stdout_exact(csv_text(table))

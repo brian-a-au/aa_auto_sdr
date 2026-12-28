@@ -42,8 +42,10 @@ jobs:
         # Re-resolves instead of using uv.lock, so no --locked. The rewritten
         # lockfile stays in this runner.
         run: uv sync --resolution lowest-direct --all-extras
-      - name: Show resolved floors
-        run: uv pip list | grep -iE '^(aanalytics2|argcomplete|notion-client|openpyxl|pandas|python-dotenv|requests|xlsxwriter) '
+      # uv skips a floor that is yanked or missing on PyPI and takes the next
+      # release, so the tests below would pass for a floor nobody can install.
+      - name: Check that each floor is the version that was resolved
+        run: uv run --no-project python scripts/check_dependency_floors.py
       - name: Run tests
         # Coverage is gated in the tests workflow; here only pass/fail matters.
         run: uv run --frozen pytest -q -n auto --no-cov

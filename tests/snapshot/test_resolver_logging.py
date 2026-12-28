@@ -57,7 +57,8 @@ def _write_snapshot(path: Path, rsid: str = "RS1") -> None:
                 },
             },
             sort_keys=True,
-        )
+        ),
+        encoding="utf-8",
     )
 
 

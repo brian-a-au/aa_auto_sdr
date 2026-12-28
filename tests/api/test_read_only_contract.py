@@ -34,7 +34,7 @@ def test_api_root_exists() -> None:
 
 @pytest.mark.parametrize("path", _api_source_files(), ids=lambda p: p.name)
 def test_no_write_shaped_sdk_calls(path: Path) -> None:
-    text = path.read_text()
+    text = path.read_text(encoding="utf-8")
     matches = _FORBIDDEN.findall(text)
     assert not matches, (
         f"{path.name}: forbidden write-shape SDK call(s) detected — verbs={matches}. AA API access must be read-only."
@@ -43,7 +43,7 @@ def test_no_write_shaped_sdk_calls(path: Path) -> None:
 
 @pytest.mark.parametrize("path", _api_source_files(), ids=lambda p: p.name)
 def test_no_legacy_14_endpoint_hints(path: Path) -> None:
-    text = path.read_text()
+    text = path.read_text(encoding="utf-8")
     hits = [hint for hint in _API_14_HINTS if hint in text]
     assert not hits, f"{path.name}: legacy 1.4 endpoint reference detected — {hits}"
 

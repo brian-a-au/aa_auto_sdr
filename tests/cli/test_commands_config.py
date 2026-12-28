@@ -51,7 +51,10 @@ def test_profile_add_ctrl_c_exits_130_without_writing(monkeypatch: pytest.Monkey
     monkeypatch.setattr("builtins.input", interrupt)
     rc = cmd.profile_add("prod", base=tmp_path)
     assert rc == 130
-    assert capsys.readouterr().err == "cancelled; profile not written\n"
+    captured = capsys.readouterr()
+    # The prompt is on stderr, so stdout holds no part of it.
+    assert captured.err == "ORG_ID (e.g. abc@AdobeOrg): \ncancelled; profile not written\n"
+    assert "ORG_ID" not in captured.out
     assert not (tmp_path / "orgs" / "prod").exists()
 
 
@@ -239,3 +242,15 @@ def test_profile_add_hides_the_secret_on_a_terminal(tmp_path: Path, monkeypatch:
     assert not any("SECRET" in prompt for prompt in asked)
     saved = json.loads((tmp_path / "orgs" / "prod" / "config.json").read_text())
     assert saved["secret"] == "hidden-value"
+
+
+def test_profile_add_reports_a_failed_write(monkeypatch: pytest.MonkeyPatch, tmp_path: Path, capsys) -> None:
+    def fail(*_a, **_k):
+        raise PermissionError(13, "Permission denied")
+
+    monkeypatch.setattr("builtins.input", lambda *_: "value")
+    monkeypatch.setattr("aa_auto_sdr.core.profiles.write_profile", fail)
+    assert cmd.profile_add("prod", base=tmp_path) == 15
+    captured = capsys.readouterr()
+    assert "error: could not write profile 'prod'" in captured.err
+    assert "profile written" not in captured.out

@@ -63,7 +63,8 @@ def model(request: pytest.FixtureRequest) -> dict[str, Any]:
 
 
 def _validator() -> Any:
-    jsonschema = pytest.importorskip("jsonschema")
+    import jsonschema
+
     return jsonschema.Draft202012Validator(SCHEMA)
 
 
@@ -85,7 +86,8 @@ def test_pinned_schema_is_the_version_the_tool_writes() -> None:
 
 
 def test_model_loads_in_the_ossie_sdk(model: dict[str, Any]) -> None:
-    ossie = pytest.importorskip("ossie")
+    import ossie
+
     loaded = ossie.OssieSemanticModel.from_ossie_json(serialize(model))
     dataset = loaded.datasets[0]
     assert loaded.name == model["name"]
@@ -119,7 +121,8 @@ def test_every_expression_is_a_non_empty_adobe_expression(model: dict[str, Any])
 
 
 def test_a_yaml_parser_reads_the_file_as_it_is(model: dict[str, Any]) -> None:
-    yaml = pytest.importorskip("yaml")
+    import yaml
+
     assert yaml.safe_load(serialize(model)) == model
 
 

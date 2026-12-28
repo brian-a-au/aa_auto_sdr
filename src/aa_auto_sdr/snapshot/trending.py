@@ -3,8 +3,6 @@
 Reads existing snapshot files via `snapshot/store.py::list_snapshots` and
 runs pairwise `snapshot/comparator.py::compare` between consecutive
 snapshots in the window. No AA API contact; no SDR rebuild.
-
-See `docs/superpowers/specs/2026-05-10-aa-auto-sdr-v1.13.0-design.md`.
 """
 
 from __future__ import annotations
@@ -16,6 +14,7 @@ from pathlib import Path
 from typing import Any
 
 from aa_auto_sdr.core.exceptions import SnapshotError, SnapshotResolveError
+from aa_auto_sdr.core.text import text_or
 from aa_auto_sdr.snapshot.baseline import covers, impaired_families, scope_of, select_covering
 from aa_auto_sdr.snapshot.comparator import compare
 from aa_auto_sdr.snapshot.models import Comparability, ComponentDiff
@@ -342,4 +341,4 @@ def _to_snapshot_point(
 def _name_from_envelope(envelope: dict[str, Any]) -> str | None:
     components = envelope.get("components", {})
     rs = components.get("report_suite", {})
-    return rs.get("name")
+    return text_or(rs.get("name"), "") or None

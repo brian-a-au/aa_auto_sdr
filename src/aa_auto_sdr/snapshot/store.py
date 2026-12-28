@@ -15,7 +15,7 @@ from datetime import datetime
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
-from aa_auto_sdr.core.exceptions import OutputError, SnapshotSchemaError
+from aa_auto_sdr.core.exceptions import OutputError, SnapshotError, SnapshotSchemaError
 from aa_auto_sdr.core.json_io import read_json, write_json
 from aa_auto_sdr.sdr.document import SdrDocument
 from aa_auto_sdr.snapshot.schema import document_to_envelope, validate_envelope
@@ -117,8 +117,7 @@ def load_snapshot(path: Path) -> dict[str, Any]:
     `validate_envelope` defaults v1 envelopes' new keys to empty in-memory
     (forward-compat) so downstream consumers can read both keys uniformly.
     """
-    payload = read_json(path)
-    validate_envelope(payload)
+    payload = validate_envelope(read_json(path))
     # Component count for triage; cheap lookup from envelope shape (see
     # snapshot/schema.py — components live under the `components` key).
     components = payload.get("components", {})
@@ -142,6 +141,21 @@ def load_snapshot(path: Path) -> dict[str, Any]:
     return payload
 
 
+def folder_entries(folder: Path) -> list[Path]:
+    """The entries of a snapshot folder. A folder that cannot be read raises SnapshotError.
+
+    Path.glob() hides that error, so an unreadable folder would look empty."""
+    try:
+        return [folder / name for name in os.listdir(folder)]
+    except OSError as exc:
+        raise SnapshotError(f"could not read the snapshot folder {folder}: {exc.strerror or exc}") from exc
+
+
+def snapshot_files(folder: Path) -> list[Path]:
+    """The JSON files directly in `folder`, sorted by name."""
+    return sorted(path for path in folder_entries(folder) if path.match("*.json"))
+
+
 def list_snapshots(snapshot_dir: Path, *, rsid: str | None = None) -> list[Path]:
     """List snapshot files under `snapshot_dir`, optionally filtered to one RSID.
 
@@ -158,7 +172,7 @@ def list_snapshots(snapshot_dir: Path, *, rsid: str | None = None) -> list[Path]
                 extra={"count": 0, "rsid": rsid},
             )
             return []
-        files = sorted(rs_dir.glob("*.json"))
+        files = snapshot_files(rs_dir)
         logger.debug(
             "list_snapshots rsid=%s count=%s",
             rsid,
@@ -172,7 +186,7 @@ def list_snapshots(snapshot_dir: Path, *, rsid: str | None = None) -> list[Path]
             extra={"count": 0},
         )
         return []
-    files = sorted(p for rs in snapshot_dir.iterdir() if os.path.isdir(rs) for p in rs.glob("*.json"))
+    files = sorted(p for rs in folder_entries(snapshot_dir) if os.path.isdir(rs) for p in snapshot_files(rs))
     logger.debug(
         "list_snapshots cross-rsid count=%s",
         len(files),
@@ -184,10 +198,13 @@ def list_snapshots(snapshot_dir: Path, *, rsid: str | None = None) -> list[Path]
 def _newest_full_capture(files: list[Path]) -> Path | None:
     """Newest snapshot that collected every family (snapshots without scope count).
 
-    Unreadable or malformed files are passed over, not protected."""
+    Unreadable or malformed files are passed over, not protected. So is a
+    file with no time in its name: a hand-made copy is never deleted, and it
+    must not take the protection from the newest real capture."""
     from aa_auto_sdr.snapshot.baseline import is_full, scope_of
+    from aa_auto_sdr.snapshot.retention import has_time_name
 
-    for path in sorted(files, reverse=True):
+    for path in sorted(filter(has_time_name, files), reverse=True):
         try:
             envelope = load_snapshot(path)
         except (OSError, ValueError, SnapshotSchemaError):
@@ -253,4 +270,4 @@ def _list_rsids(snapshot_dir: Path) -> list[str]:
     """List RSID subdirectories under `snapshot_dir`. Returns [] if missing."""
     if not os.path.exists(snapshot_dir):
         return []
-    return sorted(p.name for p in snapshot_dir.iterdir() if os.path.isdir(p))
+    return sorted(p.name for p in folder_entries(snapshot_dir) if os.path.isdir(p))

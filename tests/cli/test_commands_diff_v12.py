@@ -37,7 +37,7 @@ def _envelope(rsid: str, *, metrics: list[dict] | None = None) -> dict:
 
 
 def _write(p: Path, env: dict) -> Path:
-    p.write_text(json.dumps(env, sort_keys=True))
+    p.write_text(json.dumps(env, sort_keys=True), encoding="utf-8")
     return p
 
 

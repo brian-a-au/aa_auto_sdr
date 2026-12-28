@@ -11,6 +11,7 @@ import pandas as pd
 import pytest
 
 from aa_auto_sdr.api.client import AaClient
+from aa_auto_sdr.output.writers.notion import NotionWriter
 from aa_auto_sdr.pipeline import single
 
 FIXTURE = Path(__file__).parent.parent / "fixtures" / "sample_rs.json"
@@ -34,12 +35,10 @@ def mock_client() -> AaClient:
     return AaClient(handle=handle, company_id="testco")
 
 
-class _FakeNotionWriter:
+class _FakeNotionWriter(NotionWriter):
     """Stand-in for the singleton NotionWriter — no network, settable config."""
 
-    extension = ".notion"
-
-    def write(self, _doc: object, target: Path) -> list[Path]:
+    def write(self, doc: object, target: Path) -> list[Path]:
         return [target]
 
 

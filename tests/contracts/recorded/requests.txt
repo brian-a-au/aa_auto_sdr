@@ -1,0 +1,26 @@
+auto_batch: getCalculatedMetrics 2, getClassificationDatasets 2, getDimensions 2, getMetrics 2, getReportSuites 1, getSegments 2, getVirtualReportSuites 1
+batch: getCalculatedMetrics 2, getClassificationDatasets 2, getDimensions 2, getMetrics 2, getReportSuites 1, getSegments 2, getVirtualReportSuites 1
+describe_reportsuite: getCalculatedMetrics 1, getClassificationDatasets 1, getDimensions 1, getMetrics 1, getReportSuites 1, getSegments 1, getVirtualReportSuites 1
+generate: getCalculatedMetrics 1, getClassificationDatasets 1, getDimensions 1, getMetrics 1, getReportSuites 1, getSegments 1, getVirtualReportSuites 1
+interactive: getReportSuites 1
+inventory_summary: getCalculatedMetrics 1, getClassificationDatasets 1, getDimensions 1, getMetrics 1, getReportSuites 1, getSegments 1, getVirtualReportSuites 1
+inventory_summary, 2 suites: getCalculatedMetrics 2, getClassificationDatasets 2, getDimensions 2, getMetrics 2, getReportSuites 1, getSegments 2, getVirtualReportSuites 1
+list_calculated_metrics: getCalculatedMetrics 1, getReportSuites 1
+list_classification_datasets: getClassificationDatasets 1, getReportSuites 1
+list_dimensions: getDimensions 1, getReportSuites 1
+list_metrics: getMetrics 1, getReportSuites 1
+list_reportsuites: getReportSuites 1
+list_segments: getReportSuites 1, getSegments 1
+list_virtual_reportsuites: getVirtualReportSuites 1
+profile_test: none
+stats: getCalculatedMetrics 1, getClassificationDatasets 1, getDimensions 1, getMetrics 1, getReportSuites 1, getSegments 1, getVirtualReportSuites 1
+stats, 2 suites: getCalculatedMetrics 2, getClassificationDatasets 2, getDimensions 2, getMetrics 2, getReportSuites 1, getSegments 2, getVirtualReportSuites 1
+watch: getCalculatedMetrics 1, getClassificationDatasets 1, getDimensions 1, getMetrics 1, getReportSuites 1, getSegments 1, getVirtualReportSuites 1
+watch, 2 suites: getCalculatedMetrics 2, getClassificationDatasets 2, getDimensions 2, getMetrics 2, getReportSuites 2, getSegments 2, getVirtualReportSuites 1
+batch --format notion: GET data_sources/source 1, GET databases/ID 1, PATCH blocks/ID/children 2, POST data_sources/source/query 2, POST pages 4
+generate --format notion: GET data_sources/source 1, GET databases/ID 1, PATCH blocks/ID/children 1, POST data_sources/source/query 1, POST pages 2
+notion_create_database: POST databases 1
+notion_prune_orphans: PATCH pages/ID 2
+notion_repair_database: GET data_sources/source 1, GET databases/ID 1, PATCH data_sources/source 1
+push_to_notion: GET data_sources/source 1, GET databases/ID 1, PATCH blocks/ID/children 1, POST data_sources/source/query 1, POST pages 2
+watch --format notion: GET data_sources/source 1, GET databases/ID 1, PATCH blocks/ID/children 1, POST data_sources/source/query 1, POST pages 2

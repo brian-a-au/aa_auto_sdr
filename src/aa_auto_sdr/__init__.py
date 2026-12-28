@@ -2,10 +2,10 @@
 
 from aa_auto_sdr.core.version import __version__
 
-__all__ = ["__version__", "main"]
+__all__ = ["__version__", "main"]  # noqa: F822 — `__getattr__` gives `main`
 
 
-def __getattr__(name: str):
+def __getattr__(name: str) -> object:
     if name == "main":
         from aa_auto_sdr.__main__ import main as _main
 

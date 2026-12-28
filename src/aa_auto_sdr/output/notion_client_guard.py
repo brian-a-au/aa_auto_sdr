@@ -7,6 +7,7 @@ installed in the test environment.
 
 from __future__ import annotations
 
+import json
 import os
 import sys
 from typing import Any
@@ -28,7 +29,7 @@ def _dotenv_settings() -> dict[str, str]:
     if not os.path.isfile(path):
         return {}
     try:
-        raw = dotenv.dotenv_values(path, interpolate=False)
+        raw = dotenv.dotenv_values(path, interpolate=False, encoding="utf-8-sig")  # noqa: TID251 — loads nothing
     except (OSError, UnicodeDecodeError) as exc:
         reason = exc.strerror or str(exc) if isinstance(exc, OSError) else "the file is not valid UTF-8"
         notices.say(
@@ -58,15 +59,16 @@ def _require_notion_client() -> Any:
 
 
 def notion_request_errors() -> tuple[type[BaseException], ...]:
-    """Exceptions a failed Notion request raises: HTTP error responses
-    (``APIResponseError`` included), timeouts, and transport failures.
+    """Exceptions a failed Notion request raises: every error of the client and
+    of httpx, an error of the system, and a reply that is not JSON, e.g. the
+    login page of a proxy.
 
     Call only after ``_require_notion_client`` succeeded; the imports are
     deferred so the optional extra stays off the import path."""
     import httpx
-    from notion_client.errors import HTTPResponseError, RequestTimeoutError
+    from notion_client.errors import NotionClientErrorBase
 
-    return (HTTPResponseError, RequestTimeoutError, httpx.TransportError)
+    return (NotionClientErrorBase, httpx.HTTPError, OSError, json.JSONDecodeError)
 
 
 def resolve_notion_token() -> str:

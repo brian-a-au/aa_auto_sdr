@@ -12,9 +12,11 @@ import os
 import sys
 import time
 from pathlib import Path
+from typing import Any
 
-from aa_auto_sdr.core.exceptions import OutputError
+from aa_auto_sdr.core.exceptions import OutputError, SdrPayloadError, SnapshotError
 from aa_auto_sdr.core.exit_codes import ExitCode
+from aa_auto_sdr.core.json_io import read_json
 from aa_auto_sdr.output.notion_blocks import build_blocks_from_dict
 from aa_auto_sdr.output.notion_client_guard import (
     _require_notion_client,
@@ -29,11 +31,12 @@ from aa_auto_sdr.output.notion_database import (
 )
 from aa_auto_sdr.output.notion_registry import get_registry_path
 from aa_auto_sdr.output.writers.notion import _create_or_update_page
+from aa_auto_sdr.sdr.rebuild import check_shape
 
 logger = logging.getLogger(__name__)
 
 
-def _extract_rsid_and_title(payload: dict) -> tuple[str, str]:
+def _extract_rsid_and_title(payload: dict[str, Any]) -> tuple[str, str]:
     """Return ``(rsid, page_title)`` from either SDR JSON output or a snapshot envelope.
 
     SDR JSON: ``report_suite`` at top level.
@@ -43,8 +46,8 @@ def _extract_rsid_and_title(payload: dict) -> tuple[str, str]:
     ``components``.
     """
     schema = payload.get("schema")
-    if isinstance(schema, str) and schema.startswith("aa-sdr-snapshot/"):
-        rsid = payload.get("rsid")
+    is_envelope = isinstance(schema, str) and schema.startswith("aa-sdr-snapshot/")
+    if is_envelope:
         components = payload.get("components") or {}
         if not isinstance(components, dict):
             raise ValueError("components is not an object")
@@ -53,24 +56,25 @@ def _extract_rsid_and_title(payload: dict) -> tuple[str, str]:
         rs = payload.get("report_suite") or {}
     if not isinstance(rs, dict):
         raise ValueError("report_suite is not an object")
-    if not (isinstance(schema, str) and schema.startswith("aa-sdr-snapshot/")):
-        rsid = rs.get("rsid")
+    rsid = payload.get("rsid") if is_envelope else rs.get("rsid")
     name = rs.get("name") or rsid
     if not rsid:
         raise ValueError("Payload has no rsid — cannot determine target page")
+    if not isinstance(rsid, str):
+        raise ValueError("rsid is not a string")
     return rsid, f"{name} ({rsid}) — SDR"
 
 
 def publish_payload_to_notion(
-    client: object,
-    payload: dict,
+    client: Any,
+    payload: dict[str, Any],
     *,
     parent_page_id: str,
     registry_path: Path,
     force_new: bool,
     database_id: str | None,
     disable_registry: bool,
-    company: str | None,
+    company: str,
     known_pages: dict[str, str] | None = None,
 ) -> str:
     """Publish an SDR payload dict to Notion and return the page id.
@@ -175,16 +179,13 @@ def run_push_to_notion(
         return int(ExitCode.GENERIC)
 
     try:
-        text = path.read_text(encoding="utf-8")
+        payload = read_json(path)
     except (UnicodeDecodeError, OSError) as exc:
         print(
             f"error: --push-to-notion: could not read {json_file}: {exc}",
             file=sys.stderr,
         )
         return int(ExitCode.GENERIC)
-
-    try:
-        payload = json.loads(text)
     except json.JSONDecodeError as exc:
         print(
             f"error: --push-to-notion: invalid JSON in {json_file}: {exc}",
@@ -200,8 +201,9 @@ def run_push_to_notion(
         return int(ExitCode.GENERIC)
 
     try:
-        rsid, _title = _extract_rsid_and_title(payload)  # validate shape early for a clear error
-    except (ValueError, KeyError) as exc:
+        _extract_rsid_and_title(payload)  # validate shape early for a clear error
+        check_shape(payload)
+    except (ValueError, KeyError, SdrPayloadError, SnapshotError) as exc:
         print(
             f"error: --push-to-notion: unrecognized payload shape in {json_file}: {exc}",
             file=sys.stderr,
@@ -216,7 +218,6 @@ def run_push_to_notion(
 
     company = resolve_notion_company(cli_override=notion_company, aa_company_id=None)
 
-    known_pages: dict[str, str] = {}
     try:
         client = Client(auth=token)
         page_id = publish_payload_to_notion(
@@ -228,32 +229,19 @@ def run_push_to_notion(
             database_id=notion_registry_database,
             disable_registry=no_notion_registry,
             company=company,
-            known_pages=known_pages,
         )
+    except OutputError as exc:
+        print(f"error: --push-to-notion: {exc}", file=sys.stderr)
+        return int(ExitCode.OUTPUT)
+    except notion_request_errors() as exc:
+        print(f"error: --push-to-notion: Notion request failed: {exc}", file=sys.stderr)
+        return int(ExitCode.OUTPUT)
     except (ValueError, KeyError) as exc:
-        # Should not happen — we validated above, but guard anyway.
         print(
             f"error: --push-to-notion: unrecognized payload shape in {json_file}: {exc}",
             file=sys.stderr,
         )
         return int(ExitCode.GENERIC)
-    except notion_request_errors() as exc:
-        print(f"error: --push-to-notion: Notion request failed: {exc}", file=sys.stderr)
-        return int(ExitCode.OUTPUT)
-    except OutputError as exc:
-        print(f"error: --push-to-notion: {exc}", file=sys.stderr)
-        return int(ExitCode.OUTPUT)
-    except OSError as exc:
-        # The local page registry write failed. Name any page already created
-        # so it can be found; the next run cannot look it up and makes a new one.
-        created = known_pages.get(rsid)
-        page_note = f" (Notion page {created} was created)" if created else ""
-        print(
-            f"error: --push-to-notion: the page registry {registry_path} could not be written"
-            f"{page_note}: {exc.strerror or exc}",
-            file=sys.stderr,
-        )
-        return int(ExitCode.OUTPUT)
 
     print(f"notion://pages/{page_id}")
     return int(ExitCode.OK)

@@ -55,6 +55,7 @@ lists direct references only, so reference cycles between components
 from __future__ import annotations
 
 import math
+from collections.abc import Callable, Iterable
 from dataclasses import dataclass
 from typing import Any
 
@@ -65,6 +66,7 @@ MAX_WALK_DEPTH = 256
 MAX_QUOTED_CHARS = 200
 MAX_LIST_ITEMS = 20
 _METRIC_PREFIX = "metrics/"
+_DIMENSION_PREFIX = "variables/"
 
 # New output columns per component family, in output order.
 DERIVED_COLUMNS: dict[str, tuple[str, ...]] = {
@@ -131,7 +133,7 @@ def _format_number(value: int | float) -> str:
     return repr(value)
 
 
-def _summarize(definition: Any, key: str, render: Any) -> str:
+def _summarize(definition: Any, key: str, render: Callable[[Any, _Budget], str]) -> str:
     if isinstance(definition, dict) and not definition:
         return ""
     if not isinstance(definition, dict) or key not in definition:
@@ -384,7 +386,9 @@ def extract_references(definition: Any) -> References:
     """Metric IDs (`metric` / `event` nodes' `name`), dimension IDs (`attr`
     nodes' `name`) and segment IDs (`segment` nodes' `segment_id`,
     `segment-ref` nodes' `id`) anywhere in the definition, including inside
-    nodes the summarizer does not understand."""
+    nodes the summarizer does not understand. A node of another kind counts
+    when it has a `segment_id`, or a `name` that starts with `metrics/` or
+    `variables/`."""
     metrics: set[str] = set()
     segments: set[str] = set()
     dimensions: set[str] = set()
@@ -411,7 +415,16 @@ def extract_references(definition: Any) -> References:
                 segment_id = _nonempty_str(obj.get("segment_id" if func == "segment" else "id"))
                 if segment_id:
                     segments.add(segment_id)
-            children = obj.values()
+            else:
+                # A kind this module does not know. The form of the name tells what it is.
+                name, segment_id = _nonempty_str(obj.get("name")), _nonempty_str(obj.get("segment_id"))
+                if name and name.startswith(_METRIC_PREFIX):
+                    metrics.add(name)
+                elif name and name.startswith(_DIMENSION_PREFIX):
+                    dimensions.add(name)
+                if segment_id:
+                    segments.add(segment_id)
+            children: Iterable[Any] = obj.values()
         else:
             children = obj
         stack.extend((child, depth + 1) for child in children if isinstance(child, (dict, list)))

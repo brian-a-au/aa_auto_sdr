@@ -5,7 +5,11 @@ should call `bootstrap()` first; the pipeline does this in one place."""
 
 from __future__ import annotations
 
+from typing import TypeVar
+
 from aa_auto_sdr.output.protocols import Writer
+
+_W = TypeVar("_W")
 
 _ALIASES: dict[str, list[str]] = {
     "all": ["excel", "csv", "json", "html", "markdown"],
@@ -52,6 +56,16 @@ def get_writer(name: str) -> Writer:
     if name not in _WRITERS:
         raise KeyError(f"No writer registered for format {name!r}")
     return _WRITERS[name]
+
+
+def get_writer_as(name: str, writer_type: type[_W]) -> _W:
+    """The registered writer for `name`, as the class whose per-run settings the caller sets.
+
+    `get_writer` only promises the `Writer` protocol, which has no settings."""
+    writer = get_writer(name)
+    if not isinstance(writer, writer_type):
+        raise TypeError(f"the writer for format {name!r} is a {type(writer).__name__}, not a {writer_type.__name__}")
+    return writer
 
 
 def bootstrap() -> None:

@@ -19,10 +19,11 @@ never the Adobe Analytics API."""
 from __future__ import annotations
 
 import logging
+import re
 import time
 from collections.abc import Callable, Iterable
 from pathlib import Path
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 from aa_auto_sdr.core.atomic_io import atomic_write_path
 from aa_auto_sdr.core.exceptions import OutputError
@@ -37,9 +38,16 @@ from aa_auto_sdr.output._template_report import (
     write_overflow_sheet,
 )
 from aa_auto_sdr.output.registry import register_writer
+from aa_auto_sdr.output.writers.excel import CELL_MAX_CHARS, warn_truncated
 from aa_auto_sdr.sdr.document import SdrDocument
 
+if TYPE_CHECKING:
+    from openpyxl.workbook.workbook import Workbook
+    from openpyxl.worksheet.worksheet import Worksheet
+
 logger = logging.getLogger(__name__)
+
+_NOT_IN_XML = re.compile("[\ud800-\udfff\ufffe\uffff]")
 
 
 def _normalize_id(raw_id: str) -> str:
@@ -88,7 +96,7 @@ class ExcelTemplateWriter:
 
     def _fill_by_id_sheet(
         self,
-        wb,
+        wb: Workbook,
         *,
         anchor: SheetAnchor,
         id_column_header: str,
@@ -116,7 +124,9 @@ class ExcelTemplateWriter:
         components = list(components)
         writer_map = {id_column_header: get_id, **column_map}
 
-        def skipped(reason: str, **gaps: tuple[str, ...]) -> SheetFillReport:
+        def skipped(
+            reason: str, *, unsupported_columns: tuple[str, ...] = (), missing_columns: tuple[str, ...] = ()
+        ) -> SheetFillReport:
             _log_sheet_skipped(anchor.sheet_name, reason)
             return SheetFillReport(
                 anchor.sheet_name,
@@ -129,7 +139,8 @@ class ExcelTemplateWriter:
                     )
                     for c in components
                 ],
-                **gaps,
+                unsupported_columns=unsupported_columns,
+                missing_columns=missing_columns,
             )
 
         resolved = resolve_sheet(wb, anchor)
@@ -193,7 +204,7 @@ class ExcelTemplateWriter:
 
     # ---- dimensions ---------------------------------------------------------
 
-    def _fill_dimensions(self, wb, doc: SdrDocument) -> list[SheetFillReport]:
+    def _fill_dimensions(self, wb: Workbook, doc: SdrDocument) -> list[SheetFillReport]:
         # AA 2.0 returns ids like `variables/campaign`; templates use bare ids
         # like `campaign`. Match on the stripped id throughout.
         evar_components = [
@@ -232,7 +243,7 @@ class ExcelTemplateWriter:
             ),
         ]
 
-    def _fill_metrics(self, wb, doc: SdrDocument) -> SheetFillReport:
+    def _fill_metrics(self, wb: Workbook, doc: SdrDocument) -> SheetFillReport:
         # AA 2.0 returns ids like `metrics/event1`; match on the stripped id.
         custom_events = [m for m in doc.metrics if _normalize_id(m.id).lower().startswith("event")]
         column_map: dict[str, Callable[[Any], Any]] = {
@@ -250,7 +261,7 @@ class ExcelTemplateWriter:
             column_map=column_map,
         )
 
-    def _fill_metrics_segments(self, wb, doc: SdrDocument) -> SheetFillReport:
+    def _fill_metrics_segments(self, wb: Workbook, doc: SdrDocument) -> SheetFillReport:
         """Combined sheet: calc metrics + segments. Type literal derived from
         the source list; Format derived from calc-metric type/precision.
 
@@ -274,7 +285,9 @@ class ExcelTemplateWriter:
         ]
         entries.extend(("Segment", seg.id, seg, seg_map) for seg in doc.segments)
 
-        def skipped(reason: str, **gaps: tuple[str, ...]) -> SheetFillReport:
+        def skipped(
+            reason: str, *, unsupported_columns: tuple[str, ...] = (), missing_columns: tuple[str, ...] = ()
+        ) -> SheetFillReport:
             _log_sheet_skipped(anchor.sheet_name, reason)
             return SheetFillReport(
                 anchor.sheet_name,
@@ -285,7 +298,8 @@ class ExcelTemplateWriter:
                     _overflow_row(anchor.sheet_name, SKIP_REASONS[reason], ctype, cid, None, cmap, comp)
                     for ctype, cid, comp, cmap in entries
                 ],
-                **gaps,
+                unsupported_columns=unsupported_columns,
+                missing_columns=missing_columns,
             )
 
         resolved = resolve_sheet(wb, anchor)
@@ -313,8 +327,16 @@ class ExcelTemplateWriter:
         append_row = ws.max_row + 1
         soft_cap = ws.max_row + 50
         for component_type, comp_id, comp, column_map in entries:
-            if not any(header in resolved.columns for header in column_map):
-                # Segments have no Format column: on a sheet left with only Format they have nowhere to go.
+            if append_row > soft_cap:
+                report.overflow.append(
+                    _overflow_row(
+                        anchor.sheet_name, REASON_CLIPPED, component_type, comp_id, resolved.columns, column_map, comp
+                    )
+                )
+                continue
+            named_by = [column_map[h](comp) for h in ("Name", "Description") if h in resolved.columns]
+            if not any(text and text.strip() for text in named_by):
+                # The row would hold only a type or a format, and nobody could tell which component it is.
                 report.overflow.append(
                     _overflow_row(
                         anchor.sheet_name,
@@ -327,13 +349,6 @@ class ExcelTemplateWriter:
                     )
                 )
                 continue
-            if append_row > soft_cap:
-                report.overflow.append(
-                    _overflow_row(
-                        anchor.sheet_name, REASON_CLIPPED, component_type, comp_id, resolved.columns, column_map, comp
-                    )
-                )
-                continue
             _write_row(ws, row=append_row, columns=resolved.columns, column_map=column_map, comp=comp)
             append_row += 1
             report.rows_appended += 1
@@ -341,7 +356,7 @@ class ExcelTemplateWriter:
         _log_sheet_filled(report, soft_cap)
         return report
 
-    def _fill_glossary_org(self, wb, doc: SdrDocument) -> SheetFillReport:
+    def _fill_glossary_org(self, wb: Workbook, doc: SdrDocument) -> SheetFillReport:
         """Write the org name to Glossary!C2 — the source-of-truth cell
         every other sheet's C2 formula references. Skips if 'Glossary' is
         absent (defensive — real Adobe templates always include it)."""
@@ -356,16 +371,13 @@ class ExcelTemplateWriter:
             raise RuntimeError(
                 "ExcelTemplateWriter dispatched without template_path; CLI validator should have caught this.",
             )
-        import zipfile
-        import zlib
-
         import openpyxl  # method-scoped lazy import
 
         started = time.monotonic()
         target = output_path if output_path.suffix == self.extension else output_path.with_suffix(self.extension)
         try:
             wb = openpyxl.load_workbook(self.template_path)  # data_only=False; preserve formulas
-        except (zipfile.BadZipFile, zlib.error) as exc:
+        except Exception as exc:  # openpyxl lets the errors of its ZIP, XML and schema readers through
             raise OutputError(f"could not read template {self.template_path}: {exc}") from exc
 
         logger.info(
@@ -470,6 +482,11 @@ def _overflow_row(
     `columns` is the resolved sheet's header map, which limits values to
     columns the sheet has. It is None for a skipped sheet, where there is no
     header map, so every column the writer would fill is kept."""
+    return OverflowRow(sheet, reason, component_type, component_id, _values(columns, column_map, comp))
+
+
+def _values(columns: dict[str, int] | None, column_map: dict[str, Callable[[Any], Any]], comp: Any) -> dict[str, Any]:
+    """The non-empty values of one component, by header, for the headers in `columns` (None: all)."""
     values: dict[str, Any] = {}
     for header, getter in column_map.items():
         if columns is not None and header not in columns:
@@ -478,11 +495,11 @@ def _overflow_row(
         if value is None or not str(value).strip():
             continue
         values[header] = value
-    return OverflowRow(sheet, reason, component_type, component_id, values)
+    return values
 
 
 def _write_row(
-    ws,
+    ws: Worksheet,
     *,
     row: int,
     columns: dict[str, int],
@@ -510,13 +527,15 @@ def _write_row(
 
 def _storable(text: str) -> str:
     """`text` without the control characters a worksheet cannot store (a
-    vertical tab from a pasted Word line break, for one); openpyxl raises on them."""
+    vertical tab from a pasted Word line break, for one); openpyxl raises on them.
+    Half of a surrogate pair and U+FFFE/U+FFFF go too: openpyxl takes them, and
+    then no program can open the workbook."""
     from openpyxl.cell.cell import ILLEGAL_CHARACTERS_RE  # method-scoped lazy import
 
-    return ILLEGAL_CHARACTERS_RE.sub("", text)
+    return _NOT_IN_XML.sub("", ILLEGAL_CHARACTERS_RE.sub("", text))
 
 
-def _set_text_safe_cell(ws, *, row: int, col: int, value: Any) -> None:
+def _set_text_safe_cell(ws: Worksheet, *, row: int, col: int, value: Any) -> None:
     """Write a cell, forcing string type when openpyxl would infer a formula.
 
     openpyxl marks any string starting with `=` as data_type 'f' (a live
@@ -533,6 +552,8 @@ def _set_text_safe_cell(ws, *, row: int, col: int, value: Any) -> None:
 
     if isinstance(value, str):
         value = _storable(value)
+        if len(value) > CELL_MAX_CHARS:  # openpyxl cuts the text without a word
+            warn_truncated()
     cell = ws.cell(row=row, column=col)
     if value is not None:
         if isinstance(cell, MergedCell):

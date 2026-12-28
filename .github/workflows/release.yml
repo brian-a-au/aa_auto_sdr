@@ -58,6 +58,7 @@ jobs:
         run: |
           uv run --locked ruff check src/ tests/ scripts/ benchmarks/
           uv run --locked ruff format --check src/ tests/ scripts/ benchmarks/
+          uv run --locked --no-dev --group typecheck mypy
 
       - name: Verify lockfile is in sync
         run: uv lock --check
@@ -281,6 +282,7 @@ jobs:
             "$venv/bin/aa-auto-sdr" --help >/dev/null
             "$venv/bin/python" -m aa_auto_sdr --help >/dev/null
             "$venv/bin/aa_auto_sdr" --exit-codes >/dev/null
+            "$venv/bin/python" scripts/import_every_module.py
             reported="$("$venv/bin/aa_auto_sdr" -V)"
             if [ "$reported" != "aa_auto_sdr $VERSION" ]; then
               echo "::error::Installed wheel on $py reports '$reported', expected 'aa_auto_sdr $VERSION'"

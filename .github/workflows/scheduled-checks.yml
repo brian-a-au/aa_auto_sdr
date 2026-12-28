@@ -1,0 +1,95 @@
+name: scheduled-checks
+
+# Weekly checks for breakage that comes from outside the repository: a new
+# release of a dependency, a release that was yanked, a new security advisory,
+# a changed repository setting, or a workflow that fails with nobody watching.
+# No pull request waits for them.
+on:
+  schedule:
+    - cron: "43 6 * * 2"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: scheduled-checks
+  cancel-in-progress: false
+
+jobs:
+  # The tests workflow uses uv.lock. A user gets the newest versions that
+  # pyproject.toml allows, of every package.
+  newest:
+    strategy:
+      fail-fast: false
+      matrix:
+        python-version: ["3.11", "3.15"]
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+        with:
+          version: "0.13.6"
+          enable-cache: false
+          python-version: ${{ matrix.python-version }}
+      - name: Install the newest allowed versions
+        # The rewritten lockfile stays in this runner.
+        run: uv sync --upgrade --all-extras
+      - name: Run tests
+        run: uv run --frozen pytest -q -n auto --no-cov
+
+  dependencies:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+        with:
+          version: "0.13.6"
+          enable-cache: false
+          python-version: "3.14"
+      - name: Look for security advisories against uv.lock
+        run: uv audit --locked --preview-features audit-command
+      - name: Check that no floor was yanked
+        run: |
+          uv lock --resolution lowest-direct
+          uv run --no-project python scripts/check_dependency_floors.py
+
+  benchmarks:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+        with:
+          version: "0.13.6"
+          enable-cache: false
+          python-version: "3.14"
+      - name: Install dependencies
+        run: uv sync --locked --all-extras
+      # The tests take one sample of each. Here the comparison itself runs too.
+      - name: Run every benchmark with a small input
+        run: |
+          uv run --locked python benchmarks/json_write.py --components 50 --repeats 1
+          uv run --locked python benchmarks/component_counts.py --baseline-root . --case stats-small --output counts.json
+          uv run --locked python benchmarks/performance_arc.py --baseline-root . --cases resolution-exact --output arc.json
+          uv run --locked python benchmarks/vrs_invocation_sharing.py --baseline-root . --rounds 1 --suites 2 --output vrs.json
+
+  repository:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      actions: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+        with:
+          version: "0.13.6"
+          enable-cache: false
+          python-version: "3.14"
+      - name: Look for red workflows on main and changed repository settings
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: uv run --no-project python scripts/check_repository_health.py --repo "$GITHUB_REPOSITORY"

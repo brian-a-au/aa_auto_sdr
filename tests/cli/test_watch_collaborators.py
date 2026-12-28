@@ -21,6 +21,7 @@ from unittest.mock import MagicMock
 import pytest
 
 from aa_auto_sdr.cli.commands import watch as watch_mod
+from aa_auto_sdr.core.exceptions import OutputError
 from aa_auto_sdr.core.exit_codes import ExitCode
 
 
@@ -198,7 +199,7 @@ def test_real_notion_watch_publisher_reuses_created_page_after_failures(monkeypa
         "company": None,
     }
     publisher = watch_mod._NotionWatchPublisher(**kwargs)
-    with pytest.raises(OSError, match="registry unavailable"):
+    with pytest.raises(OutputError, match="registry unavailable"):
         publisher.publish(snapshot_path=snap, rsid="rs_a")
     for _ in range(2):
         with pytest.raises(RuntimeError, match="append failed"):

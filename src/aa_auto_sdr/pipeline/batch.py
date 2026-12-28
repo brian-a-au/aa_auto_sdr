@@ -26,13 +26,13 @@ from aa_auto_sdr.api.report_suite_index import ReportSuiteIndex
 from aa_auto_sdr.api.vrs_source import VrsSource
 from aa_auto_sdr.core.exceptions import AaAutoSdrError
 from aa_auto_sdr.core.exit_codes import ExitCode
-from aa_auto_sdr.pipeline._results import error_exit_code, output_bytes
+from aa_auto_sdr.pipeline._results import output_bytes
 from aa_auto_sdr.pipeline.models import BatchFailure, BatchResult, RunResult
 from aa_auto_sdr.pipeline.sampling import sample_rsids
 from aa_auto_sdr.pipeline.single import run_single
 from aa_auto_sdr.pipeline.workers import run_parallel
 from aa_auto_sdr.sdr.builder import ComponentFilter
-from aa_auto_sdr.sdr.quality import QualityRules
+from aa_auto_sdr.sdr.quality import QualityReportFormat, QualityRules
 
 logger = logging.getLogger(__name__)
 
@@ -120,7 +120,7 @@ def run_batch(
     sample_seed: int | None = None,  # v1.10.0
     sample_stratified: bool = False,  # v1.10.0
     fail_on_quality: str | None = None,  # v1.12.0
-    quality_report: str | None = None,  # v1.12.0
+    quality_report: QualityReportFormat | None = None,  # v1.12.0
     quality_rules: QualityRules | None = None,
     report_suites: list[dict[str, Any]] | ReportSuiteIndex | None = None,
     # v1.15.0 — git integration
@@ -265,7 +265,7 @@ def _run_sequential(
     audit_naming: bool = False,  # v1.9.0
     flag_stale: bool = False,  # v1.9.0
     fail_on_quality: str | None = None,  # v1.12.0
-    quality_report: str | None = None,  # v1.12.0
+    quality_report: QualityReportFormat | None = None,  # v1.12.0
     quality_rules: QualityRules | None = None,
     cache: ValidationCache | None = None,  # v1.12.0
     vrs_source: VrsSource | None = None,
@@ -348,7 +348,7 @@ def _run_sequential(
             )
         except AaAutoSdrError as exc:
             message = str(exc)
-            exit_code = error_exit_code(exc)
+            exit_code = exc.exit_code.value
             logger.error(
                 "rsid_failure rsid=%s batch_id=%s error_class=%s",
                 rsid,

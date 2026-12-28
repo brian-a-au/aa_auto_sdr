@@ -129,7 +129,7 @@ def test_stdout_run_error_on_the_second_suite(error, code, tmp_path: Path, monke
     assert rc == code.value
     captured = capsys.readouterr()
     assert captured.out == ""  # no partial document
-    envelope = json.loads(captured.err.splitlines()[0])
+    envelope = json.loads(captured.err.splitlines()[-1])
     assert envelope["error"]["code"] == code.value
     assert TIMINGS_HEADER in captured.err
     assert [row["succeeded"] for row in summary["rsids"]] == [True, False]
@@ -148,7 +148,7 @@ def test_stdout_run_snapshot_write_error(tmp_path: Path, monkeypatch, capsys) ->
     assert rc == ExitCode.OUTPUT.value
     captured = capsys.readouterr()
     assert captured.out == ""
-    assert json.loads(captured.err.splitlines()[0])["error"]["code"] == ExitCode.OUTPUT.value
+    assert json.loads(captured.err.splitlines()[-1])["error"]["code"] == ExitCode.OUTPUT.value
     assert TIMINGS_HEADER in captured.err
     # The build had finished, so the name is known.
     assert summary["rsids"] == [_failed_row("demo.prod", "boom", name="Demo Production")]

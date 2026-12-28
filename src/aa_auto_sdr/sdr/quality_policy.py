@@ -10,19 +10,18 @@ per spec §2.2.
 from __future__ import annotations
 
 import argparse
-import csv
 import json
 import os
 import re
-import sys
 from dataclasses import dataclass, field
-from io import StringIO
 from pathlib import Path
-from typing import Any, Literal
+from typing import Any, get_args
 
 from aa_auto_sdr.core.atomic_io import atomic_write_text
 from aa_auto_sdr.core.exceptions import ConfigError
-from aa_auto_sdr.output._helpers import neutralize_formula
+from aa_auto_sdr.core.json_io import read_json
+from aa_auto_sdr.core.stdout import write_stdout_exact
+from aa_auto_sdr.output._helpers import csv_text
 from aa_auto_sdr.sdr.quality import (
     CASE_STYLES,
     COMPONENT_FAMILIES,
@@ -30,11 +29,12 @@ from aa_auto_sdr.sdr.quality import (
     Issue,
     NamingRule,
     QualityException,
+    QualityReportFormat,
     QualityRules,
     SeverityLevel,
 )
 
-_VALID_REPORT_FORMATS = ("json", "csv")
+_VALID_REPORT_FORMATS: tuple[str, ...] = get_args(QualityReportFormat)
 _KNOWN_KEYS = {"fail_on_quality", "quality_report", "naming", "exceptions"}
 _DROPPED_KEYS = {"max_issues", "allow_partial"}
 _NAMING_RULE_KEYS = {"case", "pattern"}
@@ -58,7 +58,7 @@ _REPORT_CSV_HEADERS = [
 @dataclass(frozen=True, slots=True)
 class QualityPolicy:
     fail_on_quality: SeverityLevel | None = None
-    quality_report: Literal["json", "csv"] | None = None
+    quality_report: QualityReportFormat | None = None
     naming: dict[str, NamingRule] = field(default_factory=dict)
     exceptions: tuple[QualityException, ...] = ()
 
@@ -183,7 +183,7 @@ def load_policy(path: Path) -> QualityPolicy:
     if not os.path.exists(path):
         raise ConfigError(f"--quality-policy file not found: {path}")
     try:
-        raw = json.loads(path.read_text(encoding="utf-8-sig"))  # Windows editors add a BOM
+        raw = read_json(path)
     except OSError as exc:
         raise ConfigError(f"--quality-policy: could not read {path}: {exc.strerror or exc}") from exc
     except ValueError as exc:  # JSONDecodeError and UnicodeDecodeError
@@ -191,7 +191,7 @@ def load_policy(path: Path) -> QualityPolicy:
 
     if not isinstance(raw, dict):
         raise ConfigError(
-            f"--quality-policy: expected JSON object at top level, got {type(raw).__name__}",
+            f"--quality-policy: {path}: expected JSON object at top level, got {type(raw).__name__}",
         )
 
     # Unwrap envelope if present.
@@ -225,14 +225,14 @@ def load_policy(path: Path) -> QualityPolicy:
         val = canon["fail_on_quality"]
         # Case-insensitive, matching cja_auto_sdr.
         norm = val.strip().upper() if isinstance(val, str) else None
-        if norm not in SeverityLevel.__members__:
+        if norm is None or norm not in SeverityLevel.__members__:
             raise ConfigError(
                 f"--quality-policy: fail_on_quality severity must be one of "
                 f"{list(SeverityLevel.__members__)}, got {val!r}.",
             )
         fail_on_quality = SeverityLevel(norm)
 
-    quality_report: Literal["json", "csv"] | None = None
+    quality_report: QualityReportFormat | None = None
     if "quality_report" in canon:
         val = canon["quality_report"]
         if val not in _VALID_REPORT_FORMATS:
@@ -284,7 +284,7 @@ def write_quality_report(
     issues: list[Issue],
     summary: dict[str, Any],
     target: Path | str,  # str only for the special "-" stdout sentinel
-    fmt: Literal["json", "csv"],
+    fmt: QualityReportFormat,
 ) -> None:
     """Emit the standalone quality report.
 
@@ -298,19 +298,15 @@ def write_quality_report(
         }
         rendered = json.dumps(payload, sort_keys=True, indent=2) + "\n"
         if target == "-":
-            sys.stdout.write(rendered)
+            write_stdout_exact(rendered)
         else:
             atomic_write_text(Path(target), rendered, encoding="utf-8")
         return
 
     if fmt == "csv":
-        buf = StringIO()
-        writer = csv.writer(buf)
-        writer.writerow(_REPORT_CSV_HEADERS)
+        rows: list[list[Any]] = [list(_REPORT_CSV_HEADERS)]
         for i in issues:
             d = i.to_dict()
-            # Names, IDs, and reasons are user-authored: defuse spreadsheet
-            # formulas the same way the SDR CSV writer does.
             cells = [
                 d["severity"],
                 d["category"],
@@ -324,10 +320,10 @@ def write_quality_report(
                 "true" if d["excepted"] else "false",
                 d["exception_reason"] or "",
             ]
-            writer.writerow([neutralize_formula(str(c)) for c in cells])
-        rendered = buf.getvalue()
+            rows.append(cells)
+        rendered = csv_text(rows)
         if target == "-":
-            sys.stdout.write(rendered)
+            write_stdout_exact(rendered)
         else:
             # Python's csv.writer emits "\r\n" terminators by design. On Windows,
             # write_text()'s default universal-newline translation would convert

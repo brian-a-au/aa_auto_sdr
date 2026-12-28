@@ -54,7 +54,7 @@ _FAMILY_SHEETS: dict[str, str] = {
 _MAX_ROWS = 2**20
 _MAX_COLS = 2**14
 # Excel's cell limit. xlsxwriter truncates longer strings; the writer warns.
-_CELL_MAX_CHARS = 32767
+CELL_MAX_CHARS = 32767
 
 
 class ExcelWriter:
@@ -142,8 +142,8 @@ def _write_table(ws: Any, start_row: int, headers: Sequence[Any], rows: Sequence
             value = row[col]
             if isinstance(value, str):
                 length = len(value)
-                if length > _CELL_MAX_CHARS:
-                    _warn_truncated()
+                if length > CELL_MAX_CHARS:
+                    warn_truncated()
                 if length:
                     write(row_idx, col, value)
             else:
@@ -158,15 +158,15 @@ def _write_table(ws: Any, start_row: int, headers: Sequence[Any], rows: Sequence
 
 def _write_cell(write: Any, row: int, col: int, value: Any) -> None:
     if isinstance(value, str):
-        if len(value) > _CELL_MAX_CHARS:
-            _warn_truncated()
+        if len(value) > CELL_MAX_CHARS:
+            warn_truncated()
         if value:
             write(row, col, value)
     elif value is not None:
         write(row, col, value)
 
 
-def _warn_truncated() -> None:
+def warn_truncated() -> None:
     warnings.warn("Cell contents too long, truncated to 32767 characters", UserWarning, stacklevel=2)
 
 
