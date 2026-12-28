@@ -44,7 +44,7 @@ def mask_client_id(client_id: str) -> str:
     return f"{client_id[:4]}{MASK}{client_id[-4:]}"
 
 
-def mask_secret(secret: str) -> str:
+def fixed_mask(secret: str) -> str:
     """`****` for a secret that is set, and an empty string for one that is not.
 
     The stars have a fixed length, so they do not show how long the secret is."""

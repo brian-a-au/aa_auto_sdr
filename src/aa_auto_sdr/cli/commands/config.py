@@ -10,7 +10,7 @@ from pathlib import Path
 from typing import Any
 
 from aa_auto_sdr.core import credentials, profiles
-from aa_auto_sdr.core._confirm import PromptEnd, ask
+from aa_auto_sdr.core._confirm import PromptEnd, ask, ask_hidden
 from aa_auto_sdr.core.exceptions import ConfigError
 from aa_auto_sdr.core.exit_codes import ExitCode
 from aa_auto_sdr.core.version import __version__
@@ -40,7 +40,7 @@ def profile_add(name: str, *, base: Path | None = None) -> int:
         )
         data: dict[str, str] = {}
         for key, label, prompt in fields:
-            answer = ask(prompt, hidden=key == "secret")
+            answer = ask_hidden(prompt) if key == "secret" else ask(prompt)
             if answer is PromptEnd.INTERRUPTED:
                 print("cancelled; profile not written", flush=True, file=sys.stderr)
                 exit_code = 130  # shell SIGINT convention, as in --interactive

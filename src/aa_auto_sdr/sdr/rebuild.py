@@ -32,6 +32,7 @@ from typing import TYPE_CHECKING, Any, Literal, TypeVar
 
 from aa_auto_sdr.api import models
 from aa_auto_sdr.core.exceptions import AaAutoSdrError, SdrPayloadError, SnapshotCorruptError
+from aa_auto_sdr.core.text import NOT_IN_A_FILE_NAME
 from aa_auto_sdr.sdr.document import COMPONENT_FAMILIES, FetchOutcomeMeta, RenderProvenance, SdrDocument
 
 if TYPE_CHECKING:
@@ -310,10 +311,8 @@ def _require_safe_rsid(rsid: str, field: str, err: type[AaAutoSdrError]) -> None
     the output directory on any platform."""
     unsafe = (
         not rsid
-        or "\x00" in rsid
+        or NOT_IN_A_FILE_NAME.search(rsid) is not None
         or any("\ud800" <= char <= "\udfff" for char in rsid)  # half a character: no file system takes it
-        or "/" in rsid
-        or "\\" in rsid
         or rsid.startswith(".")
         or ".." in rsid
         or PurePosixPath(rsid).name != rsid
@@ -321,7 +320,8 @@ def _require_safe_rsid(rsid: str, field: str, err: type[AaAutoSdrError]) -> None
     )
     if unsafe:
         raise err(
-            f"'{field}' {rsid!r} is not a plain file-name token (no path separators, '..', NUL, or leading '.')",
+            f"'{field}' {rsid!r} is not a plain file-name token "
+            "(no path separators, '..', control characters, any of <>:\"|?*, or leading '.')",
         )
 
 

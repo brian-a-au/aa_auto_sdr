@@ -136,7 +136,7 @@ JSON_JUNK: list[Any] = [
 ]
 
 # What str() makes of these: "None", "nan", "['x', 'y']". No command may show it as a value.
-PYTHON_TEXT = {str(v) for v in JSON_JUNK if v is None or v != v or (isinstance(v, (list, dict)) and v)}
+PYTHON_TEXT = {str(v) for v in JSON_JUNK if v is None or str(v) == "nan" or (isinstance(v, (list, dict)) and v)}
 
 
 def accepted_text(field: str, junk: Any) -> str | None:

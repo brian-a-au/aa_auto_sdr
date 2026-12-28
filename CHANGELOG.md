@@ -30,6 +30,9 @@ All notable changes to this project will be documented in this file. Format foll
 - Tables on the terminal stay aligned, and a name cannot add a line to a report or send control characters to the terminal.
 - A name cannot add HTML to a `pr-comment` diff.
 - Rewriting a CSV report keeps the mode of the file.
+- On Windows, a failed write of an Excel file left a hidden file such as `.demo.prod.1a2b.xlsx` in the output folder.
+- On Windows, a line break in a name was doubled in the HTML report and in a filled template.
+- `--render-from` refuses a file whose report suite ID holds a control character or one of `<>:"|?*`, on every system. Such an ID cannot be a file name on Windows.
 - A Notion push that fails partway names each page that it made.
 - JSON logs hold the stack of a log record that has one.
 - The name of a log file no longer holds a character that Windows refuses, e.g., `?` from a suite name. Such a run had no log file there. The names are the same on every system.

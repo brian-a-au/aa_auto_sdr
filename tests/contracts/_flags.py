@@ -26,7 +26,7 @@ from unittest.mock import MagicMock
 import pytest
 
 from aa_auto_sdr.cli.parser import build_parser
-from aa_auto_sdr.core import notices
+from aa_auto_sdr.core import credentials, notices
 from aa_auto_sdr.output.notion_database import PROPERTY_SCHEMA, clear_data_source_cache
 from tests.contracts._harness import (
     ACTIONS,
@@ -571,6 +571,15 @@ def stage(ws: Workspace, tmp_path: Path) -> Stage:
         return sign_in(creds, **kwargs)
 
     patch.setattr(AaClient, "from_credentials", from_credentials)
+    resolve = credentials.resolve
+
+    def resolved(**kwargs: Any) -> Any:
+        """--validate-config does not say which credentials it checked, so note it."""
+        creds = resolve(**kwargs)
+        self.trace.append(f"credentials from {creds.source}")
+        return creds
+
+    patch.setattr(credentials, "resolve", resolved)
     for name in ("getReportSuites", "getVirtualReportSuites"):
         method = getattr(ws.handle, name)
 

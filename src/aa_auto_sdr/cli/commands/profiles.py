@@ -224,7 +224,7 @@ def _shown_profile(creds: credentials.Credentials) -> tuple[str, str, str, str]:
     return (
         creds.org_id,
         credentials.mask_client_id(creds.client_id) if bool(creds.client_id) else "",
-        credentials.mask_secret(creds.secret),
+        credentials.fixed_mask(creds.secret),
         creds.scopes,
     )
 

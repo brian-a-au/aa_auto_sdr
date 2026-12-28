@@ -187,7 +187,15 @@ def file_write_handles_oserror(m: Module) -> Iterator[ast.AST]:
     if not m.path.startswith("cli/") and m.path != "core/logging.py":
         return
     leaking: set[str] = set()
-    writers = {"atomic_write_text", "atomic_write_path", "write_json", "write_text", "write_bytes", "write_profile"}
+    writers = {
+        "atomic_write_text",
+        "atomic_write_path",
+        "atomic_write_built",
+        "write_json",
+        "write_text",
+        "write_bytes",
+        "write_profile",
+    }
     handles = {"OSError", "Exception", "BaseException"}
     while True:
         open_calls = [
@@ -346,17 +354,14 @@ def _is_failure(statement: ast.stmt) -> bool:
 
 
 @rule(
-    fix="Call ask() in core/_confirm.py. It prompts on stderr, handles Ctrl+C and Ctrl+D, and can hide a secret.",
+    fix="Call ask() or ask_hidden() in core/_confirm.py. They prompt on stderr and handle Ctrl+C and Ctrl+D.",
     at="cli/x.py",
     bad=("answer = input('Name: ')", "secret = getpass.getpass('Secret: ')"),
     good="answer = ask('Name: ')",
 )
 def prompts_use_the_helper(m: Module) -> Iterator[ast.AST]:
     for call in m.calls("input", "getpass"):
-        if (
-            ast.unparse(call.func) in ("input", "getpass", "getpass.getpass")
-            and m.where(call) != "core/_confirm.py::ask"
-        ):
+        if ast.unparse(call.func) in ("input", "getpass", "getpass.getpass") and m.path != "core/_confirm.py":
             yield call
 
 
@@ -496,7 +501,7 @@ def credential_values_stay_masked(m: Module) -> Iterator[ast.AST]:
             if a.annotation is not None and name_of(a.annotation) == "ShownCredential"
         }
         used_by = {name_of(a) for a in m.ancestors(node) if isinstance(a, ast.Call)}
-        if name_of(node.value) not in shown and not used_by & {"mask_client_id", "mask_secret", "bool"}:
+        if name_of(node.value) not in shown and not used_by & {"mask_client_id", "fixed_mask", "bool"}:
             yield node
 
 

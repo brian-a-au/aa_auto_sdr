@@ -152,7 +152,7 @@ Rebuilds the SDR document from a saved capture and runs the normal writers. Ther
 
 Only an existing file path can be SDR JSON. `git:<ref>:<path>` and `<RSID>@...` tokens must point to a snapshot envelope; SDR JSON read through them fails as a snapshot error (exit 16). A git ref or path that starts with `-` is rejected before git runs.
 
-The report-suite rsid in the input names the output files, so it must be a plain file-name token: no `/` or `\`, no `..`, no NUL byte, and no leading `.`. In a snapshot envelope the top-level `rsid` must also match `components.report_suite.rsid`. Inputs that break either rule are rejected and nothing is written.
+The report-suite rsid in the input names the output files, so it must be a plain file-name token: no `/` or `\`, no `..`, no control character, none of `<>:"|?*`, and no leading `.`. In a snapshot envelope the top-level `rsid` must also match `components.report_suite.rsid`. Inputs that break either rule are rejected and nothing is written.
 
 The output keeps the capture's own `captured_at`, `tool_version`, capture scope, fetch status, and quality block. A snapshot or SDR JSON that does not record scope (older files) keeps scope unknown: coverage rows say "Scope unknown", never "Collected — no components". The render step is recorded separately: JSON output gains `rendered_at` and `rendered_by_tool_version`, and the other formats add a "Rendered at … from a capture taken at …" line plus two summary rows. Normal generation output never carries these.
 

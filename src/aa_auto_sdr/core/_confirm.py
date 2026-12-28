@@ -5,6 +5,7 @@ from __future__ import annotations
 import enum
 import getpass
 import sys
+from collections.abc import Callable
 
 
 class PromptEnd(enum.Enum):
@@ -14,17 +15,29 @@ class PromptEnd(enum.Enum):
     END_OF_INPUT = "Ctrl+D, or input that ended"
 
 
-def ask(prompt: str, *, hidden: bool = False) -> str | PromptEnd:
+def _visible(prompt: str) -> str:
+    print(prompt, end="", file=sys.stderr, flush=True)  # noqa: T201
+    return input()
+
+
+def ask(prompt: str) -> str | PromptEnd:
     """Print `prompt` on stderr and read one answer, without the spaces around it.
 
-    stdout stays free for the result of the command. With `hidden`, the answer
-    is not shown while it is typed. Piped input has no terminal to hide it on,
-    so it is read like any other answer."""
+    stdout stays free for the result of the command."""
+    return _read(_visible, prompt)
+
+
+def ask_hidden(prompt: str) -> str | PromptEnd:
+    """`ask` for a secret: the answer is not shown while it is typed.
+
+    Piped input has no terminal to hide it on, so it is read like any other answer."""
+    on_terminal = sys.stdin is not None and sys.stdin.isatty()
+    return _read(getpass.getpass if on_terminal else _visible, prompt)  # noqa: TID251 — the one prompt helper
+
+
+def _read(reader: Callable[[str], str], prompt: str) -> str | PromptEnd:
     try:
-        if hidden and sys.stdin is not None and sys.stdin.isatty():
-            return getpass.getpass(prompt).strip()  # noqa: TID251 — the one prompt helper
-        print(prompt, end="", file=sys.stderr, flush=True)  # noqa: T201
-        return input().strip()
+        return reader(prompt).strip()
     except KeyboardInterrupt:
         end = PromptEnd.INTERRUPTED
     except EOFError:

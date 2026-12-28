@@ -17,9 +17,9 @@ import time
 import warnings
 from collections.abc import Sequence
 from pathlib import Path
-from typing import Any
+from typing import IO, Any
 
-from aa_auto_sdr.core.atomic_io import atomic_write_path
+from aa_auto_sdr.core.atomic_io import atomic_write_built
 from aa_auto_sdr.output._helpers import (
     REFERENCE_HEADINGS,
     component_headers,
@@ -66,7 +66,7 @@ class ExcelWriter:
 
         target.parent.mkdir(parents=True, exist_ok=True)
 
-        def serialize(staged: Path) -> None:
+        def build(workbook_file: IO[bytes]) -> None:
             import xlsxwriter
             from xlsxwriter.exceptions import FileCreateError
 
@@ -75,7 +75,7 @@ class ExcelWriter:
                 # leading-`=` string (user-authored component names) into a LIVE
                 # formula cell, and URL-looking strings into hyperlinks.
                 with xlsxwriter.Workbook(
-                    str(staged),
+                    workbook_file,
                     {"strings_to_formulas": False, "strings_to_urls": False},
                 ) as book:
                     _write_sheet(book, "Summary", ["Field", "Value"], _summary_rows(doc))
@@ -96,7 +96,7 @@ class ExcelWriter:
                 cause = exc.args[0] if exc.args else None
                 raise (cause if isinstance(cause, OSError) else OSError(str(exc))) from exc
 
-        atomic_write_path(target, serialize)
+        atomic_write_built(target, build)
         duration_ms = int((time.monotonic() - started) * 1000)
         logger.info(
             "output_write format=excel output_path=%s count=1 duration_ms=%s",

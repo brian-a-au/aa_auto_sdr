@@ -24,6 +24,7 @@ from logging.handlers import RotatingFileHandler
 from pathlib import Path
 from typing import Any
 
+from aa_auto_sdr.core.text import NOT_IN_A_FILE_NAME
 from aa_auto_sdr.core.version import __version__
 
 LOG_FILE_MAX_BYTES = 10 * 1024 * 1024  # 10 MB
@@ -314,15 +315,9 @@ def infer_run_mode(ns: argparse.Namespace) -> str:
     return "other"
 
 
-# Windows refuses these in a file name, or, for ":", writes the text where no
-# folder listing shows it. They are replaced everywhere, so that one identifier
-# gives one log name on every system.
-_NOT_IN_A_FILE_NAME = re.compile(r'[<>:"/\\|?*\x00-\x1f]')
-
-
 def _safe_log_component(text: str) -> str:
     """Replace the characters that some system refuses, so an identifier stays one filename component."""
-    return _NOT_IN_A_FILE_NAME.sub("_", text)
+    return NOT_IN_A_FILE_NAME.sub("_", text)
 
 
 def _log_filename(run_mode: str, ns: argparse.Namespace, ts: str) -> str:

@@ -452,9 +452,9 @@ def test_mask_client_id(client_id: str, shown: str) -> None:
     assert credentials.mask_client_id(client_id) == shown
 
 
-def test_mask_secret_never_shows_a_character_or_the_length() -> None:
-    assert credentials.mask_secret("abc") == credentials.mask_secret("a" * 80) == "****"
-    assert credentials.mask_secret("") == ""
+def test_fixed_mask_never_shows_a_character_or_the_length() -> None:
+    assert credentials.fixed_mask("abc") == credentials.fixed_mask("a" * 80) == "****"
+    assert credentials.fixed_mask("") == ""
 
 
 def test_shown_credential_holds_no_secret() -> None:

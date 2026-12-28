@@ -3,12 +3,14 @@
 from __future__ import annotations
 
 import errno
+import io
 import os
 import secrets
 import stat
 from collections.abc import Callable, Iterator
 from contextlib import contextmanager, suppress
 from pathlib import Path
+from typing import IO
 
 _STAGING_ATTEMPTS = 100
 
@@ -89,6 +91,20 @@ def atomic_write_path(destination: Path, serializer: Callable[[Path], None]) -> 
         except BaseException:
             _remove_staging_file(staged)
             raise
+
+
+def atomic_write_built(destination: Path, build: Callable[[IO[bytes]], None]) -> None:
+    """Let a library write a file into memory, then write the bytes with :func:`atomic_write_path`.
+
+    A library that writes to the path itself can leave the file open when it
+    fails. Windows then refuses to delete the staging file, and it stays."""
+
+    def write(staged: Path) -> None:
+        buffer = io.BytesIO()
+        build(buffer)
+        staged.write_bytes(buffer.getbuffer())
+
+    atomic_write_path(destination, write)
 
 
 def atomic_write_text(

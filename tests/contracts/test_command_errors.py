@@ -399,7 +399,7 @@ def test_a_parallel_batch_stops_at_once(ws: Workspace, stop: BaseException, flag
 # src/ with one of them must be reached by a case of test_every_file_failure.
 FILE_CALLS = {"open", "read_text", "read_bytes", "write_text", "write_bytes", "unlink", "mkstemp", "mkdtemp"}
 FILE_CALLS |= {"listdir", "scandir", "iterdir", "glob", "rglob", "read_json", "write_json", "atomic_write_text"}
-FILE_CALLS |= {"atomic_write_path", "load_workbook", "dotenv_values", "ZipFile"}
+FILE_CALLS |= {"atomic_write_path", "atomic_write_built", "load_workbook", "dotenv_values", "ZipFile"}
 
 UNREACHED = {
     "output/notion_registry.py:load_registry": "Notion commands have their own contract test",
@@ -497,8 +497,11 @@ class Disk:
 
     def _watched(self, name: str, operation: str, real: Callable[..., Any]) -> Callable[..., Any]:
         def call(path: Any = ".", *args: Any, **kwargs: Any) -> Any:
-            creates = name != "open" or args[0] & os.O_CREAT  # shutil.rmtree opens folders by number
-            if creates and not isinstance(path, int) and not (name == "mkdir" and os.path.isdir(path)):
+            creates = name != "open" or args[0] & os.O_CREAT
+            # shutil.rmtree lists a staging folder by number, and on Windows by name. That clean-up may fail.
+            if isinstance(path, int) or (name == "scandir" and STAGING.search(os.path.basename(os.fspath(path)))):
+                return real(path, *args, **kwargs)
+            if creates and not (name == "mkdir" and os.path.isdir(path)):
                 self._touch(operation, "create" if name == "open" else name, path)
             return real(path, *args, **kwargs)
 

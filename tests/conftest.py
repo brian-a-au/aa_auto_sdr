@@ -162,9 +162,10 @@ def child_process_leaks(command: object, env: Mapping[str, str], cwd: Path) -> l
     is_tool = bool(parts) and Path(parts[0]).stem.replace("-", "_") == "aa_auto_sdr"
     if not (is_tool or (parts and parts[0] == sys.executable)):
         return []  # git and other programs do not read Adobe credentials
-    home = Path(env.get("USERPROFILE" if os.name == "nt" else "HOME", str(REAL_HOME)))
+    # Both names on every system, so that a test which forgets the one of Windows fails here too.
+    homes = {Path(env.get(name, str(REAL_HOME))).resolve() for name in ("HOME", "USERPROFILE")}
     leaks = [f"env has {name}" for name in _CREDENTIAL_VARIABLES if name in env and env[name] == REAL_ENV.get(name)]
-    if home.resolve() == REAL_HOME:
+    if REAL_HOME in homes:
         leaks.append("HOME is the real home")
     # A script may run in the checkout. The tool may not: it reads config.json and .env there.
     if (is_tool or "aa_auto_sdr" in parts) and cwd.resolve().is_relative_to(REPO):

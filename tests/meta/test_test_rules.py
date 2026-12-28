@@ -81,6 +81,7 @@ def test_a_child_process_is_isolated(monkeypatch: pytest.MonkeyPatch) -> None:
     tool = [sys.executable, "-m", "aa_auto_sdr", "-V"]
     assert conftest.child_process_leaks(tool, good, Path.cwd()) == []
     assert conftest.child_process_leaks(tool, real, Path.cwd()) == ["HOME is the real home"]
+    assert conftest.child_process_leaks(tool, {"HOME": good["HOME"]}, Path.cwd()) == ["HOME is the real home"]
     assert conftest.child_process_leaks(tool, good | {"SECRET": "x"}, Path.cwd()) == ["env has SECRET"]
     assert "checkout" in conftest.child_process_leaks(["aa_auto_sdr", "-V"], good, ROOT)[0]
     with pytest.raises(RuntimeError, match="temporary HOME"):

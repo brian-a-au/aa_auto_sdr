@@ -131,7 +131,7 @@ def document(text: str, per_family: int = 2) -> SdrDocument:
 
 _BREAK = re.compile(r"\r\n|\r|\n")
 _CONTROL = re.compile(r"[\x00-\x08\x0b-\x1f\x7f-\x9f]")
-_LOST = re.compile("[\x00-\x08\x0b-\x1f\x7f-\x9f\ufffe\uffff]")
+_LOST = re.compile(r"[\x00-\x08\x0b-\x1f\x7f-\x9f\ufffe\uffff]")
 _TAG = re.compile(r"</?([a-zA-Z][\w-]*)[^>]*>|<!--")
 _CODE = re.compile(r"(?<!`)(`+)(?!`)(.*?)(?<!`)\1(?!`)", re.DOTALL)
 FORMULA_START = ("=", "+", "-", "@", "\t", "\r")
@@ -386,7 +386,8 @@ NO_CUT_WARNING = "[long] a value was cut to fit the cell of a workbook, and no w
 
 
 @pytest.mark.parametrize("fmt", READERS)
-def test_a_written_file_gives_back_every_value(fmt: str, tmp_path: Path) -> None:
+def test_a_written_file_gives_back_every_value(fmt: str, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    _open_with(monkeypatch, tmp_path, windows=True)
     failures: list[str] = []
     for label, text in HOSTILE.items():
         doc = document(text)
@@ -528,7 +529,8 @@ def test_template_fill_loses_no_component(tmp_path: Path) -> None:
     report(failures, "Each component is in its template sheet or in the Overflow sheet, whatever headers are left.")
 
 
-def test_template_fill_keeps_hostile_text(tmp_path: Path) -> None:
+def test_template_fill_keeps_hostile_text(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    _open_with(monkeypatch, tmp_path, windows=True)
     doc = document(PLAIN)
     bare = coverage_of(fill(template(tmp_path / "bare.xlsx", {}), doc))
     columns = {name: row["Missing Columns"].split(", ") for name, row in bare.items()}
@@ -591,6 +593,30 @@ def _open_with(
     monkeypatch.setattr(io, "open", opened)
     monkeypatch.setattr("builtins.open", opened)
     return monkeypatch
+
+
+def _lock_open_files(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Refuse to delete or move a file that is still open, as Windows does."""
+    real_open, handles = io.open, []
+
+    def opened(file: Any, *args: Any, **kwargs: Any) -> Any:
+        handle = real_open(file, *args, **kwargs)
+        if not isinstance(file, int):
+            handles.append((os.path.realpath(file), handle))
+        return handle
+
+    def locked(real: Callable[..., Any]) -> Callable[..., Any]:
+        def call(path: Any, *args: Any, **kwargs: Any) -> Any:
+            if any(name == os.path.realpath(path) and not handle.closed for name, handle in handles):
+                raise PermissionError(errno.EACCES, "used by another process", os.fspath(path))
+            return real(path, *args, **kwargs)
+
+        return call
+
+    monkeypatch.setattr(io, "open", opened)
+    monkeypatch.setattr("builtins.open", opened)
+    for name in ("unlink", "remove", "replace", "rename"):
+        monkeypatch.setattr(os, name, locked(getattr(os, name)))
 
 
 FILE_WRITERS = [*READERS, "excel-template"]
@@ -673,6 +699,7 @@ def test_a_failed_write_leaves_the_old_files(
             patch.setattr(os, "replace", refuse)
         else:
             doc = document(SURROGATE)
+        _lock_open_files(patch)
         # pipeline/single.py turns these three into exit 15. Any other type is a traceback for the user.
         try:
             paths = write(fmt, doc, out)

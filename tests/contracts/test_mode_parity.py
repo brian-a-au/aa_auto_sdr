@@ -421,7 +421,8 @@ def _visible(ws: Workspace, argv: list[str], store: Path) -> tuple[Any, ...]:
     before = {p for p in ws.root.parent.rglob("*") if p.is_file()}
     result = ws.run([*argv, "--snapshot-dir", str(store)])
     assert result.escaped is None, result
-    out = re.sub(r"\d+\.\d+(s| RSes/second)", "<duration>", _TIME.sub("<time>", result.out.replace(str(store), "")))
+    out = result.out.replace(str(store), "").replace(store.as_posix(), "")
+    out = re.sub(r"\d+\.\d+(s| RSes/second)", "<duration>", _TIME.sub("<time>", out))
     new = {p for p in ws.root.parent.rglob("*") if p.is_file() and p.suffix != ".log"} - before
     for path in new:
         path.unlink()
@@ -776,13 +777,15 @@ def test_the_state_reader_sees_a_change() -> None:
 
     local = threading.local()
     writer = get_writer("json")
-    for value, change in (
-        ({"a": [1]}, lambda v: v["a"].append(2)),
-        ({1}, lambda v: v.add(2)),
-        (local, lambda v: setattr(v, "x", 1)),
-        (copy.copy(writer), lambda v: v.__dict__.update(x=1)),
-        (functools.cache(lambda x: x), lambda v: v(1)),
-    ):
+    values: list[Any] = [{"a": [1]}, {1}, local, copy.copy(writer), functools.cache(lambda x: x)]
+    changes: list[Callable[[Any], Any]] = [
+        lambda v: v["a"].append(2),
+        lambda v: v.add(2),
+        lambda v: setattr(v, "x", 1),
+        lambda v: v.__dict__.update(x=1),
+        lambda v: v(1),
+    ]
+    for value, change in zip(values, changes, strict=True):
         before = contents(value)
         change(value)
         assert contents(value) != before, type(value)

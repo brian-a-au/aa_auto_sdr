@@ -115,7 +115,7 @@ class NotionServer:
     archived: set[str] = field(default_factory=set)
     calls: list[str] = field(default_factory=list)
     refused: list[str] = field(default_factory=list)
-    fail: Callable[[int], Fault | None] = lambda _n: None
+    fail: Callable[[int], Fault | None] | None = None
     _next: int = 0
 
     def _new_id(self, kind: str) -> str:
@@ -126,7 +126,7 @@ class NotionServer:
         number = len(self.calls)
         path = request.url.path.removeprefix("/v1/")
         self.calls.append(f"{request.method} {path}")
-        if fault := self.fail(number):
+        if self.fail and (fault := self.fail(number)):
             return fault(request)
         body = json.loads(request.content) if request.content else {}
         if problem := broken_limit(body, len(request.content)):

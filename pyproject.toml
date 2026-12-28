@@ -173,6 +173,7 @@ ignore = [
 "time.sleep".msg = "Tests use a fake clock or an event. In src, wait only in the retry layer and the watch loop."
 
 [tool.ruff.lint.per-file-ignores]
+"src/aa_auto_sdr/__init__.py"          = ["F822"]   # `__getattr__` gives `main`
 "src/aa_auto_sdr/__main__.py"          = ["T201"]
 "src/aa_auto_sdr/cli/main.py"          = ["T201"]
 "src/aa_auto_sdr/cli/commands/*.py"    = ["T201", "RET504"]  # RET504: v1.5 try/finally + sentinel pattern requires assign-before-return

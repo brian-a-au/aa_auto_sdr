@@ -25,7 +25,7 @@ from collections.abc import Callable, Iterable
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
-from aa_auto_sdr.core.atomic_io import atomic_write_path
+from aa_auto_sdr.core.atomic_io import atomic_write_built
 from aa_auto_sdr.core.exceptions import OutputError
 from aa_auto_sdr.output._template_anchors import ANCHORS, SheetAnchor, resolve_sheet
 from aa_auto_sdr.output._template_report import (
@@ -407,7 +407,7 @@ class ExcelTemplateWriter:
         write_coverage_sheet(wb, doc, reports, overflow_sheet, _set_text_safe_cell)
 
         target.parent.mkdir(parents=True, exist_ok=True)
-        atomic_write_path(target, wb.save)
+        atomic_write_built(target, wb.save)
 
         duration_ms = int((time.monotonic() - started) * 1000)
         logger.info(
@@ -526,12 +526,14 @@ def _write_row(
 
 
 def _storable(text: str) -> str:
-    """`text` without the control characters a worksheet cannot store (a
+    r"""`text` without the control characters a worksheet cannot store (a
     vertical tab from a pasted Word line break, for one); openpyxl raises on them.
     Half of a surrogate pair and U+FFFE/U+FFFF go too: openpyxl takes them, and
-    then no program can open the workbook."""
+    then no program can open the workbook. A line break becomes the one that Excel
+    uses: openpyxl writes `\r\n` as two line breaks on Windows."""
     from openpyxl.cell.cell import ILLEGAL_CHARACTERS_RE  # method-scoped lazy import
 
+    text = text.replace("\r\n", "\n").replace("\r", "\n")
     return _NOT_IN_XML.sub("", ILLEGAL_CHARACTERS_RE.sub("", text))
 
 
