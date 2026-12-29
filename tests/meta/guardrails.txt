@@ -14,6 +14,7 @@ contracts/test_outputs.py
 contracts/test_recorded.py
 contracts/test_saved_captures.py
 contracts/test_streams.py
+docs/test_docs_applies_to.py
 docs/test_docs_commands.py
 docs/test_docs_contract.py
 docs/test_docs_examples.py
