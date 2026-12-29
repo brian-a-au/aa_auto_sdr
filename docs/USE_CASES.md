@@ -185,7 +185,7 @@ echo "Exit code: $?"   # 0 = within threshold, 3 = warn-threshold exceeded
 
 # PR-comment output to a file, then post it
 aa_auto_sdr --diff prod.json staging.json --format pr-comment --output pr-comment.md
-gh pr comment --body-file pr-comment.md
+gh pr comment <PR number> --body-file pr-comment.md
 
 # Quality gate in CI
 aa_auto_sdr demo.prod --fail-on-quality HIGH
@@ -199,12 +199,16 @@ on:
   pull_request:
     branches: [main]
 
+permissions:
+  contents: read
+  pull-requests: write   # to post the comment
+
 jobs:
   drift:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
-      - uses: astral-sh/setup-uv@v5
+      - uses: actions/checkout@v7
+      - uses: astral-sh/setup-uv@v10.4.2
       - run: uv sync
 
       - name: Diff against committed baseline
@@ -215,10 +219,13 @@ jobs:
 
       - name: Comment on PR
         if: github.event_name == 'pull_request'
-        run: gh pr comment --body-file pr-comment.md
+        run: gh pr comment "$PR_NUMBER" --body-file pr-comment.md
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          PR_NUMBER: ${{ github.event.pull_request.number }}
 ```
+
+GitHub gives a pull request from a fork a read-only token, so the comment step fails there.
 
 ### Automated audit trail
 
@@ -238,9 +245,8 @@ aa_auto_sdr demo.prod --auto-snapshot --git-commit --git-push --profile prod
 **Scheduled trail (cron):**
 
 ```bash
-# Weekly capture, Monday 09:00, with retention
-0 9 * * 1 cd /path/to/project && uv run aa_auto_sdr demo.prod \
-  --auto-snapshot --auto-prune --keep-last 52 --git-commit --profile prod
+# Weekly capture, Monday 09:00, with retention (cron needs the whole job on one line)
+0 9 * * 1 cd /path/to/project && uv run aa_auto_sdr demo.prod --auto-snapshot --auto-prune --keep-last 52 --git-commit --profile prod
 ```
 
 ### Multi-organization management
@@ -284,7 +290,7 @@ done
 For a one-command answer to "what changed since last time," use `--compare-with-prev` (sugar for `@previous` vs `@latest`). For a rollup across many snapshots, use `--trending-window`. Both read existing snapshots and make no API calls.
 
 ```bash
-# Compare current state to the most recent snapshot
+# Compare the two most recent snapshots
 aa_auto_sdr demo.prod --compare-with-prev --profile prod
 
 # Rollup drift across the last 30 days of snapshots
@@ -310,7 +316,7 @@ aa_auto_sdr --inventory-summary --format json
 
 ### Continuous monitoring
 
-Watch a report suite for changes on a repeating interval. Each cycle fetches, snapshots, and diffs, emitting one NDJSON event on stdout (`baseline`, `change`, or `error`). Pair with `--agent-mode` and `jq` to react in real time, or with `--format notion` to publish on every change.
+Watch a report suite for changes on a repeating interval. Each cycle fetches, snapshots, and diffs. It emits an NDJSON event on stdout for the first capture (`baseline`), for a change (`change`), and for a failed fetch (`error`). A cycle with no changes emits nothing, unless you set `--watch-threshold 0`. Pair with `--agent-mode` and `jq` to react in real time, or with `--format notion` to publish on every change.
 
 **Best for:** real-time drift alerting, always-on documentation.
 
@@ -374,9 +380,8 @@ crontab -e
 # Weekly audit, Monday 09:00
 0 9 * * 1 cd /path/to/project && uv run aa_auto_sdr demo.prod --auto-snapshot --profile prod
 
-# Daily batch, 02:00 (escape % in crontab)
-0 2 * * * cd /path/to/project && uv run aa_auto_sdr \
-  rs1 rs2 --output-dir /reports/$(date +\%Y\%m\%d)
+# Daily batch, 02:00 (keep the job on one line, and escape % in crontab)
+0 2 * * * cd /path/to/project && uv run aa_auto_sdr rs1 rs2 --output-dir /reports/$(date +\%Y\%m\%d)
 ```
 
 **Windows (Task Scheduler):**
@@ -476,8 +481,8 @@ jobs:
   generate:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
-      - uses: astral-sh/setup-uv@v5
+      - uses: actions/checkout@v7
+      - uses: astral-sh/setup-uv@v10.4.2
       - run: uv sync
 
       - name: Generate SDR
@@ -488,7 +493,7 @@ jobs:
           SECRET: ${{ secrets.SECRET }}
           SCOPES: ${{ secrets.SCOPES }}
 
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         with:
           name: sdr-reports
           path: ./artifacts/
