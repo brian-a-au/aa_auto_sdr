@@ -170,6 +170,26 @@ def test_compare_normalization_tags_are_order_insensitive() -> None:
     assert dim_diff.modified == []
 
 
+def test_compatibility_lists_are_order_insensitive() -> None:
+    """Adobe sent these functions in both orders for the same calculated metric."""
+
+    def capture(*functions: str) -> dict[str, Any]:
+        compatibility = {"functions": list(functions), "identityMetrics": [{"identity": "metrics/bounces"}]}
+        return _envelope(calculated_metrics=[{"id": "cm1", "name": "Rate", "extra": {"compatibility": compatibility}}])
+
+    def deltas(a: dict[str, Any], b: dict[str, Any]) -> list[tuple[str, Any, Any]]:
+        family = next(
+            c for c in compare(a, b, extended_fields=True).components if c.component_type == "calculated_metrics"
+        )
+        return [(d.field, d.before, d.after) for item in family.modified for d in item.deltas]
+
+    before = capture("divide", "multiply")
+    assert deltas(before, capture("multiply", "divide")) == []
+    assert deltas(before, capture("multiply", "add")) == [
+        ("extra.compatibility.functions", ["divide", "multiply"], ["add", "multiply"])
+    ]
+
+
 def test_compare_report_suite_field_delta() -> None:
     a = _envelope()
     b = _envelope(rs_overrides={"name": "Demo Production v2"})
