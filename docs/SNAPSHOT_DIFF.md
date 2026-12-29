@@ -172,7 +172,7 @@ Three rules eliminate the most common false-positive diff categories:
 
 1. **String whitespace** — `"hello"` and `"  hello  "` compare equal.
 2. **Missing-equivalents** — `None`, `""`, and `float('nan')` are all treated as the same value.
-3. **Order-insensitive lists** — `tags` and `categories` are sorted before compare, so `["A", "B"]` vs `["B", "A"]` is not a diff.
+3. **Order-insensitive lists** — `tags`, `categories` and every list inside `compatibility` are sorted before compare, so `["A", "B"]` vs `["B", "A"]` is not a diff. Adobe can send the lists in `compatibility` in a different order on each call.
 
 Other lists (e.g. `definition` clauses in segments) are compared positionally.
 

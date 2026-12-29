@@ -233,6 +233,37 @@ def test_a_change_of_any_single_value_is_reported() -> None:
     assert not problems, f"{len(problems)} changes are lost or misplaced:\n" + "\n".join(problems[:10])
 
 
+def test_a_new_order_is_a_change_except_where_order_has_no_meaning() -> None:
+    """Adobe sends some lists in another order on each call. The clauses of a definition do have an order."""
+    lists = {"plain": ["b", "a"], "nested": {"rows": [{"keys": ["d", "c"]}, {"keys": ["e"]}]}}
+    checked, problems = {True: 0, False: 0}, []
+    for family, model in family_models().items():
+        hints = typing.get_type_hints(model)
+        kinds = {f: typing.get_origin(hint) or hint for f, hint in hints.items()}
+        values: dict[str, Any] = {f: ["b", "a"] for f, kind in kinds.items() if kind is list}
+        values |= {f: lists for f, kind in kinds.items() if kind is dict}
+        if "extra" in values:  # fields that the model does not name, as Adobe sent them
+            values["extra"] = {**lists, "compatibility": lists}
+        item = dataclasses.replace(row(model, f"{family}/1"), **values)
+        before = envelope(document({family: [item]}))
+        found = {path[:-1] for path in leaves(before["components"][family][0], ()) if isinstance(path[-1], int)}
+        found |= {path[: path.index("rows") + 1] for path in found if "rows" in path}
+        for path in found:
+            after = copy.deepcopy(before)
+            target = after["components"][family][0]
+            for key in path:
+                target = target[key]
+            if len(target) < 2:
+                continue
+            target.reverse()
+            free = bool({"tags", "categories", "compatibility"} & set(path))
+            checked[free] += 1
+            if (total(compare(before, after, extended_fields=True)) == 0) != free:
+                problems.append(f"{family} {path}: a new order must {'not ' if free else ''}be a change")
+    assert min(checked.values()) >= 10, checked
+    assert not problems, "\n".join(sorted(problems))
+
+
 @dataclasses.dataclass
 class Pair:
     """Two captures, and what was changed between them: {family: {"added": ids, ...}}."""
