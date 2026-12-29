@@ -215,12 +215,12 @@ def test_a_missing_name_is_reported() -> None:
 
 def test_file_trees_name_existing_files() -> None:
     problems, seen = [], 0
-    for block in (block for path in USER_DOCS for block in code(path) if "├──" in block.text):
+    for block in (block for path in USER_DOCS + CONTRIBUTOR_DOCS for block in code(path) if "├──" in block.text):
         for name in re.findall(r"[\w./-]+\.(?:py|md|toml|lock|example)\b", block.text):
             seen += 1
             if not any(f == name or f.endswith("/" + name) for f in repo_files()):
                 problems.append(f"{block.where}: {name}")
-    assert seen > 40, "the project tree in the README was not found"
+    assert seen > 40, "the project tree in CONTRIBUTING.md was not found"
     assert not problems, "The file tree names files that do not exist:\n" + "\n".join(problems)
 
 
