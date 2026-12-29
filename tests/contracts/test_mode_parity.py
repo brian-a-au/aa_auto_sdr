@@ -9,12 +9,14 @@ from __future__ import annotations
 
 import copy
 import dataclasses
+import errno
 import functools
 import importlib
 import inspect
 import itertools
 import json
 import logging
+import os
 import pkgutil
 import re
 import string
@@ -810,6 +812,49 @@ def test_the_comparison_reports_a_planted_difference() -> None:
     assert not _is_default(path, Path("x"))
     assert _is_default(rows, [])
     assert not _is_default(count, ["x"])
+
+
+# Kind of failure -> (what is broken in `os`, the path is broken when this is in it, suites that it stops).
+DISK_FAULTS = {
+    "one suite cannot be written": (("open", "replace"), RSID_2, {RSID_2}),
+    "one suite gets no folder": (("mkdir",), RSID_2, {RSID_2}),
+    "the output folder cannot be made": (("mkdir",), f"{os.sep}out", {RSID, RSID_2, RSID_3}),
+}
+
+
+def test_a_disk_failure_stops_only_the_suites_whose_files_it_hits(three: Workspace) -> None:
+    """An OSError in one suite, at any of its files, is a row of that suite. The rest of the batch goes on."""
+    run, problems, broken, os_open = Runs(three), [], set(), os.open
+    outputs = [["--format", fmt] for fmt in sorted(registry._CONCRETE - {"notion", "excel-template"})]
+    outputs += [["--template", "{template}"], ["--quality-report", "json"], ["--quality-report", "csv"], ["--snapshot"]]
+    for output, (fault, (names, part, stopped)), workers_count in itertools.product(
+        outputs, DISK_FAULTS.items(), ("1", "2")
+    ):
+        hits: list[str] = []
+
+        def refusing(real: Callable[..., Any], _case: Any = (part, hits)) -> Callable[..., Any]:
+            def call(path: Any, *args: Any, **kwargs: Any) -> Any:
+                if _case[0] in str(path) and (real is not os_open or args[0] & os.O_CREAT):
+                    _case[1].append(str(path))
+                    raise OSError(errno.ENOSPC, "No space left on device", str(path))
+                return real(path, *args, **kwargs)
+
+            return call
+
+        with three.monkeypatch.context() as patch:
+            for name in names:
+                patch.setattr(os, name, refusing(getattr(os, name)))
+            outcome = run(["--batch", RSID, RSID_2, RSID_3], "--workers", workers_count, *output)
+        if not hits:
+            continue  # this output makes no such folder
+        broken.add((fault, *output))
+        good = {rsid for rsid, row in outcome.rows.items() if row["succeeded"]}
+        wanted = ({RSID, RSID_2, RSID_3} - stopped, 14 if len(stopped) == 1 else 15)
+        if (good, outcome.result.code) != wanted or len(outcome.rows) != 3 or outcome.result.escaped:
+            label = f"{' '.join(output)}, {workers_count} workers, {fault}"
+            problems.append(f"{label}: good {sorted(good)}, rows {sorted(outcome.rows)}, code {outcome.result.code}")
+    assert len(broken) > len(outputs)
+    assert not problems, "turn the OSError into an OutputError where the file is written:\n" + "\n".join(problems)
 
 
 # --- A cached audit equals a new one -----------------------------------------

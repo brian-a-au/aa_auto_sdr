@@ -6,6 +6,7 @@ one runs the real git on folders that also hold work of the user."""
 from __future__ import annotations
 
 import errno
+import itertools
 import json
 import logging
 import os
@@ -247,6 +248,23 @@ def test_a_snapshot_that_git_cannot_show_is_a_typed_exit(ws: Workspace) -> None:
                 found.append(f"exit code {result.code}, and stderr {result.err!r}")
             problems += [f"{name}, {fault.__name__} at call {number}: {f}" for f in found]
     assert not problems, "\n".join(["Catch the errors of git in git_show():", *problems])
+
+
+def test_git_reads_no_text_of_the_user_as_an_option(ws: Workspace) -> None:
+    """`git:--output=x:a.json` would make git write a file."""
+    problems, texts = [], ("--output=x", "-p")
+    for name, text, part in itertools.product(READERS, texts, ("ref", "path")):
+        token = f"git:{text}:a.json" if part == "ref" else f"git:HEAD:{text}"
+        git = StandInGit(ws.root / f"{name}{text}{part}", exists=True, upstream=False, shown=b"{}")
+        argv = [token if t == _TOKEN else t for t in READERS[name].argv]
+        with ws.monkeypatch.context() as patch:
+            patch.setattr(subprocess, "run", git)
+            result = ws.run(argv)
+        assert result.code == ExitCode.SNAPSHOT, result
+        for call in git.calls:
+            options = call[: call.index("--")] if "--" in call else call
+            problems += [f"{token}: git {' '.join(call)}" for a in options if a.startswith(text)]
+    assert not problems, "\n".join(["Refuse the text, or put it behind `--`:", *problems])
 
 
 def test_the_check_reports_a_planted_write() -> None:
