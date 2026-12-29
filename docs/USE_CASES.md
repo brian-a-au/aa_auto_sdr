@@ -55,10 +55,16 @@ aa_auto_sdr --diff prod.json staging.json --diff-labels A=Production B=Staging -
 
 ### Keep an audit trail
 
-Save each snapshot in a git repository, e.g., for a SOC 2 or ISO audit. The tool makes the repository in the snapshot folder on the first run. The second command keeps only the last 30 snapshots of each report suite.
+Save each snapshot in a git repository, e.g., for a SOC 2 or ISO audit. The tool makes the repository in the snapshot folder on the first run.
 
 ```bash
+# Commit each snapshot
 aa_auto_sdr demo.prod --auto-snapshot --git-commit --profile prod
+
+# Also push it to the remote of that repository
+aa_auto_sdr demo.prod --auto-snapshot --git-commit --git-push --profile prod
+
+# Without git: keep only the last 30 snapshots of each report suite
 aa_auto_sdr demo.prod --auto-snapshot --auto-prune --keep-last 30 --profile prod
 ```
 
@@ -72,13 +78,13 @@ aa_auto_sdr demo.prod --trending-window 30d --profile prod
 
 ### Watch for changes
 
-Watch a report suite on a repeating interval. Each cycle fetches, saves a snapshot, and compares it. The tool writes an NDJSON event to stdout for the first capture (`baseline`), for a change (`change`), and for a failed fetch (`error`). A cycle with no changes writes nothing, unless you set `--watch-threshold 0`.
+Watch a report suite on a repeating interval until you press Ctrl+C. Each cycle fetches, saves a snapshot, and compares it. The tool writes an NDJSON event to stdout for the first capture (`baseline`), for a change (`change`), and for a failed fetch (`error`). A cycle with no changes writes nothing, unless you set `--watch-threshold 0`. A failed fetch does not stop the loop.
 
 ```bash
 # React to each event with jq
 aa_auto_sdr demo.prod --watch --interval 1h --agent-mode --profile prod | jq -c .
 
-# Report a change only when 5 or more components changed
+# Report a change when 5 or more components changed, or any setting of the report suite
 aa_auto_sdr rs1 rs2 --watch --interval 6h --watch-threshold 5 --profile prod
 
 # Publish to Notion when the suite changes
@@ -125,7 +131,7 @@ done
 
 ### Document many report suites
 
-Get the component counts of the whole organization, or write SDRs in parallel. Start with 2 workers when the organization has tight rate limits, and with 4 otherwise. The most is 16.
+Get the component counts of the whole organization, or write SDRs in parallel. Start with 2 workers when the organization has tight rate limits, and with 4 otherwise. The most is 16. For a large run, use `--dry-run` to see the output paths first, `--sample N` to try a part of the list, and `--fail-fast` to stop at the first failure.
 
 ```bash
 aa_auto_sdr --inventory-summary --format csv

@@ -38,6 +38,9 @@ uv run --group typecheck mypy
 uv lock --check
 ```
 
+The tests must cover at least 90% of the code. When you run only some of the
+tests, add `--no-cov`, or the run fails because of this limit.
+
 CI runs the tests on Python 3.11 through 3.15 on Linux. It also runs them on
 macOS and Windows with the oldest and newest of those versions. Do not use syntax or standard library features newer than Python 3.11.
 

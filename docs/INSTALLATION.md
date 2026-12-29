@@ -195,7 +195,7 @@ uv sync --reinstall
 
 ## Security
 
-`config.json` and `.env` are already in `.gitignore` — never commit credentials. Use a dedicated service-account integration for automated runs and rotate the client secret periodically. Locally written artifacts (snapshots, output files, `~/.aa/orgs/` profiles) are unrelated to Adobe and safe to keep on disk.
+`config.json` and `.env` are already in `.gitignore` — never commit credentials. Use a dedicated service-account integration for automated runs and rotate the client secret periodically. The tool only reads from Adobe Analytics, but a person who gets your credential can read your data with it. Locally written artifacts (snapshots, output files, `~/.aa/orgs/` profiles) are unrelated to Adobe and safe to keep on disk.
 
 ## Project layout
 

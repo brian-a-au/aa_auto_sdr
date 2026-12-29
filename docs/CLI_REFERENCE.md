@@ -224,9 +224,9 @@ Quick component counts per RSID — no full SDR build, no metadata. Lighter than
 
 Adobe sometimes does not return the virtual report suites or the classification datasets. The commands then still exit 0, and show that the result may be incomplete:
 
-- **`--stats` and `--describe-reportsuite`, table:** the count has a `*`, and a line below the table names the report suite and the component.
-- **`--stats` and `--describe-reportsuite`, JSON:** the record has a [`fetch_status`](../AGENTS.md#fetch_status-field-on-inspectstats-json-output) field.
-- **`--describe-reportsuite`, CSV:** the file does not show the problem. Use JSON when a script has to know.
+- **`--stats`, `--describe-reportsuite` and `--inventory-summary`, table:** the count has a `*`, and a line below the table names the report suite and the component.
+- **The same commands, JSON:** the record of the report suite has a [`fetch_status`](../AGENTS.md#fetch_status-field-on-inspectstats-json-output) field.
+- **`--describe-reportsuite` and `--inventory-summary`, CSV:** the output does not show the problem. Use JSON when a script has to know.
 - **`--list-classification-datasets`:** a warning goes to stderr.
 
 ```text

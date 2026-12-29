@@ -19,7 +19,7 @@ A **Solution Design Reference** lists what an analytics implementation collects 
 ### How It Works
 
 1. **Sign in** with Adobe OAuth Server-to-Server credentials.
-2. **Fetch** the components of the report suite. When Adobe does not return one kind of component, the SDR says so.
+2. **Fetch** the components of the report suite. If Adobe does not return the virtual report suites or the classification datasets, the SDR says so. If another part fails, the run stops with an error.
 3. **Build** one document that every output format uses.
 4. **Write** the formats you chose, and save a snapshot if you ask for one.
 
@@ -30,7 +30,7 @@ A **Solution Design Reference** lists what an analytics implementation collects 
 - **Notion:** [publish an SDR](https://github.com/brian-a-au/aa_auto_sdr/blob/main/docs/NOTION_SETUP.md) as a page, with an optional registry of all your report suites.
 - **Snapshots and diffs:** [compare any two captures](https://github.com/brian-a-au/aa_auto_sdr/blob/main/docs/SNAPSHOT_DIFF.md) from files, a snapshot store or git. Components are matched by ID, so a new name is a change and not a new component.
 - **Monitoring:** [watch report suites](https://github.com/brian-a-au/aa_auto_sdr/blob/main/docs/CLI_REFERENCE.md#watch-and-scheduled) for changes, and see [drift over time](https://github.com/brian-a-au/aa_auto_sdr/blob/main/docs/CLI_REFERENCE.md#trending-and-drift).
-- **Quality checks:** [audit names and find stale components](https://github.com/brian-a-au/aa_auto_sdr/blob/main/docs/CLI_REFERENCE.md#quality-severity-engine), and fail a CI job above a severity that you choose.
+- **Quality checks:** [audit names and find stale components](https://github.com/brian-a-au/aa_auto_sdr/blob/main/docs/CLI_REFERENCE.md#quality-severity-engine), and fail a CI job at or above a severity that you choose.
 - **Many report suites:** give several IDs or names in one run, use parallel workers, or get an inventory of the whole organization.
 - **Many organizations:** keep the credentials of each one in a [named profile](https://github.com/brian-a-au/aa_auto_sdr/blob/main/docs/CONFIGURATION.md#multi-org-setups).
 - **Automation:** `--agent-mode`, JSON errors and documented [exit codes](https://github.com/brian-a-au/aa_auto_sdr/blob/main/docs/CLI_REFERENCE.md#exit-codes) for scripts, CI and AI agents.
@@ -45,15 +45,17 @@ A **Solution Design Reference** lists what an analytics implementation collects 
 
 ## Quick Start
 
-You need Python 3.11 or newer. The [Quickstart](https://github.com/brian-a-au/aa_auto_sdr/blob/main/docs/QUICKSTART.md) explains each step in more detail and shows what the tool prints.
+The [Quickstart](https://github.com/brian-a-au/aa_auto_sdr/blob/main/docs/QUICKSTART.md) explains each step in more detail and shows what the tool prints.
 
 ### 1. Install
 
+With [`uv`](https://docs.astral.sh/uv/) (recommended), you do not have to install Python yourself. If you do not have `uv`, [install it first](https://github.com/brian-a-au/aa_auto_sdr/blob/main/docs/INSTALLATION.md#install-uv).
+
 ```bash
-# With uv (recommended)
+# With uv
 uv tool install aa-auto-sdr
 
-# Or with pip
+# Or with pip and Python 3.11 or newer
 pip install aa-auto-sdr
 
 # Check the installation
@@ -71,7 +73,7 @@ uv sync --all-extras
 uv run aa_auto_sdr --version
 ```
 
-In a source checkout, put `uv run` before each command on this page. On Windows, you can activate the environment with `.venv\Scripts\activate` instead. See [Installation](https://github.com/brian-a-au/aa_auto_sdr/blob/main/docs/INSTALLATION.md) for how to install `uv` and for Windows problems.
+In a source checkout, put `uv run` before each command on this page. On Windows, you can activate the environment with `.venv\Scripts\activate` instead. See [Installation](https://github.com/brian-a-au/aa_auto_sdr/blob/main/docs/INSTALLATION.md) for all install methods and for Windows problems.
 
 ### 2. Set Up the Adobe Analytics API
 
@@ -150,6 +152,8 @@ aa_auto_sdr --sample-config > config.json
 When there is more than one, the tool uses the first of these: `--profile` or `--config`, `AA_PROFILE`, environment variables, `.env`, `config.json`. See [Credential storage](https://github.com/brian-a-au/aa_auto_sdr/blob/main/docs/CONFIGURATION.md#credential-storage).
 
 ### 4. Check the Setup
+
+If you saved a profile, add `--profile prod` to each of these commands.
 
 ```bash
 # Does the credential have the right form? This does not contact Adobe.
