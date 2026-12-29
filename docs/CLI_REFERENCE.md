@@ -220,6 +220,23 @@ Quick component counts per RSID — no full SDR build, no metadata. Lighter than
 - `--format table` (default): `RSID  NAME  DIM  MET  SEG  CALC  VRS  CLS`
 - `--format json`: `[{"rsid", "name", "counts": {...}}, ...]`
 
+### When a fetch fails
+
+Adobe sometimes does not return the virtual report suites or the classification datasets. The commands then still exit 0, and show that the result may be incomplete:
+
+- **`--stats` and `--describe-reportsuite`, table:** the count has a `*`, and a line below the table names the report suite and the component.
+- **`--stats` and `--describe-reportsuite`, JSON:** the record has a [`fetch_status`](../AGENTS.md#fetch_status-field-on-inspectstats-json-output) field.
+- **`--describe-reportsuite`, CSV:** the file does not show the problem. Use JSON when a script has to know.
+- **`--list-classification-datasets`:** a warning goes to stderr.
+
+```text
+RSID                      NAME                              DIM    MET    SEG   CALC    VRS    CLS
+demo.prod                 Demo Production                   331    122     45     12    0 *      5
+
+* demo.prod virtual_report_suites: fetch degraded
+* (counts marked with * may be inaccurate; see logs/SDR_*.log)
+```
+
 ### `aa_auto_sdr --interactive`
 
 Print a numbered menu of visible report suites and the selection prompt to stderr, read the selection (an index or `all`) from stdin, and print only the chosen RSID(s) to stdout. Designed for shell composition:

@@ -84,7 +84,7 @@ When translating logic from `cja_auto_sdr`, swap concepts rather than copying co
 
 ## Architectural rules (non-negotiable)
 
-The on-disk module map is in `README.md` ("Project structure"); treat that as descriptive. The rules below are prescriptive — every change should respect them.
+The on-disk module map is in [`CONTRIBUTING.md`](CONTRIBUTING.md#project-structure); treat that as descriptive. The rules below are prescriptive — every change should respect them.
 
 - **No monolithic orchestrator.** `sdr/builder.py` composes from `api/` outputs. If it grows past a comfortable read, split by component type, not by output format.
 - **SDK isolation.** Only `api/client.py` imports `aanalytics2`. Everything downstream consumes our normalized models. Protects the codebase from SDK churn and keeps tests fast.

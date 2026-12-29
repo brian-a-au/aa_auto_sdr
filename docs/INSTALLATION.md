@@ -199,7 +199,7 @@ uv sync --reinstall
 
 ## Project layout
 
-The on-disk module map is in the README's [Project Structure](../README.md#project-structure) section. It is descriptive — you don't need to know it to install or run the tool.
+The [Project structure](../CONTRIBUTING.md#project-structure) section of `CONTRIBUTING.md` shows the main files. You do not need it to install or run the tool.
 
 ## Next steps
 
