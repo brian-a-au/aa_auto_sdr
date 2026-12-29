@@ -280,6 +280,31 @@ def parser_takes_no_short_forms(m: Module) -> Iterator[ast.AST]:
             yield call
 
 
+# --- text for the person ------------------------------------------------------
+
+
+@rule(
+    fix="Say what the tool does now. The release that changed it belongs in CHANGELOG.md (CLAUDE.md, Documentation conventions).",
+    at="cli/x.py",
+    bad=(
+        "p.add_argument('--fast', help='No effect until v9.8.0')",
+        "print(f'{key} was removed in 9.8.1')",
+        "TEXT = 'Cache (since v9.8):\\n'",
+    ),
+    good=(
+        "'''New in v9.8.0.'''\nTABLE_VERSION = 'v9.8.0'\nprint('Analytics API 2.0, delay 0.5, schema v4')\n"
+        "print(f'version {__version__}')"
+    ),
+)
+def text_names_no_release(m: Module) -> Iterator[ast.AST]:
+    """Any text with a space in it can reach the person. A docstring cannot, and a bare version is data."""
+    for node in m.all(ast.Constant):
+        if isinstance(node, ast.Constant) and isinstance(node.value, str) and not isinstance(m.parents[node], ast.Expr):
+            text = node.value.strip()
+            if re.search(r"\s", text) and re.search(r"\bv\d+\.\d+|\b\d+\.\d+\.\d+\b", text):
+                yield node
+
+
 # --- stdout, stderr and prompts ----------------------------------------------
 
 

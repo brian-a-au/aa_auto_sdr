@@ -89,6 +89,14 @@ _SETTING_VARIABLES = (
     "NOTION_REGISTRY_DATABASE_ID",
 )
 
+# Git reads no file outside of HOME. The checkout may belong to another user in CI, and git refuses that by default.
+_GIT_SETTINGS = {
+    "GIT_CONFIG_NOSYSTEM": "1",
+    "GIT_CONFIG_COUNT": "1",
+    "GIT_CONFIG_KEY_0": "safe.directory",
+    "GIT_CONFIG_VALUE_0": "*",
+}
+
 
 @pytest.fixture(autouse=True)
 def _hide_developer_credentials(
@@ -97,7 +105,8 @@ def _hide_developer_credentials(
     """Keep the developer's own credentials out of every test.
 
     Every variable that the tool reads is cleared, and HOME points at an empty
-    temporary folder, so no test reads a real profile under ``~/.aa``. The
+    temporary folder, so no test reads a real profile under ``~/.aa`` or the
+    developer's git settings, e.g. a signing key or a hook folder. The
     ``--config`` path and the printed-once notices are reset too, because
     tests share one process. A test that needs a source sets it itself.
     """
@@ -105,6 +114,10 @@ def _hide_developer_credentials(
 
     for name in (*_CREDENTIAL_VARIABLES, *_SETTING_VARIABLES):
         monkeypatch.delenv(name, raising=False)
+    for name in [n for n in os.environ if n.startswith("GIT_") or n == "XDG_CONFIG_HOME"]:
+        monkeypatch.delenv(name)
+    for name, value in _GIT_SETTINGS.items():
+        monkeypatch.setenv(name, value)
     home = tmp_path_factory.mktemp("home")
     monkeypatch.setenv("HOME", str(home))
     monkeypatch.setenv("USERPROFILE", str(home))

@@ -13,7 +13,7 @@ import json
 import random
 import re
 import typing
-from collections.abc import Callable
+from collections.abc import Callable, Iterator
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any
@@ -172,6 +172,65 @@ def test_a_changed_setting_is_reported_exactly_when_coverage_lists_it() -> None:
             assert listed is not bool(ignored)
             assert [d.field for d in report.report_suite_deltas] == ([name] if listed else [])
             assert (report.settings_changes, total(report)) == (int(listed), 0), "a setting is no component change"
+
+
+def deep(hint: Any, names: list[str]) -> Any:
+    """For a field that holds JSON: objects in objects and lists, with every field name as a key at each depth."""
+    kind = typing.get_origin(hint) or hint
+    if kind not in (dict, list):
+        return value_for(hint, 1)
+    inner = {name: f"text of {name}" for name in names}
+    tree = {**inner, "flag": True, "number": 0, "inner": {**inner, "inner": inner, "items": [inner, "text", ["text"]]}}
+    return tree if kind is dict else [tree]
+
+
+def leaves(node: Any, at: tuple[Any, ...] = ()) -> Iterator[tuple[Any, ...]]:
+    items = node.items() if isinstance(node, dict) else enumerate(node) if isinstance(node, list) else None
+    if items is None:
+        yield at
+    for key, value in items or ():
+        yield from leaves(value, (*at, key))
+
+
+def test_a_change_of_any_single_value_is_reported() -> None:
+    """At any depth, and with the path of the value. Only a key in the set of ignored fields hides what is below it."""
+    names = sorted({"rsid", *(name for _family, name in field_cases()), "id"})
+    rows = {}
+    for family, model in family_models().items():
+        hints = typing.get_type_hints(model)
+        rows[family] = [model(**{**{f: deep(hints[f], names) for f in hints}, "id": f"{family}/1"})]
+    text = json.dumps(envelope(document(rows)))
+    before = json.loads(text)
+    checked, problems = 0, []
+    for ignored in (frozenset(), comparator._EXTENDED_FIELDS_DEFAULT_IGNORE, frozenset({"id", "definition"})):
+        options = {"extended_fields": True, "ignore_fields": ignored}
+        same = compare(before, json.loads(text), **options)
+        assert (total(same), same.settings_changes) == (0, 0)
+        for family, *path in leaves(before["components"], ()):
+            after = json.loads(text)
+            parent = after["components"][family]
+            for key in path[:-1]:
+                parent = parent[key]
+            old = parent[path[-1]]
+            parent[path[-1]] = (
+                f"{old} changed" if isinstance(old, str) else not old if old in (True, False) else old + 1
+            )
+            report = compare(before, after, **options)
+            found = [d.field for d in report.report_suite_deltas]
+            found += [d.field for c in report.components for item in c.modified for d in item.deltas]
+            fields = path if family == "report_suite" else path[1:]
+            if fields == ["id"]:  # the row of another component
+                found, wanted = [i.id for c in report.components for i in (*c.removed, *c.added)], [old, parent["id"]]
+            else:
+                # A list is one value: the diff shows all of it.
+                depth = next((n for n, key in enumerate(fields) if isinstance(key, int)), len(fields))
+                hidden = ignored & set(fields[:depth]) or fields == ["rsid"]  # the snapshot itself names the suite
+                wanted = [] if hidden else [".".join(fields[:depth])]
+            checked += bool(wanted)
+            if found != wanted:
+                problems.append(f"{family} {path}, ignoring {sorted(ignored)}: reported {found}, not {wanted}")
+    assert checked > 1000
+    assert not problems, f"{len(problems)} changes are lost or misplaced:\n" + "\n".join(problems[:10])
 
 
 @dataclasses.dataclass

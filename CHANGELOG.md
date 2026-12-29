@@ -31,6 +31,7 @@ All notable changes to this project will be documented in this file. Format foll
 - `--dry-run` lists the quality report file.
 - With `--output -`, the JSON result holds the quality verdict.
 - A bad `--sort`, `--limit` or `--format` is reported before the sign-in.
+- The help of `--notion-registry-database`, the text for exit code 2 and an error of `--quality-policy` no longer name old releases of the tool.
 - Tables on the terminal stay aligned, and a name cannot add a line to a report or send control characters to the terminal.
 - A name cannot add HTML to a `pr-comment` diff.
 - Rewriting a CSV report keeps the mode of the file.

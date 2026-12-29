@@ -209,8 +209,7 @@ def load_policy(path: Path) -> QualityPolicy:
     for dropped in _DROPPED_KEYS:
         if dropped in canon:
             raise ConfigError(
-                f"--quality-policy: key '{dropped}' is not supported in aa_auto_sdr "
-                f"(dropped from cja's policy schema; see CHANGELOG v1.12.0).",
+                f"--quality-policy: key '{dropped}' is not supported in aa_auto_sdr (only cja's policy files have it).",
             )
 
     # Reject anything else we don't know.

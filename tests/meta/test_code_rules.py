@@ -13,6 +13,7 @@ EXEMPT: dict[tuple[str, str], str] = {
     ("snapshot_folder_has_one_reader", "cli/commands/watch.py::_usable_history"): (
         "tells an absent folder from one it may not read, and keeps only files with a time in the name"
     ),
+    ("text_names_no_release", "snapshot/comparator.py::compare"): "tells how a file of an older release is read",
 }
 
 
