@@ -203,6 +203,7 @@ SELF_TESTS = {
     "test_the_source_scan_sees_each_kind_of_read",
     "test_a_wrong_json_example_is_reported",
     "test_the_check_reports_a_planted_write",
+    "test_only_a_heading_a_first_cell_or_a_list_item_explains_an_option",
 }
 _NOT_OURS = set(sys.stdlib_module_names) | {"pytest"}
 

@@ -17,25 +17,31 @@ import json
 import logging
 import pkgutil
 import re
+import string
 import threading
+import typing
 from collections import deque
 from collections.abc import Callable, Collection, Iterator
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
-from types import ModuleType
+from types import ModuleType, SimpleNamespace
 from typing import Any
 from unittest.mock import MagicMock
 
 import pytest
 
 import aa_auto_sdr
+from aa_auto_sdr.api.cache import ValidationCache
 from aa_auto_sdr.cli import main as cli_main
 from aa_auto_sdr.cli.commands import batch, generate
 from aa_auto_sdr.core import exceptions, run_summary
+from aa_auto_sdr.core.exit_codes import ExitCode
 from aa_auto_sdr.output import registry
 from aa_auto_sdr.pipeline import batch as batch_runner
 from aa_auto_sdr.pipeline import models, single, workers
 from aa_auto_sdr.pipeline.models import RunResult
+from aa_auto_sdr.sdr import quality
+from aa_auto_sdr.sdr.document import SdrDocument
 from aa_auto_sdr.snapshot.git import GitOpResult
 from tests.contracts._harness import ACTIONS, CLIENT_ACTIONS, RSID, RSID_2, Result, Workspace, fake_handle, raw_suite
 from tests.contracts._notion import NotionServer, connect
@@ -331,6 +337,118 @@ def test_one_failure_gives_the_same_exit_code_in_every_mode(three: Workspace, mo
                 elif outcome.rows.get(RSID, {}).get("succeeded") is not False:
                     problems.append(f"{label}: no failed row in the run summary")
     assert not problems, "one failure, different results:\n" + "\n".join(problems)
+
+
+def _codes(outcome: Outcome) -> Any:
+    """Exit code, and for each suite whether it succeeded."""
+    return outcome.result.code, {rsid: row["succeeded"] for rsid, row in outcome.rows.items()}
+
+
+def test_a_dry_run_ends_as_the_real_run_when_a_name_is_not_found(
+    three: Workspace, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Every error of the lookup gives --dry-run the exit code and the rows of the real run.
+
+    When no suite is left to generate, the code is the one that a single run gives for that error."""
+    lookup = batch.fetch.resolve_rsid
+    problems, codes = [], set()
+    run = Runs(three)
+    for error in _errors():
+
+        def resolve(client: Any, identifier: str, _error: Exception = error, **kwargs: Any) -> Any:
+            if identifier.startswith("bad"):
+                raise _error
+            return lookup(client, identifier, **kwargs)
+
+        monkeypatch.setattr(batch.fetch, "resolve_rsid", resolve)
+        single_code = run(["bad"]).result.code
+        codes.add(single_code)
+        for only_bad, argv in (
+            (True, ["bad"]),
+            (True, ["--batch", "bad", "bad2"]),
+            (True, ["--batch", "bad", RSID, RSID_2, "--fail-fast"]),
+            (False, ["--batch", RSID, "bad"]),
+        ):
+            real, preview = _codes(run(argv)), _codes(run(argv, "--dry-run"))
+            label = f"{type(error).__name__}: {' '.join(argv)}"
+            if real != preview:
+                problems.append(f"{label}: --dry-run gives {preview}, the real run {real}")
+            if real[0] == 0 or (only_bad and real[0] != single_code):
+                problems.append(f"{label}: exit code {real[0]}, a single run gives {single_code}")
+    assert len(codes) > 4, codes
+    assert not problems, "the preview and the real run must share the exit code:\n" + "\n".join(problems)
+
+
+# How the suite at each place of a batch fails. Each code is a different one.
+FAILS_WITH = [exceptions.ApiError("no"), exceptions.OutputError("no"), exceptions.ConfigError("no")]
+
+
+def test_the_rows_and_the_exit_code_of_a_batch_match_what_ran(
+    three: Workspace, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """For every mix of suites that work, fail, or are not found: one row for each, a suite with files succeeded,
+    only a suite that never ran is cancelled, and the exit code is the one of a real failure.
+
+    In a parallel batch the first failure comes while the other workers are still busy."""
+    suites = (RSID, RSID_2, RSID_3)
+    run, problems = Runs(three), []
+    seen = {"cases": 0, "finished after a failure": 0, "cancelled": 0, "all failed": 0}
+    fetch_metrics, tell = batch.fetch.fetch_metrics, batch._on_failure
+    for mix, workers_count, fail_fast in itertools.product(
+        itertools.product(("works", "fails", "not found"), repeat=len(suites)), (1, 2, 3), (False, True)
+    ):
+        names = [
+            r if kind != "not found" else f"unknown{i}" for i, (r, kind) in enumerate(zip(suites, mix, strict=True))
+        ]
+        errors = {r: e for r, kind, e in zip(suites, mix, FAILS_WITH, strict=True) if kind == "fails"}
+        # With --fail-fast, no name after an unknown one is looked up.
+        found = list((itertools.takewhile if fail_fast else filter)(suites.__contains__, names))
+        # These start together. All but the first that fails wait until its failure is reported.
+        together = found[:workers_count]
+        first = next((r for r in together if r in errors), None)
+        started: list[str] = []
+        reported: list[str] = []
+        failure_seen = threading.Event()
+
+        def work(client: Any, rsid: str, _case: Any = (errors, together, first, started, failure_seen)) -> Any:
+            errors, together, first, started, failure_seen = _case
+            started.append(rsid)
+            if first and rsid in together and rsid != first:
+                assert failure_seen.wait(20)
+            if rsid in errors:
+                raise errors[rsid]
+            return fetch_metrics(client, rsid)
+
+        def report(i: int, total: int, rsid: str, message: str, _case: Any = (reported, failure_seen)) -> None:
+            _case[0].append(rsid)
+            _case[1].set()
+            tell(i, total, rsid, message)
+
+        monkeypatch.setattr(batch.fetch, "fetch_metrics", work)
+        monkeypatch.setattr(batch, "_on_failure", report)
+        outcome = run(["--batch", *names], "--workers", str(workers_count), *(["--fail-fast"] if fail_fast else []))
+
+        rows = outcome.rows
+        good = {rsid for rsid, row in rows.items() if row["succeeded"]}
+        cancelled = {rsid for rsid, row in rows.items() if (row["error"] or "").startswith("CancelledError")}
+        failed_codes = {int(errors[r].exit_code) for r in started if r in errors}
+        failed_codes |= {int(ExitCode.NOT_FOUND) for r in rows if r.startswith("unknown") and r not in cancelled}
+        expected = {0} if len(good) == len(names) else {int(ExitCode.PARTIAL_SUCCESS)} if good else failed_codes
+        checks = {
+            f"rows for {sorted(rows)}": sorted(rows) == sorted(names),
+            f"succeeded: {sorted(good)}": good == {r for r in suites if any(r in f for f in outcome.files)},
+            f"cancelled: {sorted(cancelled)}, started: {started}": not cancelled & set(started),
+            f"failures told to the user: {reported}": sorted(reported) == sorted(r for r in started if r in errors),
+            f"exit code {outcome.result.code}, not in {expected}": outcome.result.code in expected,
+        }
+        label = f"{dict(zip(names, mix, strict=True))}, {workers_count} workers, fail-fast {fail_fast}"
+        problems += [f"{label}: {text}" for text, ok in checks.items() if not ok]
+        seen["cases"] += 1
+        seen["finished after a failure"] += bool(fail_fast and first and good & set(together))
+        seen["cancelled"] += bool(cancelled)
+        seen["all failed"] += bool(cancelled and not good)
+    assert not problems, "the batch reports something else than what ran:\n" + "\n".join(problems[:12])
+    assert min(seen.values()) > 5, seen
 
 
 # --- Every field of a result is filled --------------------------------------
@@ -692,6 +810,122 @@ def test_the_comparison_reports_a_planted_difference() -> None:
     assert not _is_default(path, Path("x"))
     assert _is_default(rows, [])
     assert not _is_default(count, ["x"])
+
+
+# --- A cached audit equals a new one -----------------------------------------
+
+# Values for each type of a component field: the first is the normal one.
+FIELD_VALUES: dict[str, tuple[Any, ...]] = {
+    "str": ("old_report", "", "Page Views", "page_v2"),
+    "int": (1, 0),
+    "bool": (True, False),
+    "list[Any]": ([], ["old"]),
+    "dict[str, Any]": ({}, {"standardComponent": True}, {"standardComponent": False}),
+}
+FAMILIES: dict[str, type] = {
+    name: typing.get_args(hint)[0]
+    for name, hint in typing.get_type_hints(SdrDocument).items()
+    if typing.get_origin(hint) is list
+}
+
+
+def _values(field: dataclasses.Field[Any]) -> tuple[Any, ...]:
+    kind, _, optional = str(field.type).partition(" | ")
+    return FIELD_VALUES[kind] + ((None,) if optional else ())
+
+
+def _component(family: str, **changes: Any) -> Any:
+    cls: Any = FAMILIES[family]
+    return cls(**{f.name: _values(f)[0] for f in dataclasses.fields(cls)} | changes)
+
+
+def _bundles() -> list[SimpleNamespace]:
+    """A document, and copies that differ from it in one field, one row, the order, the family or a separator."""
+    first = {family: _component(family, id="a", name="old_visits") for family in FAMILIES}
+    second = {family: _component(family, id="b", name="Page_v2") for family in FAMILIES}
+    base = {family: [first[family], second[family]] for family in FAMILIES}
+    changed: list[dict[str, list[Any]]] = [{}]
+    for family, cls in FAMILIES.items():
+        one, two = base[family]
+        for f in dataclasses.fields(cls):
+            for value in _values(f):
+                changed.append({family: [dataclasses.replace(one, **{f.name: value}), two]})
+                changed.append({family: [one, dataclasses.replace(two, **{f.name: value})]})
+        changed += [{family: rows} for rows in ([two, one], [one], [two], [], [one, one, two])]
+        for mark in string.punctuation + string.whitespace + "\0\x1e\x1f":
+            pairs = [("a", f"b{mark}c_v2")], [(f"a{mark}b", "c_v2")], [("a", "b"), ("c_v2", "c_v2")]
+            joined = [("a", f"b{mark}c_v2{mark}c_v2")]
+            changed += [{family: [_component(family, id=i, name=n) for i, n in rows]} for rows in (*pairs, joined)]
+    for left, right in itertools.pairwise(FAMILIES):
+        changed.append({left: [first[left]], right: [second[right], *base[right]]})
+    return [SimpleNamespace(**(base | change)) for change in changed]
+
+
+def _audit_calls() -> list[dict[str, Any]]:
+    """Arguments of `run_audits`: every document with two sets of options, and one document with every option."""
+    house = {family: quality.NamingRule(case="snake_case") for family in FAMILIES}
+    options: dict[str, list[Any]] = {
+        "audit_naming_enabled": [True, False],
+        "flag_stale_enabled": [True, False],
+        "fail_on_quality": [None, *quality.SeverityLevel],
+        "rsid": ["rs1", "rs2"],
+        "rules": [
+            None,
+            quality.QualityRules(naming=house),
+            quality.QualityRules(),
+            *(quality.QualityRules(naming={f: quality.NamingRule(case="camelCase")}) for f in FAMILIES),
+            *(quality.QualityRules(naming={"metrics": quality.NamingRule(pattern=p)}) for p in ("old.*", "P.*")),
+            *(
+                quality.QualityRules(exceptions=(quality.QualityException(rule, reason, *target),))
+                for rule in sorted(quality.KNOWN_RULE_IDS)
+                for reason in ("first", "second")
+                for target in (("a", None), ("b", None), (None, "metrics"), (None, "segments"))
+            ),
+        ],
+    }
+    parameters = set(inspect.signature(quality.run_audits).parameters)
+    assert parameters == {*options, "bundle", "cache"}, "give a new parameter of run_audits its values here"
+    bundles = _bundles()
+    plain = {name: values[0] for name, values in options.items()}
+    calls = [{**plain, "bundle": b, "rules": rules} for b in bundles for rules in options["rules"][:2]]
+    names = list(options)
+    return calls + [
+        {**dict(zip(names, values, strict=True)), "bundle": bundles[0]}
+        for values in itertools.product(*options.values())
+    ]
+
+
+def _cache_faults(calls: list[dict[str, Any]], expected: list[dict[str, Any]]) -> tuple[list[str], int]:
+    """The calls that get another result with one shared cache, and the number of results from the cache."""
+    cache = ValidationCache(max_size=2 * len(calls))
+    faults = [
+        f"{call}: {str(got)[:300]} instead of {str(want)[:300]}"
+        for call, want in [*zip(calls, expected, strict=True), *zip(calls, expected, strict=True)]
+        if (got := quality.run_audits(**call, cache=cache)) != want
+    ]
+    return faults, cache.stats()["hits"]
+
+
+def test_an_audit_with_a_cache_equals_one_without(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Documents and options that differ in one thing share a cache, and none gets the result of another."""
+    monkeypatch.setattr(quality.logger, "disabled", True)  # thousands of audits, and each one logs
+    calls = _audit_calls()
+    expected = [quality.run_audits(**call) for call in calls]
+    assert len({json.dumps(result) for result in expected}) > 300
+    faults, hits = _cache_faults(calls, expected)
+    assert hits >= len(calls)
+    assert not faults, f"{len(faults)} results are stale. Put all that an audit reads in the cache key:\n" + faults[0]
+
+    blind: dict[str, Callable[[list[Any]], Any]] = {
+        "the name": lambda rows: [r.id for r in rows],
+        "the order": lambda rows: sorted((r.id, str(r.name)) for r in rows),
+        "the separator": lambda rows: ",".join(f"{r.id},{r.name}" for r in rows),
+        "the standard flag": lambda rows: [(r.id, r.name) for r in rows],
+    }
+    for what, key in blind.items():
+        with monkeypatch.context() as patch:
+            patch.setattr(quality, "_cache_key", lambda _rsid, _family, rows, _version, _key=key: str(_key(rows)))
+            assert _cache_faults(calls, expected)[0], f"a key that does not see {what} must fail"
 
 
 # --- Two runs in one process -------------------------------------------------
