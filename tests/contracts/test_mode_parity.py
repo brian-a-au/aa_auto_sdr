@@ -538,12 +538,16 @@ def test_every_result_field_is_filled_in_every_mode(three: Workspace, monkeypatc
 
 
 def _visible(ws: Workspace, argv: list[str], store: Path) -> tuple[Any, ...]:
-    """Exit code, output without times, and the files written, for one run. Removes the files."""
+    """Exit code, output without times and sizes, and the files written, for one run. Removes the files.
+
+    An Excel file holds the time of its creation, so its compressed size differs by some bytes between runs.
+    """
     before = {p for p in ws.root.parent.rglob("*") if p.is_file()}
     result = ws.run([*argv, "--snapshot-dir", str(store)])
     assert result.escaped is None, result
     out = result.out.replace(str(store), "").replace(store.as_posix(), "")
     out = re.sub(r"\d+\.\d+(s| RSes/second)", "<duration>", _TIME.sub("<time>", out))
+    out = re.sub(r"\b\d+(\.\d+)? (B|KB|MB)\b", "<size>", out)
     new = {p for p in ws.root.parent.rglob("*") if p.is_file() and p.suffix != ".log"} - before
     for path in new:
         path.unlink()
