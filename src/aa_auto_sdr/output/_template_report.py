@@ -13,12 +13,16 @@ methods on the workbook the writer already loaded."""
 
 from __future__ import annotations
 
-from collections.abc import Callable, Iterable
+from collections.abc import Iterable
 from dataclasses import dataclass, field
-from typing import Any
+from typing import TYPE_CHECKING, Any, Protocol
 
 from aa_auto_sdr.output.coverage import FAMILY_HEADINGS, coverage_rows, quality_status, quality_status_line
 from aa_auto_sdr.sdr.document import SdrDocument
+
+if TYPE_CHECKING:
+    from openpyxl.workbook.workbook import Workbook
+    from openpyxl.worksheet.worksheet import Worksheet
 
 OVERFLOW_SHEET = "Overflow"
 COVERAGE_SHEET = "Template Coverage"
@@ -54,7 +58,11 @@ _SHEET_HEADERS = (
 )
 _FAMILY_HEADERS = ("Family", "State", "Count", "Expansion Level", "Template Sheets")
 
-SetCell = Callable[..., None]
+
+class SetCell(Protocol):
+    """Writes one value to one cell of a worksheet."""
+
+    def __call__(self, ws: Worksheet, *, row: int, col: int, value: Any) -> None: ...
 
 
 @dataclass(frozen=True, slots=True)
@@ -100,7 +108,7 @@ def column_gaps(
     return unsupported, missing
 
 
-def unique_sheet_name(wb, base: str) -> str:
+def unique_sheet_name(wb: Workbook, base: str) -> str:
     """`base`, or `base (2)`, `base (3)`, ... when the template already uses it.
 
     Excel sheet names are case-insensitive, so `overflow` blocks `Overflow`."""
@@ -113,13 +121,13 @@ def unique_sheet_name(wb, base: str) -> str:
     return f"{base} ({n})"
 
 
-def write_overflow_sheet(wb, rows: list[OverflowRow], set_cell: SetCell) -> str:
+def write_overflow_sheet(wb: Workbook, rows: list[OverflowRow], set_cell: SetCell) -> str:
     """Append the Overflow sheet and return its name.
 
     Columns: the row's source template sheet, why it is here, component type
     and id, then every template column any overflow row carries a value for,
     in order of first appearance."""
-    ws = wb.create_sheet(unique_sheet_name(wb, OVERFLOW_SHEET))
+    ws: Worksheet = wb.create_sheet(unique_sheet_name(wb, OVERFLOW_SHEET))
     value_headers: list[str] = []
     for row in rows:
         for header in row.values:
@@ -134,11 +142,12 @@ def write_overflow_sheet(wb, rows: list[OverflowRow], set_cell: SetCell) -> str:
         for header, value in row.values.items():
             set_cell(ws, row=r, col=len(_OVERFLOW_KEY_HEADERS) + 1 + value_headers.index(header), value=value)
     ws.freeze_panes = "A2"
-    return ws.title
+    title: str = ws.title
+    return title
 
 
 def write_coverage_sheet(
-    wb,
+    wb: Workbook,
     doc: SdrDocument,
     reports: list[SheetFillReport],
     overflow_sheet: str | None,
@@ -148,7 +157,7 @@ def write_coverage_sheet(
 
     Three blocks separated by a blank row: a Measure/Value summary, one row
     per template sheet, and one row per component family."""
-    ws = wb.create_sheet(unique_sheet_name(wb, COVERAGE_SHEET))
+    ws: Worksheet = wb.create_sheet(unique_sheet_name(wb, COVERAGE_SHEET))
     row = 1
 
     def put(values: Iterable[Any]) -> None:
@@ -202,4 +211,5 @@ def write_coverage_sheet(
                 ", ".join(TEMPLATE_SHEETS_BY_FAMILY.get(cov.family, ())) or "not in template",
             ]
         )
-    return ws.title
+    title: str = ws.title
+    return title

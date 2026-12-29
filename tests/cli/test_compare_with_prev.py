@@ -152,7 +152,7 @@ def test_multi_json_is_one_complete_document(tmp_path, capsys, destination):
     output = str(tmp_path / "result.json") if destination == "file" else destination
     rc = cmd.run(rsids=["rs2", "rs1"], profile=None, snapshot_dir=tmp_path, format_name="json", output=output)
     captured = capsys.readouterr()
-    payload = json.loads(Path(output).read_text() if destination == "file" else captured.out)
+    payload = json.loads(Path(output).read_text(encoding="utf-8") if destination == "file" else captured.out)
     assert payload["schema"] == "aa-compare-with-prev/v1"
     assert payload["exit_code"] == rc == 0
     assert [r["rsid"] for r in payload["results"]] == ["rs2", "rs1"]

@@ -121,7 +121,7 @@ def with_retries(
     The initial call counts as attempt 0; up to ``policy.max_retries`` retries
     follow on retryable exceptions (per :func:`is_retryable`). Total attempts
     cap at ``max_retries + 1``. On exhaustion, the last underlying exception
-    bubbles unchanged — no ``RetryExhausted`` wrapper.
+    bubbles unchanged, with no wrapper.
 
     ``on_attempt(attempt, max_attempts, delay_s, exc)`` fires once per RETRY
     (not the initial attempt), before the sleep. ``attempt`` ∈ [1..max_retries].
@@ -143,7 +143,7 @@ def with_retries(
             delay = min(backoff + jitter, policy.max_delay)
             if on_attempt is not None:
                 on_attempt(attempt + 1, max_attempts, delay, exc)
-            time.sleep(delay)
+            time.sleep(delay)  # noqa: TID251 — the one retry wait
             attempt += 1
 
 
@@ -192,8 +192,6 @@ def classify_permanent_vrs_shape_error(fn: Callable[[], T]) -> T:
     (``is_retryable``) skips retries and the existing ``except Exception:``
     falls through to graceful-degrade, cutting ~90 s of pointless retries
     on zero-VRS tenants down to ≤ 3 s.
-
-    See ``docs/superpowers/specs/2026-05-12-aa-auto-sdr-v1.16.1-design.md``.
 
     Every other exception (including other ``KeyError`` shapes and any
     ``ValueError``) bubbles unchanged so the outer classifier still gets

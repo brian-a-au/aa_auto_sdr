@@ -31,6 +31,7 @@ from typing import Any
 
 from aa_auto_sdr.core.exceptions import OutputError, SdrPayloadError, SnapshotError, SnapshotResolveError
 from aa_auto_sdr.core.exit_codes import ExitCode
+from aa_auto_sdr.core.json_io import read_json
 from aa_auto_sdr.core.version import __version__
 
 logger = logging.getLogger(__name__)
@@ -117,7 +118,8 @@ def _run_impl(
     try:
         doc = document_from_payload(payload, rendered_at=datetime.now(UTC), rendering_tool_version=__version__)
     except SnapshotError as exc:
-        return _fail(is_pipe=is_pipe, exc=exc, message=f"snapshot error: {exc}", exit_code=ExitCode.SNAPSHOT.value)
+        msg = f"snapshot error: {token}: {exc}"
+        return _fail(is_pipe=is_pipe, exc=exc, message=msg, exit_code=ExitCode.SNAPSHOT.value)
     except SdrPayloadError as exc:
         msg = f"error: --render-from: invalid SDR JSON in {token}: {exc}"
         return _fail(is_pipe=is_pipe, exc=exc, message=msg, exit_code=ExitCode.GENERIC.value)
@@ -132,7 +134,9 @@ def _run_impl(
     registry.bootstrap()
     if template_path is not None:
         # Same per-run config the generate pipeline sets on the singleton writer.
-        tw = registry.get_writer("excel-template")
+        from aa_auto_sdr.output.writers.excel_template import ExcelTemplateWriter
+
+        tw = registry.get_writer_as("excel-template", ExcelTemplateWriter)
         tw.template_path = template_path
         tw.organization = template_organization
 
@@ -150,7 +154,7 @@ def _run_impl(
         written: list[Path] = []
         for fmt, target in targets:
             written.extend(registry.get_writer(fmt).write(doc, target))
-    except OSError as exc:
+    except (OSError, ValueError) as exc:  # ValueError: the data does not fit the format
         return _fail(
             is_pipe=False,
             exc=exc,
@@ -179,11 +183,10 @@ def _load_token(token: str, *, profile: str | None, snapshot_dir: Path | None) -
     Every other token goes through the snapshot resolver (git refs,
     ``<RSID>@<spec>``, and its not-found messages), which only accepts
     envelopes. Raises SnapshotError subclasses."""
-    path = Path(token).expanduser()
+    path = Path(os.path.expanduser(token))
     if os.path.isfile(path):
         try:
-            with path.open(encoding="utf-8") as fh:
-                return json.load(fh)
+            return read_json(path)
         except json.JSONDecodeError as exc:
             raise SnapshotResolveError(f"file {path} is not valid JSON: {exc}") from exc
         except (OSError, UnicodeDecodeError) as exc:

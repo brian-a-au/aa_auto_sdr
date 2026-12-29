@@ -14,13 +14,15 @@ method because the underlying API has none.
 from __future__ import annotations
 
 import dataclasses
+import json
 import logging
 import math
 import time
 from collections.abc import Callable, Iterable, Iterator
 from copy import deepcopy
 from difflib import SequenceMatcher
-from typing import Any, Literal, TypeVar
+from functools import reduce
+from typing import Any, Literal, TypeVar, get_args
 
 import pandas as pd
 
@@ -44,7 +46,7 @@ from aa_auto_sdr.core.exceptions import (
 )
 
 NameMatchStrategy = Literal["exact", "insensitive", "fuzzy"]
-_NAME_MATCH_VALUES: tuple[str, ...] = ("exact", "insensitive", "fuzzy")
+_NAME_MATCH_VALUES: tuple[str, ...] = get_args(NameMatchStrategy)
 _FUZZY_THRESHOLD = 0.85
 
 logger = logging.getLogger(__name__)
@@ -101,57 +103,50 @@ def _retry_and_normalize(
         raise ApiError(f"{ctx}fetch failed: {type(e).__name__}: {e}") from e
 
 
-def _records(value: Any) -> list[dict[str, Any]]:
-    """Coerce a DataFrame (or a plain list) into a list of dicts."""
-    if value is None:
-        return []
-    if isinstance(value, pd.DataFrame):
-        return value.to_dict(orient="records")
-    if isinstance(value, list):
-        return value
-    if isinstance(value, dict):
-        return [value]
-    return []
-
-
-def _response_rows(value: Any, *, rsid: str, component_type: str) -> list[Any]:
-    """Coerce a component-list response to rows, rejecting non-list shapes.
+def _response_rows(
+    value: Any, *, component_type: str, rsid: str | None = None, single_row_keys: tuple[str, ...] = ()
+) -> list[Any]:
+    """Coerce a listing response to rows, rejecting non-list shapes.
 
     Keeps DataFrame compatibility at the existing boundary, but never
     interprets an error mapping or an unexpected response shape as empty
-    success.
+    success. A mapping that holds one of `single_row_keys` is one row.
     """
+    if isinstance(value, dict) and any(key in value for key in single_row_keys):
+        return [value]
+    where = f" for {rsid}" if rsid is not None else ""
     # Connector discards HTTP status. Before raw mode these known error stubs
     # raised pandas ValueError and were retried. Preserve that ambiguity/budget,
     # without treating arbitrary malformed lists or mappings as transient.
     if isinstance(value, dict) and "id" not in value:
-        error = value.get("error")
-        if (isinstance(error, str) and error.strip()) or value.get("error_code") == "429050":
-            raise TransientApiError(f"{component_type} fetch failed for {rsid}: transient SDK error stub")
+        error = _get(value, "error")
+        if (isinstance(error, str) and error.strip()) or _get(value, "error_code") == "429050":
+            raise TransientApiError(f"{component_type} fetch failed{where}: transient SDK error stub")
     if isinstance(value, pd.DataFrame):
         value = value.to_dict(orient="records")
     if not isinstance(value, list):
-        raise ApiError(f"{component_type} fetch failed for {rsid}: expected a list of component records")
+        raise ApiError(f"{component_type} fetch failed{where}: expected a list of component records")
     return value
 
 
-def _reject_error_mapping(value: Any, *, rsid: str, id_keys: tuple[str, ...], component_type: str) -> Any:
-    """Raise on a connector error body; return `value` unchanged otherwise.
+def _order_key(row: Any) -> str:
+    """A text that depends only on what a row holds, for a choice that must not depend on row order."""
+    return json.dumps(row, sort_keys=True, default=str)
 
-    The connector discards HTTP status and hands back the parsed error body (or
-    `{"error": "Request Error"}`), which `_records` would otherwise read as one
-    junk row or none. Only a dict carrying none of `id_keys` is inspected, so a
-    single-record response still passes. Transient stubs are retried, matching
-    `_response_rows`; explicit error codes fail the call.
-    """
-    if not isinstance(value, dict) or any(key in value for key in id_keys):
-        return value
-    error = value.get("error")
-    if (isinstance(error, str) and error.strip()) or value.get("error_code") == "429050":
-        raise TransientApiError(f"{component_type} fetch failed for {rsid}: transient SDK error stub")
-    if any(key in value for key in ("errorCode", "error_code", "errorDescription")):
-        raise ApiError(f"{component_type} fetch failed for {rsid}: API returned an error response")
-    return value
+
+def _unique_rows(rows: list[Any], id_key: str) -> list[Any]:
+    """`rows` with one row per id. Rows without a usable id are kept, and the caller handles them.
+
+    Adobe can list an id twice, e.g., when the listing changes between two
+    pages. When the repeats differ, the one kept does not depend on their
+    order, so an unchanged report suite does not show up in a diff."""
+    kept: dict[str, Any] = {}
+    for index, row in enumerate(rows):
+        ident = _str_or_none(row, id_key) if isinstance(row, dict) else None
+        key = f"id {ident}" if ident is not None else f"row {index}"
+        if key not in kept or _order_key(row) < _order_key(kept[key]):
+            kept[key] = row
+    return rows if len(kept) == len(rows) else list(kept.values())
 
 
 def _component_records(
@@ -180,7 +175,7 @@ def _component_records(
             val = _get(row, key)
             if val and not isinstance(val, dict):
                 raise ApiError(f"{component_type} fetch failed for {rsid}: row {index} field {key!r} must be an object")
-    return rows
+    return _unique_rows(rows, "id")
 
 
 def _object_rows(rows: Iterable[Any], *, component_type: str, rsid: str | None = None) -> Iterator[dict[str, Any]]:
@@ -196,36 +191,71 @@ def _object_rows(rows: Iterable[Any], *, component_type: str, rsid: str | None =
         yield row
 
 
+def _rows_with_id(rows: Iterable[Any], id_key: str, *, component_type: str) -> list[tuple[str, dict[str, Any]]]:
+    """Each listing row with the text of its id. For a listing that a person asked for.
+
+    A row with no usable id cannot be shown, so it is left out with a warning.
+    When that is every row, the answer was not a listing, and this raises."""
+    listed = list(_object_rows(rows, component_type=component_type))
+    usable = [(ident, row) for row in listed if (ident := _str_or_none(row, id_key)) is not None]
+    dropped = len(listed) - len(usable)
+    if dropped and not usable:
+        raise ApiError(f"{component_type} fetch failed: no row of the listing has a value under {id_key!r}")
+    if dropped:
+        logger.warning(
+            "listing_rows_skipped component_type=%s count=%s; the rows have no usable id",
+            component_type,
+            dropped,
+            extra={"component_type": component_type, "count": dropped},
+        )
+    return usable
+
+
+def _is_no_number(val: Any) -> bool:
+    """True for the floats NaN and infinity. JSON has no form for them."""
+    return isinstance(val, float) and not math.isfinite(val)
+
+
 def _get(d: dict[str, Any], key: str, default: Any = None) -> Any:
     """dict.get that treats pandas float-NaN like an absent key.
 
     The DataFrame-bound fetchers (VRS / report-suite listing) receive NaN for cells absent from
     ragged rows; str(NaN) is the literal "nan" and bool(NaN) is True, so NaN
-    must resolve to `default` before any coercion. NaN is the only float that
-    is != itself."""
+    must resolve to `default` before any coercion."""
     val = d.get(key, default)
-    if isinstance(val, float) and math.isnan(val):
-        return default
-    return val
+    return default if _is_no_number(val) else val
+
+
+def _text(val: Any) -> str:
+    """The text of a value in a field that should hold text.
+
+    A value of another type is written as JSON, not as Python writes it:
+    `true`, not `True`, and `["a"]`, not `['a']`. A whole number that pandas
+    turned into a float is written without the point."""
+    if isinstance(val, str):
+        return val
+    if isinstance(val, float) and val.is_integer():
+        return str(int(val))
+    return json.dumps(val, ensure_ascii=False, sort_keys=True, default=str)
 
 
 def _str_or(d: dict[str, Any], key: str, default: str) -> str:
-    """`str(value)`, or `default` when the value is absent, JSON null, or NaN.
+    """The text of the value, or `default` when the value is absent, JSON null, or NaN.
 
     `str(_get(d, key, default))` turns a JSON null into the text "None",
     because `_get` returns a present None as is. A ragged DataFrame turns
     the same null into NaN, so the two shapes of one response used to give
     different text. Here both read as absent."""
     val = _get(d, key)
-    return default if val is None else str(val)
+    return default if val is None else _text(val)
 
 
 def _str_or_none(d: dict[str, Any], key: str) -> str | None:
     val = _get(d, key)
     if val is None:
         return None
-    text = str(val)
-    return text if text and text.strip() else None
+    text = _text(val)
+    return text if text.strip() else None
 
 
 def _bool(d: dict[str, Any], key: str, default: bool = False) -> bool:
@@ -234,7 +264,7 @@ def _bool(d: dict[str, Any], key: str, default: bool = False) -> bool:
 
 
 def _int(d: dict[str, Any], key: str, default: int = 0) -> int:
-    val = d.get(key)
+    val = _get(d, key)
     if val is None:
         return default
     try:
@@ -261,7 +291,7 @@ def _list(d: dict[str, Any], key: str) -> list[Any]:
 
 
 def _owner_id(raw: dict[str, Any]) -> int | None:
-    owner = raw.get("owner")
+    owner = _get(raw, "owner")
     if isinstance(owner, dict):
         return _int(owner, "id") or None
     return None
@@ -273,7 +303,7 @@ def _extra(d: dict[str, Any], known: set[str]) -> dict[str, Any]:
     A NaN that reaches a snapshot becomes a bare `NaN` token under json.dump
     (invalid strict JSON); dropping the key matches the raw path, where an
     absent cell is an absent key."""
-    return {k: v for k, v in d.items() if k not in known and not (isinstance(v, float) and math.isnan(v))}
+    return {k: v for k, v in d.items() if k not in known and not _is_no_number(v)}
 
 
 def _report_suite_from_row(raw: dict[str, Any], rsid: str) -> models.ReportSuite:
@@ -294,7 +324,8 @@ def _preloaded_row(
 ) -> dict[str, Any] | None:
     """First dict row for `rsid` in a preloaded listing, or None. Read-only:
     batch workers share one listing across threads."""
-    rows = preloaded_suites.rows if isinstance(preloaded_suites, ReportSuiteIndex) else preloaded_suites
+    # The rows are raw SDK data, so an element may not be an object.
+    rows: list[Any] = preloaded_suites.rows if isinstance(preloaded_suites, ReportSuiteIndex) else preloaded_suites
     for raw in rows:
         if isinstance(raw, dict) and raw.get("rsid") == rsid:
             return raw
@@ -326,13 +357,16 @@ def fetch_report_suite(
                 extra={"rsid": rsid, "count": 1, "duration_ms": duration_ms},
             )
             return _report_suite_from_row(row, rsid)
-    suites = _records(
-        _retry_and_normalize(
-            lambda: client.handle.getReportSuites(rsid_list=rsid, extended_info=True, limit=1000),
-            policy=client.retry_policy,
+    suites = _retry_and_normalize(
+        lambda: _response_rows(
+            client.handle.getReportSuites(rsid_list=rsid, extended_info=True, limit=1000),
             rsid=rsid,
-        )
+            component_type="report_suite",
+        ),
+        policy=client.retry_policy,
+        rsid=rsid,
     )
+    suites = _unique_rows(suites, "rsid")
     duration_ms = int((time.monotonic() - started) * 1000)
     logger.debug(
         "fetch_report_suite count=%s duration_ms=%s",
@@ -365,8 +399,7 @@ def fetch_report_suite_summaries(client: AaClient) -> list[models.ReportSuiteSum
             rsid=rsid,
             name=_str_or_none(r, "name"),
         )
-        for r in _object_rows(raw, component_type="report_suite")
-        if (rsid := _str_or_none(r, "rsid")) is not None
+        for rsid, r in _rows_with_id(raw, "rsid", component_type="report_suite")
     ]
     duration_ms = int((time.monotonic() - started) * 1000)
     logger.debug(
@@ -384,12 +417,14 @@ def _list_report_suites(client: AaClient) -> list[dict[str, Any]]:
     Private so a test that patches the public `fetch_report_suites_raw` (the
     callers' best-effort preload) does not also replace the fetch inside
     `resolve_rsid` and `fetch_report_suite_summaries`."""
-    return _records(
-        _retry_and_normalize(
-            lambda: client.handle.getReportSuites(extended_info=True, limit=1000),
-            policy=client.retry_policy,
-        )
+    rows = _retry_and_normalize(
+        lambda: _response_rows(
+            client.handle.getReportSuites(extended_info=True, limit=1000),
+            component_type="report_suite",
+        ),
+        policy=client.retry_policy,
     )
+    return _unique_rows(rows, "rsid")
 
 
 def fetch_report_suites_raw(client: AaClient) -> list[dict[str, Any]]:
@@ -439,16 +474,17 @@ def resolve_rsid(
         raise ValueError(f"name_match must be one of {list(_NAME_MATCH_VALUES)}, got {name_match!r}")
 
     logger.debug("resolve_rsid identifier-input strategy=%s", name_match)
-    if preloaded_suites is not None:
+    index: ReportSuiteIndex | None = None
+    suites: list[dict[str, Any]]
+    if isinstance(preloaded_suites, ReportSuiteIndex):
+        index = preloaded_suites
+        suites = index.rows
+    elif preloaded_suites is not None:
         suites = preloaded_suites
     else:
         suites = _list_report_suites(client)
         if listing_out is not None:
             listing_out.extend(suites)
-
-    index = suites if isinstance(suites, ReportSuiteIndex) else None
-    if index is not None:
-        suites = index.rows
 
     def rows() -> Iterator[dict[str, Any]]:
         return _object_rows(suites, component_type="report_suite")
@@ -476,7 +512,7 @@ def resolve_rsid(
         # name is not a match.
         matched_rsid = _str_or_none(raw, "rsid")
         if matched_rsid is not None:
-            name_matches.append((matched_rsid, str(name)))
+            name_matches.append((matched_rsid, _text(name)))
 
     if index is not None and not index.scan_names:
         matches = (
@@ -493,18 +529,18 @@ def resolve_rsid(
     else:  # insensitive or fuzzy
         target = identifier.casefold()
         for raw in rows():
-            n = _get(raw, "name")
-            if n is not None and str(n).casefold() == target:
+            n = _str_or_none(raw, "name")
+            if n is not None and n.casefold() == target:
                 add_match(raw, n)
 
     # 2b) Fuzzy fallback when nothing matched insensitively
     if name_match == "fuzzy" and not name_matches:
         target = identifier.casefold()
         for raw in rows():
-            n = _get(raw, "name")
+            n = _str_or_none(raw, "name")
             if n is None:
                 continue
-            ratio = SequenceMatcher(None, target, str(n).casefold()).ratio()
+            ratio = SequenceMatcher(None, target, n.casefold()).ratio()
             if ratio >= _FUZZY_THRESHOLD:
                 add_match(raw, n)
 
@@ -550,7 +586,7 @@ def fetch_dimensions(client: AaClient, rsid: str) -> list[models.Dimension]:
             name=_str_or(r, "name", str(r["id"])),
             type=_str_or(r, "type", "unknown"),
             category=_str_or_none(r, "category"),
-            parent=str(_get(r, "parent") or ""),
+            parent=_str_or(r, "parent", ""),
             pathable=_bool(r, "pathable"),
             description=_str_or_none(r, "description"),
             tags=_list(r, "tags"),
@@ -796,9 +832,9 @@ def _finalize_vrs_fetch(
     }
     out = [
         models.VirtualReportSuite(
-            id=str(r["id"]),
-            name=_str_or(r, "name", str(r["id"])),
-            parent_rsid=str(r.get("parentRsid", "")),
+            id=_text(r["id"]),
+            name=_str_or(r, "name", _text(r["id"])),
+            parent_rsid=_str_or(r, "parentRsid", ""),
             timezone=_str_or_none(r, "timezone") or _str_or_none(r, "timezoneZoneinfo"),
             description=_str_or_none(r, "description"),
             segment_list=_list(r, "segmentList"),
@@ -897,10 +933,10 @@ def fetch_virtual_report_suites(
         )
 
     def enumerate_vrs() -> list[dict[str, Any]]:
-        # `_response_rows`, not `_records`: a mapping-shaped error stub used to
-        # be wrapped into a single row that the parent filter then dropped,
-        # reporting a failed endpoint as a healthy org with zero VRS.
-        return _response_rows(
+        # `_response_rows` refuses a mapping. An error stub read as one row would
+        # be dropped by the parent filter, and a failed endpoint would look
+        # like a healthy org with zero VRS.
+        rows = _response_rows(
             with_retries(
                 lambda: classify_transient_sdk_call(
                     lambda: classify_permanent_vrs_shape_error(
@@ -914,6 +950,7 @@ def fetch_virtual_report_suites(
             rsid=parent_rsid,
             component_type="virtual_report_suite",
         )
+        return _unique_rows(rows, "id")
 
     if source is not None:
         source.validate(client)
@@ -1000,9 +1037,9 @@ def fetch_virtual_report_suite_summaries(
     crashed the generate path."""
     started = time.monotonic()
     try:
-        raw = list(
-            _object_rows(
-                _records(
+        raw = _rows_with_id(
+            _unique_rows(
+                _response_rows(
                     with_retries(
                         lambda: classify_transient_sdk_call(
                             lambda: client.handle.getVirtualReportSuites(extended_info=True, limit=1000),
@@ -1016,10 +1053,13 @@ def fetch_virtual_report_suite_summaries(
                             e,
                             component_type="virtual_report_suite",
                         ),
-                    )
+                    ),
+                    component_type="virtual_report_suite",
                 ),
-                component_type="virtual_report_suite",
-            )
+                "id",
+            ),
+            "id",
+            component_type="virtual_report_suite",
         )
     except ApiError:
         raise  # already typed; let it bubble
@@ -1046,8 +1086,7 @@ def fetch_virtual_report_suite_summaries(
             name=_str_or_none(r, "name"),
             parent_rsid=_str_or_none(r, "parentRsid") or "",
         )
-        for r in raw
-        if (vrs_id := _str_or_none(r, "id"))
+        for vrs_id, r in raw
     ]
     duration_ms = int((time.monotonic() - started) * 1000)
     logger.debug(
@@ -1063,19 +1102,26 @@ _CLASSIFICATION_ID_KEYS = ("id", "dataSetId", "datasetId", "data_set_id")
 _CLASSIFICATION_NAME_KEYS = ("name", "displayName", "display_name")
 
 
+def _classification_rows(value: Any, rsid: str) -> list[Any]:
+    """The rows of a classification listing, one per dataset and metric.
+
+    Adobe documents one object: `{"metrics": [{"id": ["evar5"], "datasets": ["<dataset id>"]}]}`.
+    A plain list of rows, and one row alone, are read too."""
+    if isinstance(value, dict) and isinstance(metrics := _get(value, "metrics"), list):
+        listed = [_get(m, "datasets") for m in _object_rows(metrics, component_type="classification", rsid=rsid)]
+        return [{"id": dataset} for ids in listed for dataset in (ids if isinstance(ids, list) else [ids])]
+    return _response_rows(value, rsid=rsid, component_type="classification", single_row_keys=_CLASSIFICATION_ID_KEYS)
+
+
 def _first_present(d: dict[str, Any], keys: tuple[str, ...]) -> str | None:
     """Return the first non-empty stringable value among `keys` in `d`.
 
     Filters None, empty string, AND pandas NaN (float-NaN appears after a
     DataFrame.to_dict() when a row is missing a column other rows have)."""
     for k in keys:
-        v = d.get(k)
-        if v is None or v == "":
-            continue
-        # pandas yields float-NaN for missing cells
-        if isinstance(v, float) and math.isnan(v):
-            continue
-        return str(v)
+        text = _str_or_none(d, k)
+        if text is not None:
+            return text
     return None
 
 
@@ -1095,7 +1141,8 @@ def _merge_classification(
     The name needs the same treatment: a pair row carrying none of the name
     keys falls back to the dataset id, so keeping the first row's name would
     read as `ds1` in one order and `Campaign` in the other. The row that
-    carries a real name wins, and when both do the earlier one is kept.
+    carries a real name wins, and when both do the earlier one is kept. The
+    caller sorts the rows first, so "earlier" does not mean Adobe's order.
     """
     shared = {k: v for k, v in first.extra.items() if k in later.extra and later.extra[k] == v}
     name = later.name if first.name == first.id and later.name != later.id else first.name
@@ -1113,9 +1160,10 @@ def fetch_classification_datasets(
     This is the only enumeration path Adobe Analytics API 2.0 exposes for
     classifications — there is no per-dimension list endpoint.
 
-    The endpoint's response shape varies by org/RS. We tolerate `id` /
+    `_classification_rows` reads the response shapes. We tolerate `id` /
     `dataSetId` / `datasetId` for the identifier, and `name` / `displayName`
-    for the human-readable name. Records missing both id-like keys are skipped.
+    for the human-readable name. Records with no id-like key are skipped, and
+    the outcome is then degraded.
     Any failure of the underlying call returns an empty list rather than
     breaking the whole SDR — classifications are best-effort in v0.1.x.
 
@@ -1136,34 +1184,22 @@ def fetch_classification_datasets(
     try:
         # A row that is not an object raises here, inside the envelope, so it
         # takes the same degrade path and log record as a failed call.
-        raws = list(
-            _object_rows(
-                _records(
-                    with_retries(
-                        lambda: classify_transient_sdk_call(
-                            lambda: _reject_error_mapping(
-                                client.handle.getClassificationDatasets(rsid=rsid),
-                                rsid=rsid,
-                                id_keys=_CLASSIFICATION_ID_KEYS,
-                                component_type="classification",
-                            ),
-                            component_type="classification",
-                        ),
-                        policy=client.retry_policy,
-                        on_attempt=lambda a, m, d, e: log_retry_attempt(
-                            a,
-                            m,
-                            d,
-                            e,
-                            rsid=rsid,
-                            component_type="classification",
-                        ),
-                    )
-                ),
+        rows = with_retries(
+            lambda: classify_transient_sdk_call(
+                lambda: _classification_rows(client.handle.getClassificationDatasets(rsid=rsid), rsid),
                 component_type="classification",
+            ),
+            policy=client.retry_policy,
+            on_attempt=lambda a, m, d, e: log_retry_attempt(
+                a,
+                m,
+                d,
+                e,
                 rsid=rsid,
-            )
+                component_type="classification",
+            ),
         )
+        raws = list(_object_rows(rows, component_type="classification", rsid=rsid))
     except Exception as e:  # wrapper raises various exception types
         logger.warning(
             "classifications fetch failed rsid=%s error_class=%s",
@@ -1185,23 +1221,27 @@ def fetch_classification_datasets(
     # `--list-classification-datasets` all call this fetcher, so deduping
     # further downstream would make them report a different count than the
     # SDR built in the same run.
-    by_id: dict[str, models.ClassificationDataset] = {}
-    pairs = 0
+    by_id: dict[str, list[dict[str, Any]]] = {}
     for r in raws:
         ds_id = _first_present(r, _CLASSIFICATION_ID_KEYS)
-        if ds_id is None:
-            continue
-        pairs += 1
-        ds_name = _first_present(r, _CLASSIFICATION_NAME_KEYS) or ds_id
-        dataset = models.ClassificationDataset(
-            id=ds_id,
-            name=ds_name,
-            rsid=_str_or(r, "rsid", rsid),
-            extra=_extra(r, known),
+        if ds_id is not None:
+            by_id.setdefault(ds_id, []).append(r)
+    pairs = sum(len(rows) for rows in by_id.values())
+    out = [
+        reduce(
+            _merge_classification,
+            [
+                models.ClassificationDataset(
+                    id=ds_id,
+                    name=_first_present(r, _CLASSIFICATION_NAME_KEYS) or ds_id,
+                    rsid=_str_or(r, "rsid", rsid),
+                    extra=_extra(r, known),
+                )
+                for r in sorted(rows, key=_order_key)
+            ],
         )
-        seen = by_id.get(ds_id)
-        by_id[ds_id] = dataset if seen is None else _merge_classification(seen, dataset)
-    out = list(by_id.values())
+        for ds_id, rows in by_id.items()
+    ]
     if pairs != len(out):
         logger.debug(
             "classification_pairs_collapsed rsid=%s component_type=classification count=%s",
@@ -1222,4 +1262,14 @@ def fetch_classification_datasets(
             "duration_ms": duration_ms,
         },
     )
+    if pairs != len(raws):
+        # As for the virtual report suites: a row that cannot be read must not
+        # look like a dataset that was removed.
+        logger.warning(
+            "classification_rows_skipped rsid=%s component_type=classification count=%s; the rows have no usable id",
+            rsid,
+            len(raws) - pairs,
+            extra={"rsid": rsid, "component_type": "classification", "count": len(raws) - pairs},
+        )
+        return models.FetchOutcome(data=out, status="degraded", expansion_level=None)
     return models.FetchOutcome.healthy(out)

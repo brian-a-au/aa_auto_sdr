@@ -13,9 +13,10 @@ import json
 import os
 import threading
 from pathlib import Path
+from typing import TypedDict
 
 from aa_auto_sdr.core.exceptions import OutputError
-from aa_auto_sdr.core.json_io import write_json
+from aa_auto_sdr.core.json_io import parse_json, write_json
 
 REGISTRY_FILENAME = ".notion_pages.json"
 
@@ -25,11 +26,18 @@ REGISTRY_FILENAME = ".notion_pages.json"
 _REGISTRY_LOCK = threading.Lock()
 
 
+class RegistryEntry(TypedDict):
+    """The Notion pages of one RSID."""
+
+    current: str  # "" when the RSID has no page
+    superseded: list[str]
+
+
 def get_registry_path(output_dir: str | Path) -> Path:
     return Path(output_dir) / REGISTRY_FILENAME
 
 
-def _normalize_entry(value: object) -> dict:
+def _normalize_entry(value: object) -> RegistryEntry:
     """Coerce either shape into ``{"current": str, "superseded": [str]}``."""
     if isinstance(value, str):
         return {"current": value, "superseded": []}
@@ -50,7 +58,7 @@ def _unreadable(path: Path, reason: object) -> OutputError:
     )
 
 
-def load_registry(path: Path) -> dict[str, dict]:
+def load_registry(path: Path) -> dict[str, RegistryEntry]:
     """The registry, or an empty one when there is no file or the file is empty.
 
     A file that cannot be read raises OutputError. It still holds page IDs,
@@ -59,8 +67,10 @@ def load_registry(path: Path) -> dict[str, dict]:
     if not os.path.exists(path):
         return {}
     try:
-        text = path.read_text(encoding="utf-8")
-        data = json.loads(text) if text.strip() else {}
+        text = path.read_text(encoding="utf-8-sig")
+        data = parse_json(text) if text.strip() else {}
+        # An escape such as \ud800 is half a character. It could not be written back after the push.
+        json.dumps(data, ensure_ascii=False).encode("utf-8")
     except (OSError, ValueError) as exc:  # ValueError: bad JSON or bad UTF-8
         raise _unreadable(path, exc) from exc
     if not isinstance(data, dict):
@@ -68,7 +78,7 @@ def load_registry(path: Path) -> dict[str, dict]:
     return {rsid: _normalize_entry(val) for rsid, val in data.items()}
 
 
-def save_registry(path: Path, registry: dict[str, dict]) -> None:
+def save_registry(path: Path, registry: dict[str, RegistryEntry]) -> None:
     # Sort superseded lists for stable, git-friendly diffs. write_json sorts keys.
     normalized = {
         rsid: {"current": entry.get("current", ""), "superseded": sorted(entry.get("superseded", []))}
@@ -96,7 +106,7 @@ def store_page_id(registry_path: Path, rsid: str, page_id: str) -> None:
         save_registry(registry_path, registry)
 
 
-def collect_superseded(registry: dict[str, dict]) -> list[tuple[str, str]]:
+def collect_superseded(registry: dict[str, RegistryEntry]) -> list[tuple[str, str]]:
     out: list[tuple[str, str]] = []
     for rsid, entry in registry.items():
         out.extend((rsid, page_id) for page_id in entry.get("superseded", []))

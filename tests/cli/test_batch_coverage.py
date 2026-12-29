@@ -110,7 +110,7 @@ def _legacy_batch_summary_bytes(*, started_at, finished_at, profile, per_rsid, s
     )
     from aa_auto_sdr.core.atomic_io import atomic_write_text
 
-    atomic_write_text(path, json.dumps(summary.to_dict(), sort_keys=True, indent=2) + "\n")
+    atomic_write_text(path, json.dumps(summary.to_dict(), sort_keys=True, indent=2) + "\n", encoding="utf-8")
     return path.read_bytes()
 
 

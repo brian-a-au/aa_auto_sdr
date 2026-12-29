@@ -35,12 +35,26 @@ jobs:
         run: uv run --locked ruff check src/ tests/ scripts/ benchmarks/
       - name: Ruff format check
         run: uv run --locked ruff format --check src/ tests/ scripts/ benchmarks/
+      - name: Type check
+        # Its own group, without the dev group, so the test matrix never installs mypy.
+        run: uv run --locked --no-dev --group typecheck mypy
   actionlint:
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
       - uses: rhysd/actionlint@914e7df21a07ef503a81201c76d2b11c789d3fca # v1.7.12
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+        with:
+          version: "0.13.6"
+          # Two small tools; saving here could claim the key the `tests` job fills.
+          enable-cache: false
+          python-version: "3.14"
+      # Security rules for workflows, e.g., event text in a script. Exemptions are in .github/zizmor.yml.
+      - name: Audit the workflows with zizmor
+        run: uvx zizmor@1.33.1 --offline --min-confidence medium --min-severity low .github/workflows
+      - name: Check that each pinned action is a commit of the named version
+        run: uv run --no-project python scripts/check_action_pins.py
   lockfile:
     runs-on: ubuntu-latest
     timeout-minutes: 10

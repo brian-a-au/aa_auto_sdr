@@ -16,13 +16,18 @@ from __future__ import annotations
 
 import logging
 import threading
+from collections.abc import Callable
 from dataclasses import dataclass, field
 from datetime import datetime
 from pathlib import Path
-from typing import Any, Literal, Protocol
+from typing import TYPE_CHECKING, Any, Literal, Protocol
 
 from aa_auto_sdr.snapshot.git import GitOpResult, generate_commit_message, git_commit_snapshot
 from aa_auto_sdr.snapshot.models import DiffReport
+
+if TYPE_CHECKING:
+    from aa_auto_sdr.sdr.document import SdrDocument
+    from aa_auto_sdr.snapshot.baseline import BaselineChoice
 
 logger = logging.getLogger(__name__)
 
@@ -46,13 +51,13 @@ class StopToken:
 
 
 class Fetcher(Protocol):
-    def fetch_snapshot(self, rsid: str) -> Any: ...
+    def fetch_snapshot(self, rsid: str) -> SdrDocument: ...
 
 
 class SnapshotStore(Protocol):
     def latest(self, rsid: str) -> dict[str, Any] | None: ...
 
-    def save(self, rsid: str, doc: Any) -> tuple[Path, dict[str, Any]]:
+    def save(self, rsid: str, doc: SdrDocument) -> tuple[Path, dict[str, Any]]:
         """Persist the document and return (path, envelope_dict).
 
         The envelope is the canonical shape compare() consumes; returning it
@@ -134,6 +139,8 @@ class CycleResult:
     # captured_at of filtered history skipped while choosing a baseline; on a
     # baseline cycle it explains why earlier history was not used.
     baseline_skipped: tuple[str, ...] = ()
+    # True when the fetch of a family was degraded or partial in this capture.
+    impaired: bool = False
 
     @classmethod
     def baseline(
@@ -163,6 +170,7 @@ class CycleResult:
         diff: DiffReport,
         started_at: datetime,
         ended_at: datetime,
+        impaired: bool = False,
     ) -> CycleResult:
         return cls(
             kind="diffed",
@@ -171,6 +179,7 @@ class CycleResult:
             ended_at=ended_at,
             snapshot_path=snapshot_path,
             diff=diff,
+            impaired=impaired,
         )
 
     @classmethod
@@ -196,7 +205,9 @@ class CycleResult:
 from aa_auto_sdr.snapshot.comparator import compare  # noqa: E402 — import-after-types
 
 
-def run_one_cycle(*, rsid: str, ctx: WatchContext, held_since: str | None = None) -> CycleResult:
+def run_one_cycle(
+    *, rsid: str, ctx: WatchContext, held_since: str | None = None, owed_since: str | None = None
+) -> CycleResult:
     """Run a single watch cycle for one RSID.
 
     Steps:
@@ -211,7 +222,10 @@ def run_one_cycle(*, rsid: str, ctx: WatchContext, held_since: str | None = None
          v1.13 trending.
 
     `held_since` is the `captured_at` of the baseline to keep, given by the loop
-    while changes since then are still below the threshold.
+    while changes since then are still below the threshold. `owed_since` is the
+    baseline of an event that a degraded capture caused. The first healthy
+    capture after it is compared with that baseline, so a change in the degraded
+    family that was still below the threshold is reported.
 
     Any non-control-flow exception from ANY step — reading the prior snapshot,
     fetching, saving, diffing — returns a `fetch_error` result so a long-running
@@ -219,12 +233,14 @@ def run_one_cycle(*, rsid: str, ctx: WatchContext, held_since: str | None = None
     disk), not just API failures. KeyboardInterrupt and SystemExit propagate so
     signal handlers can drive a clean shutdown.
     """
+    from aa_auto_sdr.snapshot.baseline import impaired_families
+
     started_at = ctx.clock.utcnow()
 
     try:
         # Stores that can choose a covering baseline report the filtered
         # snapshots they skipped; plain stores fall back to latest().
-        choose = getattr(ctx.snapshot_store, "baseline", None)
+        choose: Callable[..., BaselineChoice] | None = getattr(ctx.snapshot_store, "baseline", None)
         if choose is not None:
             choice = choose(rsid, until=held_since) if held_since is not None else choose(rsid)
             if choice.envelope is None and held_since is not None:
@@ -236,13 +252,16 @@ def run_one_cycle(*, rsid: str, ctx: WatchContext, held_since: str | None = None
             prev, skipped = ctx.snapshot_store.latest(rsid), []
         current_doc = ctx.fetcher.fetch_snapshot(rsid)
         if choose is not None and prev is not None:
-            from aa_auto_sdr.snapshot.baseline import impaired_families
-
             # The newest snapshot may have a degraded family that this capture
             # fetched without a problem. Choose again, before the save adds
             # this capture to the history, so changes there are not hidden.
-            impaired = frozenset(getattr(current_doc, "degraded_components", None) or ())
-            if impaired_families(prev) - impaired:
+            impaired = frozenset(
+                family for family, meta in current_doc.fetch_status.items() if meta.status != "healthy"
+            )
+            owed = choose(rsid, impaired=impaired, until=owed_since) if owed_since and not impaired else None
+            if owed is not None and owed.envelope is not None:
+                prev, skipped = owed.envelope, list(owed.skipped)
+            elif impaired_families(prev) - impaired:
                 until = {} if held_since is None else {"until": held_since}
                 choice = choose(rsid, impaired=impaired, **until)
                 prev, skipped = choice.envelope, list(choice.skipped)
@@ -271,6 +290,7 @@ def run_one_cycle(*, rsid: str, ctx: WatchContext, held_since: str | None = None
             diff=diff,
             started_at=started_at,
             ended_at=ctx.clock.utcnow(),
+            impaired=bool(impaired_families(current_envelope)),
         )
     except (KeyboardInterrupt, SystemExit):
         raise
@@ -536,6 +556,9 @@ def run_watch_loop(
     # Per suite, the `captured_at` of the last baseline whose changes were too
     # few to report. It stays the baseline until they add up to the threshold.
     held_since: dict[str, str] = {}
+    # Per suite, the baseline of the first event since the last healthy capture.
+    # A degraded family was not compared in that event.
+    owed_since: dict[str, str] = {}
     while not stop.is_set():
         cycle_started = ctx.clock.utcnow()
         # Optional hook: the real fetcher shares one VRS listing per cycle.
@@ -545,13 +568,17 @@ def run_watch_loop(
         for rsid in rsids:
             if stop.is_set():
                 break
-            result = run_one_cycle(rsid=rsid, ctx=ctx, held_since=held_since.get(rsid))
+            result = run_one_cycle(rsid=rsid, ctx=ctx, held_since=held_since.get(rsid), owed_since=owed_since.get(rsid))
+            if result.diff is not None and not result.impaired:
+                owed_since.pop(rsid, None)
             if not _should_emit(result, threshold=threshold):
                 if result.diff is not None and _total_changes(result.diff) > 0:
                     held_since[rsid] = result.diff.a_captured_at
             else:
                 if result.kind != "fetch_error":
                     held_since.pop(rsid, None)
+                if result.diff is not None and result.impaired:
+                    owed_since.setdefault(rsid, result.diff.a_captured_at)
                 result = _maybe_commit(ctx, result, cycle_n=cycle_n)
                 _emit_cycle(ctx, result, cycle_n=cycle_n)
             if ctx.notion_publisher is not None and result.kind != "fetch_error":
@@ -566,11 +593,12 @@ def run_watch_loop(
                         rsid=rsid,
                     )
                     del pending_notion[rsid]
-                except Exception:
+                except Exception as exc:
                     logger.warning(
-                        "notion_watch_publish_failed rsid=%s",
+                        "notion_watch_publish_failed rsid=%s reason=%s detail=%s",
                         rsid,
-                        exc_info=True,
+                        type(exc).__name__,
+                        exc,
                     )
         cycle_n += 1
         if max_cycles is not None and cycle_n >= max_cycles:

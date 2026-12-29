@@ -484,7 +484,11 @@ class TestBatchDryRun:
 
         mock_client_cls.from_credentials.return_value = MagicMock(handle=mock_handle, company_id="testco")
         failure = ReportSuiteNotFoundError("missing") if failure_type == "not_found" else ApiError("unavailable")
-        resolve = MagicMock(side_effect=[(["demo.prod"], False), failure] if resolved_first else [failure])
+        resolve = MagicMock(
+            side_effect=lambda _client, given, **_kw: (
+                (_ for _ in ()).throw(failure) if given == "missing" else ([given], False)
+            )
+        )
         monkeypatch.setattr(batch_cmd.fetch, "resolve_rsid", resolve)
         summary_path = tmp_path / "summary.json"
         identifiers = (["demo.prod"] if resolved_first else []) + ["missing", "demo.staging"]
@@ -498,7 +502,9 @@ class TestBatchDryRun:
             run_summary_json=str(summary_path),
         )
         assert rc == (14 if resolved_first else expected_code)
-        assert resolve.call_count == (2 if resolved_first else 1)
+        # After the failure, a name is only looked up in the listing that is already there.
+        after = resolve.call_args_list[2 if resolved_first else 1 :]
+        assert all(call.kwargs["preloaded_suites"] is not None for call in after)
         summary = json.loads(summary_path.read_text())
         assert summary["rsids"][-1]["error"] == "CancelledError: cancelled"
         assert not (tmp_path / "demo.prod.json").exists()

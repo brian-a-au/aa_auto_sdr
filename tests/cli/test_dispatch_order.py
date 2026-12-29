@@ -432,8 +432,9 @@ def test_color_theme_is_set_for_every_command(called, monkeypatch: pytest.Monkey
     themes: list[str] = []
     monkeypatch.setattr(colors, "set_theme", themes.append)
     cli_main.run(["rs1", "--color-theme", "accessible"])
+    assert themes[-1] == "accessible"
     cli_main.run(["rs1"])
-    assert themes == ["accessible", "default"]
+    assert themes[-1] == "default"
 
 
 def test_template_reaches_the_command(called, tmp_path: Path) -> None:

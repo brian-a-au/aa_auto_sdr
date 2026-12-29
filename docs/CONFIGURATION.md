@@ -142,6 +142,8 @@ A problem has a code. `file_unreadable` means that a file the lookup reads canno
 
 A failed result has a code:
 
+<!-- check: live-test-codes -->
+
 | Code | Result | Meaning |
 |------|--------|---------|
 | `bad_client_id` | sign-in | Adobe does not know the client ID. |
@@ -202,6 +204,8 @@ uv run aa_auto_sdr --list-reportsuites --config /path/to/credential.json
 
 ### Option 2 — Environment variables
 
+<!-- check: env-vars -->
+
 | Variable | Required | Notes |
 |----------|----------|-------|
 | `ORG_ID` | yes | e.g. `D0F83C645C5E1CC60A495CB3@AdobeOrg` |
@@ -243,6 +247,8 @@ cp config.json.example config.json
 ```
 
 `config.json` is in `.gitignore` — do not commit it.
+
+<!-- check: json-config -->
 
 ```json
 {
@@ -317,6 +323,8 @@ Required if using `--format notion` or `--push-to-notion`. Install the extra fir
 ```bash
 uv pip install 'aa-auto-sdr[notion]'
 ```
+
+<!-- check: env-vars -->
 
 | Env var | Description |
 |---|---|

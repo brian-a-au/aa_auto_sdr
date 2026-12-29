@@ -42,7 +42,7 @@ Every record that touches one of these concepts MUST pass it via `extra={...}` e
 | `sheet` | str — workbook sheet name | Template-fill records. On `template_overflow_sheet_written` it is the name of the appended Overflow sheet; on the other `template_*` events it is the template sheet being filled. |
 | `reason` | str — discriminator | `auth_failure` records — short stable reason code (`no_companies` / `no_access_token` / `discovery_refused`, the last for HTTP 401 or 403 from Analytics discovery). The ERROR record `company_check_failed` has the reason `company_check_failed` and `error_class` `ProductCheckFailedError`. It is written when discovery answers HTTP 429 or a 5xx after the retries, another 4xx, or an answer the tool cannot read. |
 | `command` | str — dispatch attribute name | Emitted on `command_start` / `command_complete` un-prefixed records from `cli/commands/*`. Values match dispatch attribute names (e.g., `generate`, `batch`, `diff`, `list_metrics`). Vocabulary meta-test enforces presence of *some* `command` extra on cli/commands/*.py INFO records, not a fixed enum. |
-| `creds_source` | str — `profile:<name>` / `env` / `.env` / `config.json` | Emitted on the INFO record from `core/credentials.resolve()` indicating which source matched. |
+| `creds_source` | str — `profile:<name>` / `config:<path>` / `env` / `.env` / `config.json` | Emitted on the INFO record from `core/credentials.resolve()` indicating which source matched. |
 | `snapshot_spec` | str | Emitted from `snapshot/resolver.py` on resolve attempts. The user-supplied snapshot spec string. Used at DEBUG and ERROR. |
 | `tool_version` | str | The running tool's version. May appear on records that need provenance (e.g. snapshot save). |
 | `agent_mode` | bool | `run_start` / `run_complete` / `run_failure` records — `True` when `--agent-mode` preset was active; `False` otherwise. Lets log-aggregation queries filter by agent-driven runs without joining on `argv_summary`. |
@@ -63,7 +63,6 @@ Every record that touches one of these concepts MUST pass it via `extra={...}` e
 | `flag_stale` | bool | Quality-engine emit records — whether stale-component flagging ran. |
 | `quality_total` | int | Total quality issues found in a run. |
 | `quality_by_severity` | dict | Severity → count mapping for quality issues. |
-| `severity` | str | Severity name on quality records (`CRITICAL`/`HIGH`/`MEDIUM`/`LOW`/`INFO`). |
 | `verdict` | str — `pass`/`fail`/`n/a` | Quality-gate evaluation result. |
 | `threshold` | str | Configured severity threshold on quality-gate records. |
 | `policy_path` | str | Path of a loaded `--quality-policy` file. |
@@ -97,6 +96,18 @@ Every record that touches one of these concepts MUST pass it via `extra={...}` e
 | `rows_dropped` | int | `template_sheet_clipped` — rows kept out of the template sheet by the soft cap and sent to the Overflow sheet. |
 | `soft_cap` | int | `template_sheet_clipped` — the last row the writer may fill on the sheet (`max_row + 50`). |
 | `overflow_rows` | int | `template_overflow` — rows appended past the template's last existing row. |
+| `notion_page_id` | str | `push_to_notion` — the ID of the detail page. |
+| `notion_row_id` | str | `notion_registry_upserted` — the ID of the registry row. |
+| `notion_property_name` | str | `notion_property_created` and `notion_repair_type_conflict` — the registry property. |
+| `want_type` | str | `notion_repair_type_conflict` — the type in the canonical schema. |
+| `have_type` | str | `notion_repair_type_conflict` — the type in the live database. |
+| `add` | int | `notion_repair_planned` — the number of properties to add. |
+| `conflicts` | int | `notion_repair_planned` — the number of type conflicts. |
+| `properties_added` | int | `notion_repair_complete` — the number of properties that were added. |
+| `database_id` | str | `notion_database_created` — the ID of the new database. |
+| `parent_page_id` | str | `notion_create_planned` — the parent page of the new database. |
+| `title` | str | `notion_create_planned` — the title of the new database. |
+| `detail` | str | `notion_create_existing_registry`, `notion_create_failed` and `notion_repair_failed` — the message of the problem. |
 
 For the version each field was introduced, see [Appendix A — Event and field introductions](#appendix-a--event-and-field-introductions).
 
@@ -121,29 +132,36 @@ For the version each field was introduced, see [Appendix A — Event and field i
 
 Records intended for assertion tests use a stable verb-noun message prefix so `caplog` can match by substring without coupling to wording. The vocabulary meta-test enforces extras presence on every canonical event when its substring appears at the start of a message (token-boundary aware).
 
-### Lifecycle (7)
+### Lifecycle (11)
 
-- `run_start` — top-level invocation begins
-- `run_complete` — top-level invocation ends successfully
-- `rsid_start` — per-RSID processing begins (batch context)
-- `rsid_complete` — per-RSID processing ends successfully
-- `component_fetch` — single component-type fetch from AA API
-- `output_write` — single output file written
-- `snapshot_save` — snapshot persisted to disk
+- `run_start` — INFO. Top-level invocation begins. Carries `run_mode`, `argv_summary` and `agent_mode`.
+- `run_complete` — INFO. Top-level invocation ends successfully. Carries `exit_code`, `duration_ms` and `agent_mode`.
+- `command_start` — INFO. A command of `cli/commands/` begins. Carries `command`.
+- `command_complete` — INFO. The command ends, with success or with a handled failure. Carries `command`, `exit_code` and `duration_ms`.
+- `creds_resolved` — INFO. A credential source matched. Carries `creds_source`.
+- `rsid_resolved` — INFO. The identifiers of a run are resolved to report suite IDs. Carries `rsid`.
+- `rsid_start` — INFO. Per-RSID processing begins (batch context). Carries `rsid` and `batch_id`.
+- `rsid_complete` — INFO. Per-RSID processing ends successfully. Carries `rsid`, `batch_id`, `duration_ms` and `count`, plus `worker_id` in a parallel batch.
+- `component_fetch` — INFO. One component type was fetched from the AA API. Carries `rsid`, `component_type`, `count` and `duration_ms`, plus `expansion_level` for virtual report suites.
+- `output_write` — INFO. One writer finished. Carries `format`, `output_path`, `count`, `duration_ms` and `rsid`, plus `notion_page_id` for `notion`.
+- `snapshot_save` — INFO. A snapshot was saved to disk. Carries `snapshot_id`, `rsid`, `output_path`, `count` and `duration_ms`.
 
-### Failure (4)
+### Failure (5)
 
-- `auth_failure` — credentials bootstrap failed
-- `creds_not_found` — ERROR. `core/credentials.py::resolve`. No credential source matched (profile, environment, `.env`, or `config.json`). Carries `error_class=ConfigError`.
-- `rsid_failure` — per-RSID processing failed (batch with `continue_on_error=True`)
-- `run_failure` — top-level exception bubbled past command dispatch
+- `auth_failure` — ERROR. The credentials bootstrap failed. A DEBUG record with the same name holds the detail. Carries `error_class` and `reason`.
+- `company_check_failed` — ERROR. `api/client.py::from_credentials`. The company check got no usable answer. Carries `error_class` and `reason`.
+- `creds_not_found` — ERROR. `core/credentials.py::_lookup_ambient`. No credential source matched (profile, environment, `.env`, or `config.json`). Carries `error_class=ConfigError`.
+- `rsid_failure` — ERROR. Per-RSID processing failed (batch with `continue_on_error=True`). Carries `rsid`, `batch_id`, `exit_code` and `error_class`, plus `worker_id` in a parallel batch.
+- `run_failure` — ERROR. A top-level exception bubbled past command dispatch. Carries `exit_code`, `error_class`, `duration_ms` and `agent_mode`.
 
-### Resilience (4)
+### Resilience (6)
 
 - `retry_attempt` — DEBUG. Emitted by `log_retry_attempt` in `api/resilience.py` on every retry of a wrapped SDK call, including the auth bootstrap retry in `api/client.py`. Carries `retry_attempt` (1-indexed retry count) and `error_class`, plus `rsid` and `component_type` when the wrapping call site supplies them. `max_attempts` and `delay_s` ride along the message string for human readability without being formally indexed.
-- `vrs_parent_filter` — DEBUG. `api/fetch.py::fetch_virtual_report_suites`. Fires only when the client-side `parentRsid == parent_rsid` filter drops at least one row from the SDK response. Carries `rsid`, `pulled`, `filtered`, `dropped_no_parent`, `dropped_other_parent`.
-- `vrs_rows_skipped` — DEBUG. `api/fetch.py::fetch_virtual_report_suites`. Fires only when the VRS listing holds rows that are not mappings or carry no id that can name a component, so they cannot be normalized. Dropped as the listing is read, before the parent filter and before any count, so `vrs_parent_filter` below describes the same row set whether or not a shared VrsSource is in play. Carries `rsid`, `component_type=virtual_report_suite`, and `count` (the number of rows skipped).
-- `vrs_unavailable` — WARNING. `api/fetch.py::fetch_virtual_report_suites`. Fires **additively** alongside the fetch-failed WARNING when the VRS fetch fails with a `VrsEndpointShapeError` (permanent shape error — typically an empty-tenant or endpoint envelope change). Carries `rsid`, `component_type=virtual_report_suite`, `likely_cause=empty_tenant_or_permanent_endpoint_shape_error`. Operators see two records: `expansion_level=exhausted error_class=VrsEndpointShapeError` (for log-aggregation queries) + this human-readable `vrs_unavailable`; on the count-only path the companion record carries `expansion_level=count_only`.
+- `vrs_parent_filter` — DEBUG. `api/fetch.py::_finalize_vrs_fetch`. Fires only when the client-side `parentRsid == parent_rsid` filter drops at least one row from the SDK response. Carries `rsid`, `pulled`, `filtered`, `dropped_no_parent`, `dropped_other_parent`.
+- `listing_rows_skipped` — WARNING. `api/fetch.py::_rows_with_id`. Fires when a report suite or virtual report suite listing holds rows with no usable id. The rows are left out of the listing. Carries `component_type` and `count` (the number of rows left out). When no row has an id, the listing fails instead.
+- `classification_rows_skipped` — WARNING. `api/fetch.py::fetch_classification_datasets`. Fires when the classifications listing holds rows with no usable id. The rows are left out and the family is marked as degraded. Carries `rsid`, `component_type=classification`, and `count` (the number of rows left out).
+- `vrs_rows_skipped` — WARNING. `api/fetch.py::fetch_virtual_report_suites`. Fires only when the VRS listing holds rows that are not mappings or carry no id that can name a component, so they cannot be normalized. Dropped as the listing is read, before the parent filter and before any count, so `vrs_parent_filter` below describes the same row set whether or not a shared VrsSource is in play. Carries `rsid`, `component_type=virtual_report_suite`, and `count` (the number of rows skipped).
+- `vrs_unavailable` — WARNING. `api/fetch.py::fetch_virtual_report_suites`. Fires **additively** alongside the fetch-failed WARNING when the VRS fetch fails with a `VrsEndpointShapeError` (permanent shape error — typically an empty-tenant or endpoint envelope change). Carries `rsid`, `component_type=virtual_report_suite`, `likely_cause=empty_tenant_or_permanent_endpoint_shape_error`. The fetch-failed WARNING that fires with it says `exhausted`, or `count_only` on the count-only path.
 
 ### Capture normalization (2)
 
@@ -158,14 +176,14 @@ Records intended for assertion tests use a stable verb-noun message prefix so `c
 
 ### Batch sampling (1)
 
-- `batch_sampled` — INFO. `pipeline/batch.py::run_batch`. Fires once per `--batch` invocation that actually applies sampling (`--sample N` where `N < len(batch)`). No-op sampling (`N >= len(batch)`) suppresses the record. Carries `count` (post-sample size, what actually runs), `count_total` (pre-sample size), `sample_size` (the user-requested N), `sample_seed` (int or None), and `sample_strategy` (`random` or `stratified`).
+- `batch_sampled` — INFO. `pipeline/batch.py::resolve_sample`. Fires once per `--batch` invocation that actually applies sampling (`--sample N` where `N < len(batch)`). No-op sampling (`N >= len(batch)`) suppresses the record. Carries `count` (post-sample size, what actually runs), `count_total` (pre-sample size), `sample_size` (the user-requested N), `sample_seed` (int or None), and `sample_strategy` (`random` or `stratified`).
 
 ### Quality severity engine (5)
 
 - `quality_audit_complete` — INFO. `sdr/quality.py::run_audits`. Fires once per audit run, regardless of whether `--fail-on-quality` was set. Carries `rsid`, `quality_total` (number of issues found) and `quality_by_severity` (dict mapping severity name to count).
 - `quality_gate_evaluated` — INFO. `sdr/quality.py::run_audits`. Fires only when `--fail-on-quality` was passed. Carries `rsid`, `threshold` (the configured severity name) and `verdict` (`pass`, `fail`, or `n/a`).
-- `quality_auto_enabled` — INFO. `cli/main.py::_apply_quality_options`. Fires when the tool turns an audit on for the user. Carries `audit_naming` (bool), `flag_stale` (bool), and `reason`: `quality_flags` when `--quality-report` or `--fail-on-quality` was passed without `--audit-naming` / `--flag-stale` (both audits are enabled), or `policy_naming` when the `--quality-policy` file has `naming` rules and `--audit-naming` was off (only the naming audit is enabled).
-- `quality_exception_unmatched` — WARNING. `sdr/quality.py::run_audits`. Fires once per policy exception that covered no finding of its rule in this report suite, which usually means a typo in `component_id` or `rule_id`. Silent when the exception's audit did not run. Not repeated on a validation-cache hit. Carries `rsid`, `rule_id`, `component_id`, and `component_type` (one of the last two is None).
+- `quality_auto_enabled` — INFO. `cli/main.py::_apply_quality_auto_enable`. Fires when the tool turns an audit on for the user. Carries `audit_naming` (bool), `flag_stale` (bool), and `reason`: `quality_flags` when `--quality-report` or `--fail-on-quality` was passed without `--audit-naming` / `--flag-stale` (both audits are enabled), or `policy_naming` when the `--quality-policy` file has `naming` rules and `--audit-naming` was off (only the naming audit is enabled).
+- `quality_exception_unmatched` — WARNING. `sdr/quality.py::_warn_unmatched_exceptions`. Fires once per policy exception that covered no finding of its rule in this report suite, which usually means a typo in `component_id` or `rule_id`. Silent when the exception's audit did not run. Not repeated on a validation-cache hit. Carries `rsid`, `rule_id`, `component_id`, and `component_type` (one of the last two is None).
 - `quality_policy_loaded` — INFO. `cli/main.py::_apply_quality_options`. Fires once when a `--quality-policy` file loads. Carries `policy_path`, `fail_on_quality`, and `quality_report`.
 
 ### Drift / trending windows (2)
@@ -185,6 +203,10 @@ Records intended for assertion tests use a stable verb-noun message prefix so `c
 - `watch_loop_start` — INFO. `cli/commands/watch.py::run`. Fires once at watch dispatch entry. Carries `rsids` (count), `interval` (str), `watch_threshold`.
 - `watch_cycle_complete` — INFO. `cli/commands/watch.py::_LoggingEmitter.emit`. Fires once per emitted `change` event on stdout (baseline / error events are observable via their stdout NDJSON and do not double-log). Carries `cycle`, `rsid`, `change_count`, `settings_changes`, `emitted`. A cycle with `change_count=0` and `settings_changes>0` fired on a report-suite setting change.
 - `watch_loop_stop` — INFO. `cli/commands/watch.py::run`. Fires once at loop termination (SIGINT/SIGTERM, max_cycles, or fatal). Carries `reason` (sigint|max_cycles|fatal), `cycles_completed`.
+
+### Configuration (1)
+
+- `unknown_key` — DEBUG. `core/credentials.py::_read_json_source`. A JSON credential file has a key that the tool does not use. The key is ignored. Carries `path`.
 
 ### Run summary (1)
 
@@ -211,7 +233,9 @@ Records intended for assertion tests use a stable verb-noun message prefix so `c
 
 `run_start` and `run_complete` fire **once per invocation that reaches logging setup**, from `cli/main.run` (the top frame). Sub-frames (e.g. `pipeline/batch.run_batch`) emit only their own scope-specific events (`rsid_start`, `rsid_complete`, `rsid_failure`) and never re-emit lifecycle events.
 
-Fast-path commands (`--version`, `--help`, `--exit-codes`, `--explain-exit-code`, `--completion`) skip `setup_logging`, and therefore also skip `run_start` / `run_complete`. Argument-parsing failures and invalid sampling-option combinations also exit before logging setup. This is the silent-fast-path contract; it is asserted by test.
+<!-- check: fast-path-flags -->
+
+Fast-path commands (`--version`, `--help`, `--exit-codes`, `--explain-exit-code`, `--completion`, `--notion-print-database-schema`) skip `setup_logging`, and therefore also skip `run_start` / `run_complete`. Argument-parsing failures and invalid sampling-option combinations also exit before logging setup. This is the silent-fast-path contract; it is asserted by test.
 
 ## Frequency budget at default INFO
 
@@ -296,15 +320,15 @@ When the SDR Registry database is configured (`NOTION_REGISTRY_DATABASE_ID`), th
 - `notion_registry_duplicate_rows` (WARN) — more than one row matched the `RSID` filter; the first is updated.
 - `notion_registry_multi_source` (WARNING) — the registry database has more than one data source; the tool uses the first and logs the database id and count. Emitted from `output/notion_database.py::_resolve_data_source`.
 - `notion_registry_property_missing` (DEBUG) — an optional registry property (e.g. `Company`) is absent from the live database schema; the field is silently skipped for this upsert. Emitted from `output/notion_database.py`. No extras; the property name is in the message (`name=`).
-- `notion_registry_skipped` (DEBUG) — no database id resolved for this run (`NOTION_REGISTRY_DATABASE_ID` unset and `--notion-registry-database` not passed); the registry upsert step is skipped. Emitted from `output/writers/notion.py`. No extras; the message carries `rsid` and `reason=no_database_id`.
+- `notion_registry_skipped` (DEBUG) — no database id resolved for this run (`NOTION_REGISTRY_DATABASE_ID` unset and `--notion-registry-database` not passed); the registry upsert step is skipped. Emitted from `output/writers/notion.py`. No extras; the message carries the RSID and the reason `no_database_id`.
 
 ### Notion prune events
 
 Emitted by `--notion-prune-orphans`.
 
 - `notion_prune_planned` (INFO) — dry-run preview from `cli/commands/notion_prune.py`; reports how many orphaned pages were found. Extra: `count`.
-- `notion_page_archived` (INFO) — `output/notion_prune.py`. One page was successfully archived (or was already gone). No extras; the message carries `rsid` and the page id.
-- `notion_page_archive_failed` (WARNING) — `output/notion_prune.py`. The archive call raised an exception; the tombstone is kept for retry. No extras; the message carries `rsid`, the page id, and the exception class name (`reason=`).
+- `notion_page_archived` (INFO) — `output/notion_prune.py`. One page was successfully archived (or was already gone). No extras; the message carries the RSID and the page id.
+- `notion_page_archive_failed` (WARNING) — `output/notion_prune.py`. The archive call raised an exception; the tombstone is kept for retry. No extras; the message carries the RSID, the page id, and the exception class name.
 - `notion_prune_complete` (INFO) — `output/notion_prune.py`. Prune run finished; reports archived and failed counts in the message.
 
 ### Notion repair events
@@ -316,20 +340,20 @@ Emitted by `--notion-repair-database` via `cli/commands/notion_repair.py`.
 - `notion_repair_type_conflict` (WARNING) — a property exists but its type differs from the canonical schema; it is left untouched. Extras: `notion_property_name`, `want_type`, `have_type`.
 - `notion_repair_complete` (INFO) — repair run finished; reports how many properties were added. Extra: `properties_added`.
 - `notion_repair_error` (ERROR) — the registry database schema cannot be repaired safely (a `NotionRegistryError`). The command prints the error and returns `GENERIC`.
-- `notion_repair_failed` (WARNING) — the repair call raised some other exception, such as an auth or network error. The command returns `GENERIC`.
+- `notion_repair_failed` (WARNING) — the repair call raised some other exception, such as an auth or network error. The command returns `GENERIC`. Extras: `reason`, `detail`.
 
 ### Notion create-database events
 
 Emitted by `--notion-create-database` via `cli/commands/notion_create.py`.
 
-- `notion_create_planned` (INFO) — dry-run preview for `--notion-create-database`; reports the planned title and parent page.
+- `notion_create_planned` (INFO) — dry-run preview for `--notion-create-database`; reports the planned title and parent page. Extras: `title`, `parent_page_id`.
 - `notion_database_created` (INFO) — `--notion-create-database --yes` succeeded; carries the new `database_id`.
-- `notion_create_existing_registry` (WARNING) — `--notion-create-database` ran while a registry id is already configured; an additional database will be created.
-- `notion_create_failed` (WARNING) — the `databases.create` call raised; the command returns `GENERIC`.
+- `notion_create_existing_registry` (WARNING) — `--notion-create-database` ran while a registry id is already configured; an additional database will be created. Extra: `detail`.
+- `notion_create_failed` (WARNING) — the `databases.create` call raised; the command returns `GENERIC`. Extras: `reason`, `detail`.
 
 ### Notion watch event
 
-- `notion_watch_publish_failed` (WARNING) — a Notion publish call raised during a watch cycle. The cycle continues and retains pending work for retry after a successful capture. Emitted from `pipeline/watch.py`. Extra: `rsid` in the message.
+- `notion_watch_publish_failed` (WARNING) — a Notion publish call raised during a watch cycle. The cycle continues and retains pending work for retry after a successful capture. Emitted from `pipeline/watch.py`. No extras; the RSID is in the message.
 
 ## Validation cache events
 

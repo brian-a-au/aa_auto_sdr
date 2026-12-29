@@ -18,9 +18,10 @@ import hashlib
 import json
 import logging
 import re
+from collections.abc import Iterator, Sequence
 from dataclasses import dataclass, field
 from enum import StrEnum
-from typing import TYPE_CHECKING, Any, Final, Protocol
+from typing import TYPE_CHECKING, Any, Final, Literal, Protocol
 
 if TYPE_CHECKING:
     from aa_auto_sdr.api.cache import ValidationCache
@@ -56,6 +57,9 @@ KNOWN_RULE_IDS: Final[frozenset[str]] = frozenset(QUALITY_RULE_IDS.values())
 # Default severity for `dq.naming_convention.v1` findings: a house-style miss,
 # the same weight as the bundle-level case_inconsistency finding.
 NAMING_CONVENTION_SEVERITY: Final = SeverityLevel.LOW
+
+# File formats of the standalone quality report (`--quality-report`).
+QualityReportFormat = Literal["json", "csv"]
 
 # The six component families a policy may target (naming rules and
 # component_type exceptions). Same names as SdrDocument's attributes.
@@ -258,14 +262,20 @@ _COMPONENT_TYPE_LABEL = {
 class _ComponentBundle(Protocol):
     """Structural type matching SdrDocument's component attributes."""
 
-    dimensions: list[Any]
-    metrics: list[Any]
-    segments: list[Any]
-    calculated_metrics: list[Any]
-    classifications: list[Any]
+    # Read-only, because SdrDocument is frozen.
+    @property
+    def dimensions(self) -> Sequence[Any]: ...
+    @property
+    def metrics(self) -> Sequence[Any]: ...
+    @property
+    def segments(self) -> Sequence[Any]: ...
+    @property
+    def calculated_metrics(self) -> Sequence[Any]: ...
+    @property
+    def classifications(self) -> Sequence[Any]: ...
 
 
-def _iter_components(bundle: _ComponentBundle):
+def _iter_components(bundle: _ComponentBundle) -> Iterator[tuple[Any, str]]:
     """Yield (component, type_label) pairs from a bundle."""
     for attr, label in _COMPONENT_TYPE_LABEL.items():
         for c in getattr(bundle, attr, []):
@@ -436,7 +446,7 @@ def run_audits(
             f"{fail_on_quality.value if fail_on_quality else 'NONE'}:"
             f"{rules.fingerprint() if rules is not None else 'NORULES'}:{section_keys}"
         )
-        hit = cache.get(cache_key)
+        hit: dict[str, Any] | None = cache.get(cache_key)
         if hit is not None:
             return hit
 

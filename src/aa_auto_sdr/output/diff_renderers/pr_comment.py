@@ -8,7 +8,7 @@ itself keeps the whole items that fit instead of being dropped."""
 
 from __future__ import annotations
 
-from aa_auto_sdr.output._helpers import escape_pipe, inline_code, stringify_cell
+from aa_auto_sdr.output._helpers import escape_pipe, inline_code, one_line, stringify_cell
 from aa_auto_sdr.snapshot.models import (
     DiffReport,
     ModifiedItem,
@@ -75,17 +75,15 @@ def _settings_block(report: DiffReport, *, summary: bool) -> str:
         return line + "\n"
     rows = [line, "", "| Setting | Before | After |", "|---|---|---|"]
     rows.extend(
-        f"| `{escape_pipe(d.field)}` | {_settings_cell(d.before)} | {_settings_cell(d.after)} |"
+        f"| {inline_code(escape_pipe(d.field))} | {_settings_cell(d.before)} | {_settings_cell(d.after)} |"
         for d in report.report_suite_deltas
     )
     return "\n".join(rows) + "\n"
 
 
 def _settings_cell(value: object) -> str:
-    text = stringify_cell(value)
-    if len(text) > _INLINE_VALUE_CAP:
-        text = text[:_INLINE_VALUE_CAP] + "…"
-    return escape_pipe(text)
+    text = _cap(stringify_cell(value))
+    return escape_pipe(_no_tags(text))
 
 
 def _header(report: DiffReport, *, labels: tuple[str, str] | None = None) -> str:
@@ -141,7 +139,7 @@ def _added_block(report: DiffReport) -> str:
         return ""
     lines = ["<details>", "<summary>➕ Added components</summary>", ""]  # noqa: RUF001
     for ctype, item in items:
-        lines.append(f"- `{item.id}` — {_one_line(item.name)} _({ctype})_")
+        lines.append(f"- {_short(item.id)} — {_name(item.name)} _({ctype})_")
     lines.append("</details>")
     return "\n".join(lines) + "\n"
 
@@ -152,7 +150,7 @@ def _removed_block(report: DiffReport) -> str:
         return ""
     lines = ["<details>", "<summary>➖ Removed components</summary>", ""]  # noqa: RUF001
     for ctype, item in items:
-        lines.append(f"- `{item.id}` — {_one_line(item.name)} _({ctype})_")
+        lines.append(f"- {_short(item.id)} — {_name(item.name)} _({ctype})_")
     lines.append("</details>")
     return "\n".join(lines) + "\n"
 
@@ -165,23 +163,31 @@ def _modified_block(report: DiffReport) -> str:
         return ""
     lines = ["<details>", "<summary>✏️ Modified components</summary>", ""]
     for ctype, item in rows:
-        lines.append(f"- `{item.id}` — {_one_line(item.name)} _({ctype})_")
-        lines.extend(f"  - `{delta.field}`: {_short(delta.before)} → {_short(delta.after)}" for delta in item.deltas)
+        lines.append(f"- {_short(item.id)} — {_name(item.name)} _({ctype})_")
+        lines.extend(
+            f"  - {_short(delta.field)}: {_short(delta.before)} → {_short(delta.after)}" for delta in item.deltas
+        )
     lines.append("</details>")
     return "\n".join(lines) + "\n"
 
 
-def _one_line(value: object) -> str:
-    """`value` as text with each line break replaced by a space, so a component
-    name stays on its item line and cannot start a new Markdown or HTML block.
+def _no_tags(text: str) -> str:
+    """`text` with no HTML tag in it, so that `</details>` in a name is shown and closes nothing."""
+    return text.replace("<", "&lt;")
+
+
+def _cap(text: str) -> str:
+    return text if len(text) <= _INLINE_VALUE_CAP else text[:_INLINE_VALUE_CAP] + "…"
+
+
+def _name(value: object) -> str:
+    """A component name on its item line. It cannot start a new Markdown or HTML block.
     A non-string renders as the f-string did before (``None`` -> ``"None"``)."""
-    return str(value).replace("\r\n", " ").replace("\r", " ").replace("\n", " ")
+    return _no_tags(one_line(_cap(str(value))))
 
 
 def _short(value: object) -> str:
-    s = "" if value is None else str(value)
-    if len(s) > _INLINE_VALUE_CAP:
-        s = s[:_INLINE_VALUE_CAP] + "…"
+    s = _cap("" if value is None else str(value))
     # An empty value still shows as an empty span, as before.
     return inline_code(s) or "``"
 
@@ -231,6 +237,9 @@ def _cut_oversized_block(body: str, budget: int) -> str | None:
             items[-1] += line + "\n"
     kept = body[:start] + head
     room = budget - len(kept) - len("</details>")
+    if items and len(items[0]) > room:
+        # Not even one whole item fits: show its first lines.
+        items = items[0].splitlines(keepends=True)
     taken = 0
     for item in items:
         if len(item) > room:

@@ -127,6 +127,8 @@ If you hit problems, the usual causes are:
 
 Two optional extras enable extra features. A third, `env`, is kept so that older install commands still work. They are not required for core SDR generation.
 
+<!-- check: extras -->
+
 | Extra | Package | Enables |
 |-------|---------|---------|
 | `env` | none | Nothing. `python-dotenv` is a required dependency, so the tool reads a `.env` file on every install. The empty extra stays so that `pip install aa-auto-sdr[env]` still works. |
@@ -149,6 +151,8 @@ uv pip install "aa-auto-sdr[notion]"
 ## Dependencies
 
 Core dependencies, installed automatically:
+
+<!-- check: dependencies -->
 
 | Package | Purpose |
 |---------|---------|

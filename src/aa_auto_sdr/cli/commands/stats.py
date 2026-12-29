@@ -25,6 +25,7 @@ from aa_auto_sdr.core.exceptions import (
     ReportSuiteNotFoundError,
 )
 from aa_auto_sdr.core.exit_codes import ExitCode
+from aa_auto_sdr.output._helpers import one_line
 
 logger = logging.getLogger(__name__)
 
@@ -37,7 +38,7 @@ def run(
     profile: str | None,
     format_name: str | None,
     retry_policy: RetryPolicy | None = None,
-    name_match: str = "insensitive",  # v1.9.0
+    name_match: fetch.NameMatchStrategy = "insensitive",  # v1.9.0
 ) -> int:
     started_ms = time.monotonic()
     logger.info("command_start command=stats", extra={"command": "stats"})
@@ -90,7 +91,7 @@ def run(
                     resolved, _ = fetch.resolve_rsid(
                         client, ident, name_match=name_match, preloaded_suites=preloaded_suites
                     )
-                    canonical.extend(resolved)
+                    canonical.extend(rs for rs in resolved if rs not in canonical)
                 except AmbiguousMatchError as exc:
                     print(
                         f"error: identifier '{ident}' is ambiguous; matched {len(exc.candidates)} report suites:",
@@ -124,7 +125,7 @@ def run(
         from aa_auto_sdr.api.vrs_source import VrsSource
 
         vrs_source = VrsSource(client)
-        rows: list[dict] = []
+        rows: list[dict[str, Any]] = []
         for r in canonical:
             try:
                 if r in names:
@@ -154,7 +155,7 @@ def run(
                         "status": cls_outcome.status,
                         "expansion_level": cls_outcome.expansion_level,
                     }
-                row: dict = {"rsid": r, "name": name, "counts": counts}
+                row: dict[str, Any] = {"rsid": r, "name": name, "counts": counts}
                 if fetch_status:
                     row["fetch_status"] = fetch_status
                 rows.append(row)
@@ -187,20 +188,22 @@ def run(
         )
 
 
-def _print_table(rows: list[dict]) -> None:
-    header = f"{'RSID':<24}  {'NAME':<30}  {'DIM':>5}  {'MET':>5}  {'SEG':>5}  {'CALC':>5}  {'VRS':>5}  {'CLS':>5}"
+def _print_table(rows: list[dict[str, Any]]) -> None:
+    # Size the first column to the longest ID, so the counts stay aligned.
+    width = max([24, *(len(r["rsid"]) for r in rows)])
+    header = f"{'RSID':<{width}}  {'NAME':<30}  {'DIM':>5}  {'MET':>5}  {'SEG':>5}  {'CALC':>5}  {'VRS':>5}  {'CLS':>5}"
     print(header)
     for r in rows:
         c = r["counts"]
         fs = r.get("fetch_status") or {}
         # Build a copy of counts with asterisk markers for non-healthy components.
-        cells: dict = dict(c)
+        cells: dict[str, Any] = dict(c)
         for ct in fs:
             if ct in cells:
                 cells[ct] = f"{cells[ct]} *"
-        name = (r.get("name") or "")[:30]
+        name = one_line(r.get("name") or "")[:30]
         print(
-            f"{r['rsid']:<24}  {name:<30}  {cells['dimensions']:>5}  {cells['metrics']:>5}  "
+            f"{r['rsid']:<{width}}  {name:<30}  {cells['dimensions']:>5}  {cells['metrics']:>5}  "
             f"{cells['segments']:>5}  {cells['calculated_metrics']:>5}  "
             f"{cells['virtual_report_suites']:>5}  {cells['classifications']:>5}",
         )

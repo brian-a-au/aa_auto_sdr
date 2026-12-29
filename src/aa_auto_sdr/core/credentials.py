@@ -12,11 +12,13 @@ one source, and the first source that holds any of them must hold all four.
 
 from __future__ import annotations
 
+import json
 import logging
 import os
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Any
+from typing import Any, Literal
+from urllib.parse import quote
 
 from aa_auto_sdr.core import notices
 from aa_auto_sdr.core.exceptions import ConfigError
@@ -42,7 +44,7 @@ def mask_client_id(client_id: str) -> str:
     return f"{client_id[:4]}{MASK}{client_id[-4:]}"
 
 
-def mask_secret(secret: str) -> str:
+def fixed_mask(secret: str) -> str:
     """`****` for a secret that is set, and an empty string for one that is not.
 
     The stars have a fixed length, so they do not show how long the secret is."""
@@ -61,12 +63,21 @@ class Credentials:
 
     def validate(self) -> None:
         """Raise ConfigError if any required field is missing or whitespace-only."""
-        missing = _missing_fields(self)
+        missing = missing_fields(self)
         if missing:
             error = ConfigError(f"Missing required credential fields: {', '.join(missing)} (loaded from {self.source})")
             error.code = "partial_source"
             error.missing = tuple(missing)
             raise error
+
+    def hide(self) -> None:
+        """Keep the secret and the client ID out of every later log record and error message.
+
+        Same length rule as `scrub`, for the same reason."""
+        from aa_auto_sdr.core.logging import hide_values
+
+        values = {self.secret: MASK, self.client_id: mask_client_id(self.client_id)}
+        hide_values({value: shown for value, shown in values.items() if len(value) >= _SCRUB_MIN_LENGTH})
 
     def shown(self) -> ShownCredential:
         """The parts of this credential that a command may print."""
@@ -100,44 +111,62 @@ def scrub(text: str, creds: Credentials) -> str:
     from aa_auto_sdr.core.logging import redact_text
 
     if len(creds.secret) >= _SCRUB_MIN_LENGTH:
-        text = text.replace(creds.secret, MASK)
+        for form in _written_forms(creds.secret):
+            text = text.replace(form, MASK)
     if len(creds.client_id) >= _SCRUB_MIN_LENGTH:
         text = text.replace(creds.client_id, mask_client_id(creds.client_id))
     return redact_text(text)
 
 
-def _missing_fields(c: Credentials) -> list[str]:
+def _written_forms(secret: str) -> list[str]:
+    """The secret as it is, in a URL or form, in JSON, and in Python code. The longest is first."""
+    forms = {secret, quote(secret), quote(secret, safe=""), json.dumps(secret)[1:-1], repr(secret)[1:-1]}
+    return sorted(forms, key=len, reverse=True)
+
+
+def missing_fields(c: Credentials) -> list[str]:
+    """The credential fields that `c` lacks."""
     return [f for f in _REQUIRED_FIELDS if not getattr(c, f).strip()]
 
 
-def _text(value: Any) -> str:
+def _text(value: Any, name: str, source: str) -> str:
     # JSON null, or a bare `KEY` line in .env, is missing, not the text "None".
-    return "" if value is None else str(value).strip()
+    if value is None:
+        return ""
+    if isinstance(value, bool) or not isinstance(value, (str, int)):
+        # str() would send Python's own spelling of it to Adobe, e.g. "['a']".
+        raise _error(f"{source}: the value of {name} must be text, got {type(value).__name__}", "file_unreadable")
+    text = str(value).strip()
+    if any("\ud800" <= char <= "\udfff" for char in text):  # a JSON \ud800: it cannot be sent or saved
+        raise _error(f"{source}: the value of {name} holds half a character", "file_unreadable")
+    return text
 
 
-def _scopes_text(value: Any) -> str:
+def _scopes_text(value: Any, source: str) -> str:
     """The scopes as one comma-separated text. A JSON list is joined in the order given."""
-    if isinstance(value, list):
-        return ",".join(text for item in value if (text := _text(item)))
-    return _text(value)
+    items = value if isinstance(value, list) else [value]
+    return ",".join(text for item in items if (text := _text(item, "scopes", source)))
 
 
-def _from_dict(d: dict, source: str) -> Credentials:
+def from_fields(d: dict[str, Any], source: str) -> Credentials:
+    """The credential that the four fields of a source give. A missing field is an empty text.
+
+    Raises ConfigError when a field holds a value that is not text."""
     return Credentials(
-        org_id=_text(d.get("org_id")),
-        client_id=_text(d.get("client_id")),
-        secret=_text(d.get("secret")),
-        scopes=_scopes_text(d.get("scopes")),
+        org_id=_text(d.get("org_id"), "org_id", source),
+        client_id=_text(d.get("client_id"), "client_id", source),
+        secret=_text(d.get("secret"), "secret", source),
+        scopes=_scopes_text(d.get("scopes"), source),
         source=source,
     )
 
 
 def _is_complete(c: Credentials) -> bool:
-    return not _missing_fields(c)
+    return not missing_fields(c)
 
 
 def _from_env() -> Credentials:
-    return _from_dict(
+    return from_fields(
         {
             "org_id": os.environ.get("ORG_ID", ""),
             "client_id": os.environ.get("CLIENT_ID", ""),
@@ -162,13 +191,13 @@ def _from_dotenv(working_dir: Path) -> tuple[Credentials, list[str], list[str]] 
     The second item is the credential names that the file writes in another
     case, e.g. `secret`. They are not read. The third item is the fields
     whose value holds `${`. Both are for warnings, and neither holds a value."""
-    from dotenv import dotenv_values
+    from dotenv import dotenv_values  # noqa: TID251 — reads without a load into the environment
 
     path = working_dir / ".env"
     if not os.path.exists(path):
         return None
     try:
-        raw = dotenv_values(path, interpolate=False)
+        raw = dotenv_values(path, interpolate=False, encoding="utf-8-sig")
     except OSError as exc:
         raise ConfigError(f".env: could not read {path}: {exc.strerror or exc}") from exc
     except UnicodeDecodeError as exc:
@@ -176,7 +205,7 @@ def _from_dotenv(working_dir: Path) -> tuple[Credentials, list[str], list[str]] 
     values = {name.lower(): raw.get(name) for name in _ENV_NAMES}
     other_case = [k for k in raw if k.upper() in _ENV_NAMES and k not in _ENV_NAMES]
     not_filled = [f for f in _REQUIRED_FIELDS if "${" in (values[f] or "")]
-    return _from_dict(values, source=".env"), other_case, not_filled
+    return from_fields(values, source=".env"), other_case, not_filled
 
 
 def _read_json_source(path: Path, label: str, source: str) -> tuple[Credentials, bool]:
@@ -190,7 +219,7 @@ def _read_json_source(path: Path, label: str, source: str) -> tuple[Credentials,
         if key not in _KNOWN_FILE_KEYS:
             logger.debug("unknown_key key=%s path=%s (ignored)", key, path, extra={"path": str(path)})
     sandbox = data.get("sandbox")
-    return _from_dict(data, source=source), sandbox is not None and bool(str(sandbox).strip())
+    return from_fields(data, source=source), sandbox is not None and bool(str(sandbox).strip())
 
 
 @dataclass(frozen=True, slots=True)
@@ -213,11 +242,14 @@ class Message:
         return out
 
 
+SourceKind = Literal["flag_profile", "flag_config", "profile_variable", "environment", "dotenv", "default_config"]
+
+
 @dataclass(slots=True)
 class SourceReport:
     """What the lookup saw in one source. It never holds a value."""
 
-    kind: str  # flag_profile | flag_config | profile_variable | environment | dotenv | default_config
+    kind: SourceKind
     name: str
     path: str | None
     fields: list[str]
@@ -256,6 +288,10 @@ class Lookup:
         """The source the credential came from, or None."""
         return next((s for s in self.sources if s.used), None)
 
+    def failure(self) -> ConfigError:
+        """Why the lookup gave no credential."""
+        return self.error or ConfigError("the credential lookup ended with no credential and no reason")
+
     def announce(self) -> None:
         """Print each warning and notice as one line on stderr, once per run."""
         for warning in self.warnings:
@@ -288,7 +324,7 @@ def set_config_path(path: str | Path | None) -> None:
     Every lookup that is not given a `config` argument uses this path. An
     empty text means no path, and the lookup warns that it ignored it."""
     global _config_path, _config_was_empty  # noqa: PLW0603 - one run has one --config value
-    _config_path = Path(path).expanduser() if path else None
+    _config_path = Path(os.path.expanduser(path)) if path else None
     _config_was_empty = path == ""
 
 
@@ -330,14 +366,14 @@ def _check_file_mode(out: Lookup, path: Path) -> None:
 
 
 def _report(
-    out: Lookup, kind: str, name: str, path: Path | None, creds: Credentials, *, sandbox: bool = False
+    out: Lookup, kind: SourceKind, name: str, path: Path | None, creds: Credentials, *, sandbox: bool = False
 ) -> SourceReport:
     report = SourceReport(
         kind=kind,
         name=name,
         path=None if path is None else str(path),
         fields=_present_fields(creds, sandbox=sandbox),
-        missing=_missing_fields(creds),
+        missing=missing_fields(creds),
     )
     # A file that holds `sandbox` and none of the four fields is not a credential source.
     if _holds_credential_field(report):
@@ -353,7 +389,7 @@ def _use(out: Lookup, report: SourceReport, creds: Credentials) -> None:
     logger.info("creds_resolved source=%s", creds.source, extra={"creds_source": creds.source})
 
 
-_PARTIAL_NAMES = {
+_PARTIAL_NAMES: dict[SourceKind, str] = {
     "environment": "The environment variables",
     "dotenv": "The .env file",
     "default_config": "The config.json file",
@@ -380,7 +416,7 @@ def _fail_partial(out: Lookup, report: SourceReport) -> None:
     )
 
 
-def _lookup_explicit_file(out: Lookup, kind: str, name: str, path: Path, label: str, source: str) -> None:
+def _lookup_explicit_file(out: Lookup, kind: SourceKind, name: str, path: Path, label: str, source: str) -> None:
     """A profile or a --config file. It must hold all four fields, and there is no fall back."""
     try:
         creds, sandbox = _read_json_source(path, label, source)
@@ -397,7 +433,7 @@ def _lookup_explicit_file(out: Lookup, kind: str, name: str, path: Path, label: 
     _use(out, report, creds)
 
 
-def _lookup_profile(out: Lookup, name: str, kind: str, profiles_base: Path | None) -> None:
+def _lookup_profile(out: Lookup, name: str, kind: SourceKind, profiles_base: Path | None) -> None:
     from aa_auto_sdr.core import profiles
 
     logger.debug("resolve attempt source=profile:%s", name)
@@ -527,14 +563,15 @@ def _lookup_ambient(out: Lookup, working_dir: Path, *, scan_all: bool, explicit_
     if not found:
         logger.debug("resolve attempt source=.env")
     dotenv = _read_dotenv(out, working_dir, quiet=found)
-    dotenv_won = False
+    dotenv_winner: Credentials | None = None
     if dotenv is not None:
         report, creds = dotenv
         if found:
             report.skipped = "lower_priority"
         elif _is_complete(creds):
             _use(out, report, creds)
-            found = dotenv_won = True
+            found = True
+            dotenv_winner = creds
         elif report.fields:
             _fail_partial(out, report)
             if not scan_all:
@@ -554,7 +591,7 @@ def _lookup_ambient(out: Lookup, working_dir: Path, *, scan_all: bool, explicit_
         report, creds = config
         if found:
             report.skipped = "lower_priority"
-            if dotenv_won and _is_complete(creds) and not _same_credential(out.creds, creds):
+            if dotenv_winner is not None and _is_complete(creds) and not _same_credential(dotenv_winner, creds):
                 out.notices.append(
                     Message(
                         "dotenv_and_config_differ",
@@ -595,7 +632,7 @@ def lookup(
     `error`. `scan_all` also lists the sources below the winner, which a
     normal run does not read. It is for the config check."""
     working_dir = working_dir or Path.cwd()
-    config_path = Path(config).expanduser() if config else _config_path
+    config_path = Path(os.path.expanduser(config)) if config else _config_path
     out = Lookup()
     logger.debug("resolve start chosen_profile_set=%s", bool(profile or os.environ.get("AA_PROFILE")))
     if _config_was_empty and config is None:
@@ -647,9 +684,9 @@ def resolve(
     """
     found = lookup(profile=profile, config=config, profiles_base=profiles_base, working_dir=working_dir)
     found.announce()
-    if found.error is not None:
-        raise found.error
-    assert found.creds is not None  # a lookup without an error has a credential
+    if found.error is not None or found.creds is None:
+        raise found.failure()
+    found.creds.hide()
     return found.creds
 
 
@@ -684,17 +721,16 @@ def chain_of(found: Lookup, *, profile: str | None = None, config: str | Path | 
     """The four chain entries of a lookup made with `scan_all=True`."""
     by_kind = {s.kind: s for s in found.sources}
 
-    def entry(priority: int, label: str, *kinds: str) -> ResolutionEntry:
+    def entry(priority: int, label: str, *kinds: SourceKind) -> ResolutionEntry:
         report = next((by_kind[k] for k in kinds if k in by_kind), None)
-        partial = report is not None and report.skipped == "partial"
         return ResolutionEntry(
             priority=priority,
             source=label,
             matched=bool(report and report.used),
-            missing=tuple(report.missing) if partial else (),
+            missing=tuple(report.missing) if report is not None and report.skipped == "partial" else (),
         )
 
-    config_path = Path(config).expanduser() if config else _config_path
+    config_path = Path(os.path.expanduser(config)) if config else _config_path
     if config_path and not profile:
         first = f"--config={config_path}"
     elif found.profile:

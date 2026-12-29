@@ -477,7 +477,7 @@ def _check_pure(case: dict[str, Any]) -> None:
     if "client_id" in given:
         assert credentials.mask_client_id(given["client_id"]) == expect["masked"]
     elif "secret" in given:
-        assert credentials.mask_secret(given["secret"]) == expect["masked"]
+        assert credentials.fixed_mask(given["secret"]) == expect["masked"]
     elif "profile_name" in given:
         if expect["valid"]:
             profiles.validate_profile_name(given["profile_name"])

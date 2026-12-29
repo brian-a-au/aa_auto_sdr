@@ -16,7 +16,7 @@ import logging
 import time
 from dataclasses import dataclass
 from datetime import datetime
-from typing import TYPE_CHECKING, Any, TypeVar
+from typing import TYPE_CHECKING, Any, Protocol, TypeVar
 
 from aa_auto_sdr.api import fetch
 from aa_auto_sdr.api.client import AaClient
@@ -78,7 +78,14 @@ class ComponentFilter:
         return tuple(name for name in COMPONENT_FAMILIES if getattr(self, name))
 
 
-_T = TypeVar("_T")
+class _HasId(Protocol):
+    """Every component model carries its id."""
+
+    @property
+    def id(self) -> str: ...
+
+
+_T = TypeVar("_T", bound=_HasId)
 
 # `component_type` is a documented enumeration of singular names (see
 # docs/LOGGING_STYLE.md), so a log query pinned to `component_type=dimension`
@@ -112,10 +119,10 @@ def _sorted_unique(items: list[_T], *, family: str, rsid: str) -> list[_T]:
     """
     out: list[_T] = []
     seen: set[str] = set()
-    for item in sorted(items, key=lambda i: i.id):  # type: ignore[attr-defined]
-        if item.id in seen:  # type: ignore[attr-defined]
+    for item in sorted(items, key=lambda i: i.id):
+        if item.id in seen:
             continue
-        seen.add(item.id)  # type: ignore[attr-defined]
+        seen.add(item.id)
         out.append(item)
     dropped = len(items) - len(out)
     if dropped:

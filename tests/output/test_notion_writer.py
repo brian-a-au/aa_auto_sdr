@@ -9,6 +9,7 @@ from unittest.mock import MagicMock, patch
 import pytest
 
 from aa_auto_sdr.api import models
+from aa_auto_sdr.core.exceptions import OutputError
 from aa_auto_sdr.output import registry
 from aa_auto_sdr.output.notion_client_guard import resolve_notion_credentials, resolve_notion_token
 from aa_auto_sdr.output.notion_registry import REGISTRY_FILENAME, collect_superseded, load_registry
@@ -212,7 +213,7 @@ def test_partial_append_retries_same_page(tmp_path, monkeypatch, registry_fails)
         monkeypatch.setattr(notion_writer_mod, "store_page_id", flaky_store)
 
     for _ in range(2 + int(registry_fails)):
-        with pytest.raises((RuntimeError, OSError)):
+        with pytest.raises((RuntimeError, OutputError)):
             notion_writer_mod._create_or_update_page(
                 client,
                 "parent",

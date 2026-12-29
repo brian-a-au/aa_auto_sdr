@@ -321,22 +321,25 @@ def test_trending_compares_past_a_degraded_capture_and_counts_each_change_once(t
     assert report.drift.churn_by_component_type["dimensions"] == 1
 
 
-def test_watch_reports_a_change_that_a_degraded_cycle_hid(tmp_path: Path) -> None:
+def _watch_cycle(tmp_path: Path, current: dict[str, Any], *, degraded: tuple[str, ...]):
+    """One watch cycle whose capture is `current`, with a real SdrDocument from the fetcher."""
+    from dataclasses import replace
     from types import SimpleNamespace
 
     from aa_auto_sdr.cli.commands.watch import _SnapshotStoreAdapter
     from aa_auto_sdr.pipeline.watch import WatchContext, run_one_cycle
+    from aa_auto_sdr.sdr.document import FetchOutcomeMeta
+    from tests.snapshot.test_schema_v5 import _doc
 
-    _write(tmp_path, _snap(FULL, T1))
-    _write(tmp_path, {**_snap(FULL, T2), "degraded_components": [VRS]})
-    current = _snap(FULL, T3, populated=tuple(f for f in FULL if f != VRS))
+    status = {family: FetchOutcomeMeta(status="degraded", expansion_level=None) for family in degraded}
+    doc = replace(_doc(), fetch_status=status)
 
     class Store(_SnapshotStoreAdapter):
         def save(self, rsid, doc):
             return _write(self.snapshot_dir, current), current
 
     ctx = WatchContext(
-        fetcher=SimpleNamespace(fetch_snapshot=lambda _: SimpleNamespace(degraded_components=())),
+        fetcher=SimpleNamespace(fetch_snapshot=lambda _: doc),
         snapshot_store=Store(tmp_path),
         clock=SimpleNamespace(utcnow=lambda: datetime.now(UTC)),
         sleeper=SimpleNamespace(sleep=lambda _: None),
@@ -346,10 +349,27 @@ def test_watch_reports_a_change_that_a_degraded_cycle_hid(tmp_path: Path) -> Non
     )
     result = run_one_cycle(rsid="rs1", ctx=ctx)
     assert result.error is None
+    return result
+
+
+def test_watch_reports_a_change_that_a_degraded_cycle_hid(tmp_path: Path) -> None:
+    _write(tmp_path, _snap(FULL, T1))
+    _write(tmp_path, {**_snap(FULL, T2), "degraded_components": [VRS]})
+    current = _snap(FULL, T3, populated=tuple(f for f in FULL if f != VRS))
+    result = _watch_cycle(tmp_path, current, degraded=())
     assert result.diff.a_captured_at == T1
     assert list(result.diff.baseline_skipped) == [T2]
     vrs = next(c for c in result.diff.components if c.component_type == VRS)
     assert len(vrs.removed) == 1
+
+
+def test_watch_keeps_a_degraded_baseline_when_the_capture_is_degraded_too(tmp_path: Path) -> None:
+    """A family that is degraded in every cycle must not send each cycle back to an old baseline."""
+    _write(tmp_path, _snap(FULL, T1))
+    _write(tmp_path, {**_snap(FULL, T2), "degraded_components": [VRS]})
+    result = _watch_cycle(tmp_path, {**_snap(FULL, T3), "degraded_components": [VRS]}, degraded=(VRS,))
+    assert result.diff.a_captured_at == T2
+    assert list(result.diff.baseline_skipped) == []
 
 
 # --- files in the store that are not named after a time --------------------

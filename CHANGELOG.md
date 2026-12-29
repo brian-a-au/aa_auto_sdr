@@ -2,6 +2,43 @@
 
 All notable changes to this project will be documented in this file. Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
+## [Unreleased]
+
+### Added
+
+- **Checks for the kinds of bugs that this project had before.** They run in CI and before a release. `mypy --strict` checks the types of `src/`. Ruff has more rules, and `tests/meta/_code_rules.py` has rules for this code base. `tests/contracts/` runs every command against every kind of error, damaged file, flag value and unusual name. New commands, flags, formats and error types are included without a change to the tests. `tests/docs/` compares the docs with the code. A weekly workflow tests the newest dependencies and the repository settings. `CONTRIBUTING.md` describes them.
+
+### Fixed
+
+- **Classification datasets are read from the answer that Adobe documents.** It is one object with a `metrics` list. The tool only read a plain list, so it reported no classification datasets and no problem. A suite that has datasets can now show them as added in the first diff after the update. Adobe sends only the dataset IDs there, so the name is the ID.
+- **An answer that is not a listing is no longer read as an empty one.** This applies to report suites, virtual report suites and classification datasets. The command fails, or the family is marked as degraded.
+- **A repeated ID gives the same result in any order.** When Adobe lists an ID twice with different content, the row that is kept no longer depends on the order.
+- **Every command ends with an error message and the right exit code.** Some errors ended in a traceback or in exit code 1, e.g., a full disk, a folder that cannot be read, a failed sign-in in a listing, or Ctrl+C. A failed sign-in in a single run now exits 11, and a configuration error exits 10. Ctrl+C exits 130, also at a confirmation prompt.
+- **Messages name your file.** An error while writing named a temporary file. An error in a snapshot, a policy or a profile did not always name the file.
+- **`--prune-snapshots` exits 16 when it cannot delete a file.** Before, it exited 0. A stray file in the folder no longer takes the protection from the newest full capture, and a file with an impossible date is never deleted.
+- **Damaged snapshots and SDR files give an error message.** `--push-to-notion`, `--render-from` and the comparisons stopped with a traceback for some of them. A byte-order mark at the start of a JSON or `.env` file is accepted everywhere.
+- **Flags are not ignored without a message.** `--dry-run` with an action that writes to Notion or to a profile, and quality flags with an action that runs no audit, now exit 2. So does an empty value, e.g., from a shell variable that is not set, for an identifier, a path, a label, `--trending-window` or `--push-to-notion`. `--trending-window ""` and `--push-to-notion ""` made an SDR before.
+- **`--watch` reports whether a cycle was complete.** It read a field that does not exist, so a degraded cycle was never marked. With `--watch-threshold` above 1, a change that came after a degraded capture is no longer lost.
+- **`--output -` holds only the result.** The confirmation prompt, the prompts of `--profile-add` and the failure lines of a batch now go to stderr.
+- **The template output lists every component that it leaves out.** A component with no name and no description, or with no column to write to, was lost with no message. A template that cannot be read gives an error message.
+- **Secrets are masked in more forms.** Logs and error messages now mask the credential in use, also in JSON, in a URL and in structured log fields.
+- **Profiles are checked before they are saved.** `--profile-import` refuses a file with a value that cannot be used, e.g., a list or `true`, and exits 10. `--profile-show` prints an empty line and not `None` for a missing value.
+- A report suite that is given twice is used once, for every command. `--stats` counted it twice.
+- `--dry-run` lists the quality report file.
+- With `--output -`, the JSON result holds the quality verdict.
+- A bad `--sort`, `--limit` or `--format` is reported before the sign-in.
+- Tables on the terminal stay aligned, and a name cannot add a line to a report or send control characters to the terminal.
+- A name cannot add HTML to a `pr-comment` diff.
+- Rewriting a CSV report keeps the mode of the file.
+- On Windows, a failed write of an Excel file left a hidden file such as `.demo.prod.1a2b.xlsx` in the output folder.
+- On Windows, a line break in a name was doubled in the HTML report and in a filled template.
+- `--render-from` refuses a file whose report suite ID holds a control character or one of `<>:"|?*`, on every system. Such an ID cannot be a file name on Windows.
+- A Notion push that fails partway names each page that it made.
+- JSON logs hold the stack of a log record that has one.
+- The name of a log file no longer holds a character that Windows refuses, e.g., `?` from a suite name. Such a run had no log file there. The names are the same on every system.
+- `run_mode` in the logs is `inventory` for `--inventory-summary`. Text of an option value no longer reaches `argv_summary`.
+- Segments and metrics used by a definition are listed in the references even when the tool does not know the kind of node that holds them.
+
 ## [1.29.1] — 2026-12-24
 
 ### Fixed

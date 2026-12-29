@@ -8,6 +8,7 @@ import logging
 import sys
 import time
 from pathlib import Path
+from typing import Any, NotRequired, TypedDict
 
 from aa_auto_sdr.cli.commands import diff as diff_cmd
 from aa_auto_sdr.core.exceptions import OutputError, SnapshotError
@@ -127,6 +128,15 @@ def run(
         )
 
 
+class _RsidComparison(TypedDict):
+    """One report suite's entry in the JSON output."""
+
+    rsid: str
+    exit_code: int
+    report: NotRequired[dict[str, Any]]
+    error: NotRequired[dict[str, str]]
+
+
 def _run_multiple(
     *,
     rsids: list[str],
@@ -154,7 +164,7 @@ def _run_multiple(
     if not diff_cmd.validate_output_format(fmt, output):
         return ExitCode.OUTPUT.value
     to_file = output is not None and output != "-"
-    results = []
+    results: list[_RsidComparison] = []
     sections = []
     full_reports = []
     for rsid in rsids:
@@ -199,7 +209,7 @@ def _run_multiple(
                     extended_fields=extended_fields,
                     baseline_by_time=False,  # covering baseline: chosen by scope
                 )
-            result = {"rsid": rsid, "exit_code": code}
+            result: _RsidComparison = {"rsid": rsid, "exit_code": code}
             if fmt == "json":
                 result["report"] = json.loads(body)
             results.append(result)

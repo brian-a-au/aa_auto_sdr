@@ -48,7 +48,7 @@ def test_unrelated_missing_id_is_lazy(preload, strategy):
 def test_unhashable_values_and_string_conversion(preload):
     suites = preload([{"rsid": [], "name": []}, {"rsid": "ok", "name": {"x": 1}}])
     assert resolve_rsid(None, "[]", preloaded_suites=suites) == (["[]"], True)
-    assert resolve_rsid(None, "{'x': 1}", preloaded_suites=suites) == (["ok"], True)
+    assert resolve_rsid(None, '{"x": 1}', preloaded_suites=suites) == (["ok"], True)
     with pytest.raises(ReportSuiteNotFoundError):
         resolve_rsid(None, "[]", name_match="exact", preloaded_suites=suites)
 

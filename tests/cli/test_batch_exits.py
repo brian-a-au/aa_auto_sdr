@@ -349,7 +349,9 @@ def test_progress_lines(run_batch, tmp_path: Path, capsys) -> None:
     capsys.readouterr()
     run_batch.call_args.kwargs["progress_callback"](1, 2, "rs1")
     run_batch.call_args.kwargs["failure_callback"](2, 2, "rs3", "boom")
-    assert capsys.readouterr().out == "[1/2] generating rs1...\n[2/2] rs3: FAILED — boom\n"
+    streams = capsys.readouterr()
+    assert streams.out == "[1/2] generating rs1...\n"
+    assert streams.err == "[2/2] rs3: FAILED — boom\n"
 
 
 @pytest.mark.parametrize(

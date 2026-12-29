@@ -1,0 +1,8 @@
+# Exemptions for the zizmor step in lint.yml. Give a reason with each one.
+rules:
+  dangerous-triggers:
+    ignore:
+      # Both start after another workflow and check out main, never the code of
+      # a pull request. Their `if:` accepts only runs of this repository.
+      - dependabot-auto-merge.yml
+      - update-badges.yml

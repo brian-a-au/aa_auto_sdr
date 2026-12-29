@@ -7,6 +7,7 @@ wired in v1.2.1; the dataclass shape was added in v1.2.0."""
 from __future__ import annotations
 
 from dataclasses import asdict, dataclass, field
+from typing import Any
 
 
 @dataclass(frozen=True, slots=True)
@@ -42,7 +43,7 @@ class RunSummary:
     sample_strategy: str | None = None
     total_available: int = 0
 
-    def to_dict(self) -> dict:
+    def to_dict(self) -> dict[str, Any]:
         d = asdict(self)
         # Coerce timing tuples to lists for JSON-friendliness; json.dumps would
         # do this anyway, but we want round-trip equality without serializing.

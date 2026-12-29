@@ -19,22 +19,34 @@ import signal
 import stat
 import sys
 import time
-from collections.abc import Collection
+from collections.abc import Collection, Iterator
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from pathlib import Path
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 from aa_auto_sdr.cli.commands._shared import resolve_snapshot_dir
 from aa_auto_sdr.core.exceptions import ApiError, AuthError, ConfigError
 from aa_auto_sdr.core.exit_codes import ExitCode
 from aa_auto_sdr.output.watch_event import StdoutEmitter
 from aa_auto_sdr.pipeline.watch import (
+    Clock,
+    Emitter,
+    Fetcher,
+    NotionPublisher,
+    Sleeper,
+    SnapshotStore,
     StopToken,
     WatchContext,
     run_watch_loop,
 )
 from aa_auto_sdr.snapshot._duration import parse_duration
+
+if TYPE_CHECKING:
+    from aa_auto_sdr.api.client import AaClient
+    from aa_auto_sdr.api.vrs_source import VrsSource
+    from aa_auto_sdr.sdr.document import SdrDocument
+    from aa_auto_sdr.snapshot.baseline import BaselineChoice
 
 logger = logging.getLogger(__name__)
 
@@ -49,7 +61,7 @@ class _WallClock:
 
 class _RealSleeper:
     def sleep(self, seconds: float) -> None:
-        time.sleep(seconds)
+        time.sleep(seconds)  # noqa: TID251 — the one watch wait
 
 
 @dataclass
@@ -61,9 +73,9 @@ class _BuildSdrFetcher:
     `run_one_cycle` calls every cycle.
     """
 
-    client: Any  # AaClient — typed Any to avoid an import at module load
+    client: AaClient
     tool_version: str
-    vrs_source: Any = None  # VrsSource for the current cycle
+    vrs_source: VrsSource | None = None  # for the current cycle
 
     def begin_cycle(self) -> None:
         """Start a new organization-wide VRS listing, shared by this cycle's suites."""
@@ -71,7 +83,7 @@ class _BuildSdrFetcher:
 
         self.vrs_source = VrsSource(self.client)
 
-    def fetch_snapshot(self, rsid: str) -> Any:
+    def fetch_snapshot(self, rsid: str) -> SdrDocument:
         from aa_auto_sdr.sdr.builder import build_sdr
 
         return build_sdr(
@@ -87,11 +99,13 @@ class _BuildSdrFetcher:
 class _SnapshotStoreAdapter:
     snapshot_dir: Path
 
-    def latest(self, rsid: str) -> dict | None:
+    def latest(self, rsid: str) -> dict[str, Any] | None:
         """The baseline envelope for the next comparison (see `baseline`)."""
         return self.baseline(rsid).envelope
 
-    def baseline(self, rsid: str, *, impaired: Collection[str] | None = None, until: str | None = None):
+    def baseline(
+        self, rsid: str, *, impaired: Collection[str] | None = None, until: str | None = None
+    ) -> BaselineChoice:
         """Newest usable snapshot whose scope covers a full capture.
 
         Watch always captures every family, so filtered snapshots (for
@@ -105,7 +119,7 @@ class _SnapshotStoreAdapter:
 
         return select_covering(self._usable_history(rsid, until=until), None, target_impaired=impaired)
 
-    def _usable_history(self, rsid: str, *, until: str | None = None):
+    def _usable_history(self, rsid: str, *, until: str | None = None) -> Iterator[dict[str, Any]]:
         from aa_auto_sdr.core.exceptions import SnapshotCorruptError, SnapshotSchemaError
         from aa_auto_sdr.snapshot.retention import has_time_name, history_order
         from aa_auto_sdr.snapshot.store import captured_at_to_filename, load_snapshot
@@ -159,7 +173,7 @@ class _SnapshotStoreAdapter:
                     extra={"rsid": rsid, "snapshot_id": str(path), "error_class": type(exc).__name__, "reason": reason},
                 )
 
-    def save(self, rsid: str, doc: Any) -> tuple[Path, dict]:  # noqa: ARG002
+    def save(self, rsid: str, doc: SdrDocument) -> tuple[Path, dict[str, Any]]:  # noqa: ARG002
         """Persist the SdrDocument and return (path, envelope_dict).
 
         `load_snapshot(path)` is the canonical envelope-from-disk path; calling
@@ -172,7 +186,7 @@ class _SnapshotStoreAdapter:
         return path, envelope
 
 
-def _validate_watch_history(envelope: dict) -> None:
+def _validate_watch_history(envelope: dict[str, Any]) -> None:
     """Check only the identities and report-suite data needed by comparison.
 
     Shared loading permits minimal envelopes; watch needs usable history.
@@ -225,13 +239,14 @@ class _NotionWatchPublisher:
     registry_path: Path
     database_id: str | None
     disable_registry: bool
-    company: str | None
+    company: str
     known_pages: dict[str, str] = field(default_factory=dict)
 
     def publish(self, *, snapshot_path: Path, rsid: str) -> None:
         from aa_auto_sdr.cli.commands.push_to_notion import publish_payload_to_notion
+        from aa_auto_sdr.core.json_io import read_json
 
-        payload = json.loads(snapshot_path.read_text(encoding="utf-8"))
+        payload = read_json(snapshot_path)
         publish_payload_to_notion(
             self.client,
             payload,
@@ -349,6 +364,12 @@ def run(ns: argparse.Namespace, *, _injected: Any = None) -> int:
 
     # --- 3. Build the watch context --------------------------------------
     snapshot_dir: Path | None = None
+    fetcher: Fetcher
+    store: SnapshotStore
+    clock: Clock
+    sleeper: Sleeper
+    emitter: Emitter
+    max_cycles: int | None
     if _injected is not None:
         fetcher = _injected.fetcher
         store = _injected.store
@@ -388,7 +409,7 @@ def run(ns: argparse.Namespace, *, _injected: Any = None) -> int:
     real_emitter = emitter
 
     class _LoggingEmitter:
-        def emit(self, payload: dict) -> None:
+        def emit(self, payload: dict[str, Any]) -> None:
             real_emitter.emit(payload)
             # Only emit watch_cycle_complete for `change` events — they're the
             # only ones with a meaningful change_count. Baseline and error are
@@ -414,10 +435,10 @@ def run(ns: argparse.Namespace, *, _injected: Any = None) -> int:
                 },
             )
 
-    emitter = _LoggingEmitter()  # type: ignore[assignment]
+    emitter = _LoggingEmitter()
 
     # --- Build optional Notion publisher (only for --format notion) ----------
-    notion_publisher = None
+    notion_publisher: NotionPublisher | None = None
     if fmt == "notion" and _injected is None:
         notion_publisher = _build_notion_publisher(ns, snapshot_dir=snapshot_dir)
 

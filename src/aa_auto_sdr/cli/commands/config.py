@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import getpass
 import json
 import logging
 import sys
@@ -11,6 +10,7 @@ from pathlib import Path
 from typing import Any
 
 from aa_auto_sdr.core import credentials, profiles
+from aa_auto_sdr.core._confirm import PromptEnd, ask, ask_hidden
 from aa_auto_sdr.core.exceptions import ConfigError
 from aa_auto_sdr.core.exit_codes import ExitCode
 from aa_auto_sdr.core.version import __version__
@@ -40,21 +40,14 @@ def profile_add(name: str, *, base: Path | None = None) -> int:
         )
         data: dict[str, str] = {}
         for key, label, prompt in fields:
-            try:
-                # The secret is not shown while it is typed. Piped input has
-                # no terminal to hide it on, so it is read like the others.
-                hidden = key == "secret" and sys.stdin is not None and sys.stdin.isatty()
-                answer = (getpass.getpass(prompt) if hidden else input(prompt)).strip()
-            except KeyboardInterrupt:
-                # End the prompt line on stdout (where input() wrote it) so the
-                # one stderr line starts on a line of its own.
-                print(flush=True)
+            answer = ask_hidden(prompt) if key == "secret" else ask(prompt)
+            if answer is PromptEnd.INTERRUPTED:
                 print("cancelled; profile not written", flush=True, file=sys.stderr)
                 exit_code = 130  # shell SIGINT convention, as in --interactive
                 return exit_code
-            except EOFError:
+            if answer is PromptEnd.END_OF_INPUT:
                 print(
-                    f"\nerror: input ended before all four fields were entered; profile '{name}' not written",
+                    f"error: input ended before all four fields were entered; profile '{name}' not written",
                     flush=True,
                     file=sys.stderr,
                 )
@@ -66,7 +59,12 @@ def profile_add(name: str, *, base: Path | None = None) -> int:
                 return exit_code
             data[key] = answer
 
-        path = profiles.write_profile(name, data, base=base)
+        try:
+            path = profiles.write_profile(name, data, base=base)
+        except OSError as exc:
+            print(f"error: could not write profile '{name}': {exc}", flush=True, file=sys.stderr)
+            exit_code = ExitCode.OUTPUT.value
+            return exit_code
         print(f"profile written: {path}")
         exit_code = ExitCode.OK.value
         return exit_code
@@ -173,7 +171,7 @@ def show_config(
         if as_json:
             _print_config_check_json(found)
         if found.creds is None:
-            print(credentials.error_line(found.error), flush=True, file=sys.stderr)
+            print(credentials.error_line(found.failure()), flush=True, file=sys.stderr)
             exit_code = ExitCode.CONFIG.value
             return exit_code
         if not as_json:
@@ -266,7 +264,7 @@ def config_status(*, profile: str | None, format_name: str | None = None) -> int
         if format_name == "json":
             _print_config_check_json(found)
             if found.creds is None:
-                print(credentials.error_line(found.error), flush=True, file=sys.stderr)
+                print(credentials.error_line(found.failure()), flush=True, file=sys.stderr)
                 exit_code = ExitCode.CONFIG.value
                 return exit_code
             exit_code = ExitCode.OK.value
@@ -281,7 +279,7 @@ def config_status(*, profile: str | None, format_name: str | None = None) -> int
             print(f"  {entry.priority}. {entry.source:<28}  {marker} {note}")
         print()
         if found.creds is None:
-            print(credentials.error_line(found.error), flush=True, file=sys.stderr)
+            print(credentials.error_line(found.failure()), flush=True, file=sys.stderr)
             exit_code = ExitCode.CONFIG.value
             return exit_code
         shown = found.creds.shown()

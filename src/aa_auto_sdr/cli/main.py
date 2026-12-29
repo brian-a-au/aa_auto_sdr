@@ -24,9 +24,9 @@ from aa_auto_sdr.cli.parser import (
     _configured_long_options,
     build_parser,
 )
-from aa_auto_sdr.core.exceptions import ConfigError
+from aa_auto_sdr.core.exceptions import AaAutoSdrError, ConfigError, OutputError
 from aa_auto_sdr.core.exit_codes import ExitCode
-from aa_auto_sdr.core.logging import infer_run_mode, setup_logging
+from aa_auto_sdr.core.logging import hide_values, infer_run_mode, redact_text, setup_logging
 
 logger = logging.getLogger(__name__)
 
@@ -37,9 +37,12 @@ def _argv_summary(argv: list[str]) -> list[str]:
     Used as ``extra={"argv_summary": ...}`` on run_start. Positional values
     (RSIDs, file paths) are never included — they ride on their own
     structured fields. A ``--opt=value`` token keeps only ``--opt``, so a
-    value such as a commit message never reaches the log. See
+    value such as a commit message never reaches the log. As in argparse, a
+    token with a space in it, and every token after ``--``, is a value. See
     LOGGING_STYLE.md §message-style rules."""
-    return [a.split("=", 1)[0] if a.startswith("--") else a for a in argv if a.startswith("-")]
+    options = argv[: argv.index("--")] if "--" in argv else argv
+    names = [a.split("=", 1)[0] if a.startswith("--") else a for a in options if a.startswith("-")]
+    return [name for name in names if " " not in name]
 
 
 def _derive_quiet_from_output_destination(ns: argparse.Namespace) -> None:
@@ -147,7 +150,7 @@ def _non_generating_action_selected(ns: argparse.Namespace) -> bool:
         or bool(getattr(ns, "stats", False))
         or bool(getattr(ns, "list_reportsuites", False))
         or bool(getattr(ns, "list_virtual_reportsuites", False))
-        or bool(getattr(ns, "describe_reportsuite", False))
+        or getattr(ns, "describe_reportsuite", None) is not None
         or getattr(ns, "list_metrics", None) is not None
         or getattr(ns, "list_dimensions", None) is not None
         or getattr(ns, "list_segments", None) is not None
@@ -181,6 +184,42 @@ def _non_generating_action_selected(ns: argparse.Namespace) -> bool:
         or getattr(ns, "completion", None) is not None
         or bool(getattr(ns, "notion_print_database_schema", False))
     )
+
+
+def _reject_quality_flags(ns: argparse.Namespace) -> int:
+    """Reject the quality flags where no audit runs, so a gate never looks passed.
+
+    --watch rejects them itself. Returns OK or USAGE."""
+    given = ns.fail_on_quality or ns.quality_report or ns.quality_policy
+    if given and _non_generating_action_selected(ns):
+        print(
+            "error: --quality-report / --quality-policy / --fail-on-quality require "
+            "single-RSID or --batch SDR generation; not valid with another action.",
+            file=sys.stderr,
+            flush=True,
+        )
+        return int(ExitCode.USAGE)
+    return int(ExitCode.OK)
+
+
+# Actions that write something and have no preview of their own under --dry-run.
+_NO_DRY_RUN: tuple[tuple[str, str], ...] = (
+    ("push_to_notion", "--push-to-notion"),
+    ("notion_prune_orphans", "--notion-prune-orphans"),
+    ("notion_repair_database", "--notion-repair-database"),
+    ("notion_create_database", "--notion-create-database"),
+    ("profile_add", "--profile-add"),
+    ("profile_import", "--profile-import"),
+)
+
+
+def _validate_dry_run(ns: argparse.Namespace) -> int:
+    """Reject --dry-run with an action that would write in spite of it. Returns OK or USAGE."""
+    for attr, flag in _NO_DRY_RUN if ns.dry_run else ():
+        if getattr(ns, attr) not in (None, False):
+            print(f"error: {flag} does not support --dry-run, and would write", file=sys.stderr, flush=True)
+            return int(ExitCode.USAGE)
+    return int(ExitCode.OK)
 
 
 def _validate_git_modifiers(ns: argparse.Namespace) -> int:
@@ -363,11 +402,7 @@ def _reject_push_to_notion_conflicts(ns: argparse.Namespace) -> int:
     """
     for attr, flag in _PUSH_TO_NOTION_CONFLICTS:
         val = getattr(ns, attr, None)
-        # `--explain-exit-code 0` is a legitimate user request (ExitCode.OK is
-        # in EXPLANATIONS) but int(0) is falsy — fall back to an explicit
-        # None check for that attr so the literal 0 still trips the guard.
-        triggered = (val is not None) if attr == "explain_exit_code" else bool(val)
-        if triggered:
+        if val is not None and val is not False:  # an empty value or 0 is still the option being given
             print(
                 f"error: --push-to-notion cannot be combined with {flag}",
                 file=sys.stderr,
@@ -402,11 +437,10 @@ def _reject_standalone_mode_conflicts(ns: argparse.Namespace, mode_flag: str, *,
     """
     for attr, flag in _PUSH_TO_NOTION_CONFLICTS:
         val = getattr(ns, attr, None)
-        triggered = (val is not None) if attr == "explain_exit_code" else bool(val)
-        if triggered:
+        if val is not None and val is not False:  # an empty value or 0 is still the option being given
             print(f"error: {mode_flag} cannot be combined with {flag}", file=sys.stderr)
             return int(ExitCode.USAGE)
-    if bool(getattr(ns, "rsids", []) or []) or bool(getattr(ns, "push_to_notion", None)) or sibling:
+    if bool(getattr(ns, "rsids", []) or []) or getattr(ns, "push_to_notion", None) is not None or sibling:
         print(f"error: {mode_flag} cannot be combined with generation or other modes", file=sys.stderr)
         return int(ExitCode.USAGE)
     return int(ExitCode.OK)
@@ -554,6 +588,23 @@ def _dispatch_render_from(ns: argparse.Namespace, parser: argparse.ArgumentParse
     )
 
 
+def _repair_database_id(ns: argparse.Namespace) -> str | None:
+    """The database that --notion-repair-database works on, or None after printing the error."""
+    from aa_auto_sdr.output.notion_client_guard import resolve_notion_database_id
+
+    database_id = resolve_notion_database_id(
+        cli_override=getattr(ns, "notion_registry_database", None),
+        disabled=False,
+    )
+    if not database_id:
+        print(
+            "error: --notion-repair-database requires NOTION_REGISTRY_DATABASE_ID or --notion-registry-database",
+            file=sys.stderr,
+        )
+        return None
+    return database_id
+
+
 def _validate_notion_modifiers(ns: argparse.Namespace) -> int:
     """Reject mutually-incompatible Notion flag combinations.
 
@@ -572,7 +623,7 @@ def _validate_notion_modifiers(ns: argparse.Namespace) -> int:
       - --notion-company requires a notion mode
       - --yes (for notion) requires --notion-prune-orphans or --notion-repair-database
     """
-    in_notion_mode = getattr(ns, "format", None) == "notion" or bool(getattr(ns, "push_to_notion", None))
+    in_notion_mode = getattr(ns, "format", None) == "notion" or getattr(ns, "push_to_notion", None) is not None
     repair = bool(getattr(ns, "notion_repair_database", False))
     create = bool(getattr(ns, "notion_create_database", False))
 
@@ -585,7 +636,7 @@ def _validate_notion_modifiers(ns: argparse.Namespace) -> int:
         return int(ExitCode.USAGE)
 
     # v1.19.0 — mutual rejection of the two registry flags.
-    if getattr(ns, "notion_registry_database", None) and getattr(ns, "no_notion_registry", False):
+    if getattr(ns, "notion_registry_database", None) is not None and getattr(ns, "no_notion_registry", False):
         print(
             "error: --notion-registry-database and --no-notion-registry cannot be combined",
             file=sys.stderr,
@@ -597,7 +648,8 @@ def _validate_notion_modifiers(ns: argparse.Namespace) -> int:
     # --notion-create-database legitimately consume --notion-registry-database
     # (repair as its database-id source; create to detect an already-configured
     # registry for the warn-but-proceed signal) without entering in_notion_mode.
-    if getattr(ns, "notion_registry_database", None) and not in_notion_mode and not repair and not create:
+    has_registry = getattr(ns, "notion_registry_database", None) is not None
+    if has_registry and not in_notion_mode and not repair and not create:
         print(
             "error: --notion-registry-database requires --format notion or --push-to-notion",
             file=sys.stderr,
@@ -628,19 +680,8 @@ def _validate_notion_modifiers(ns: argparse.Namespace) -> int:
         if rc != int(ExitCode.OK):
             return rc
 
-    if repair:
-        from aa_auto_sdr.output.notion_client_guard import resolve_notion_database_id
-
-        db_id = resolve_notion_database_id(
-            cli_override=getattr(ns, "notion_registry_database", None),
-            disabled=False,
-        )
-        if not db_id:
-            print(
-                "error: --notion-repair-database requires NOTION_REGISTRY_DATABASE_ID or --notion-registry-database",
-                file=sys.stderr,
-            )
-            return int(ExitCode.USAGE)
+    if repair and _repair_database_id(ns) is None:
+        return int(ExitCode.USAGE)
 
     # v1.21.0 — --notion-create-database is a standalone mode (see
     # _reject_standalone_mode_conflicts).
@@ -649,7 +690,7 @@ def _validate_notion_modifiers(ns: argparse.Namespace) -> int:
         if rc != int(ExitCode.OK):
             return rc
 
-    if getattr(ns, "notion_company", None) and not (in_notion_mode or repair):
+    if getattr(ns, "notion_company", None) is not None and not (in_notion_mode or repair):
         print(
             "error: --notion-company requires --format notion, --push-to-notion, or --notion-repair-database",
             file=sys.stderr,
@@ -666,9 +707,9 @@ def _validate_notion_modifiers(ns: argparse.Namespace) -> int:
         has_snapshot_prune = bool(getattr(ns, "prune_snapshots", False))
         notion_flags_only = (
             in_notion_mode
-            or bool(getattr(ns, "notion_registry_database", None))
+            or has_registry
             or bool(getattr(ns, "no_notion_registry", False))
-            or bool(getattr(ns, "notion_company", None))
+            or getattr(ns, "notion_company", None) is not None
         )
         if notion_flags_only and not has_snapshot_prune:
             print(
@@ -680,8 +721,10 @@ def _validate_notion_modifiers(ns: argparse.Namespace) -> int:
     return int(ExitCode.OK)
 
 
-def _reject_flag_like_identifiers(ns: argparse.Namespace) -> int:
-    """Reject a report-suite identifier that starts with ``--``.
+def _reject_bad_identifiers(ns: argparse.Namespace) -> int:
+    """Reject a report-suite identifier that is empty or starts with ``--``.
+
+    An empty one mostly comes from an unset shell variable.
 
     argparse reads a token with a space in it, like ``"--completion bash"``,
     as a positional value even when it starts with ``--``. Without this check
@@ -705,10 +748,12 @@ def _reject_flag_like_identifiers(ns: argparse.Namespace) -> int:
         if isinstance(value, str):
             candidates.append(value)
     for value in candidates:
-        if value.startswith("--"):
+        if value.startswith("--") or not value.strip():
             message = (
                 f"identifier '{value}' looks like a flag; pass the flag and its value as "
                 "separate arguments (do not quote them together)"
+                if value.strip()
+                else "a report suite identifier is empty; check that the variable it comes from is set"
             )
             if is_stdout_path(getattr(ns, "output", None)):
                 from aa_auto_sdr.output.error_envelope import emit_error_envelope
@@ -730,7 +775,8 @@ def _explicit_format(ns: argparse.Namespace, argv: list[str]) -> str | None:
 
     if getattr(ns, "agent_mode", False) and not _option_was_explicit("--format", argv):
         return None
-    return ns.format
+    explicit: str | None = ns.format
+    return explicit
 
 
 def run(argv: list[str]) -> int:
@@ -738,13 +784,21 @@ def run(argv: list[str]) -> int:
 
     The path is module state in `core.credentials`. Clearing it here keeps a
     second `run()` call in the same process, or a caller that uses the lookup
-    after `run()`, from reading the `--config` file of an earlier run."""
-    from aa_auto_sdr.core import credentials
+    after `run()`, from reading the `--config` file of an earlier run.
 
+    The printed notices, the timings and the color theme are module state too.
+    Each run starts without those of an earlier one."""
+    from aa_auto_sdr.core import colors, credentials, notices, timings
+
+    notices.reset()
+    timings.disable()
+    timings.clear()
+    colors.set_theme("default")
     try:
         return _run(argv)
     finally:
         credentials.set_config_path(None)
+        hide_values({})
 
 
 def _early_error(ns: argparse.Namespace, message: str, exit_code: int, *, code: str | None = None) -> int:
@@ -764,6 +818,44 @@ def _early_error(ns: argparse.Namespace, message: str, exit_code: int, *, code: 
     elif not code:
         print(f"error: {message}", file=sys.stderr)
     return exit_code
+
+
+_INTERRUPTED = 130  # the shell's code for Ctrl+C
+
+
+def _uses_error_envelope(ns: argparse.Namespace) -> bool:
+    """True for a run that promises the JSON error envelope: a comparison, an
+    offline render or one generated SDR, with its result on stdout."""
+    return is_stdout_path(ns.output) and (
+        ns.diff is not None
+        or ns.compare_with_prev
+        or ns.render_from is not None
+        or not (_non_generating_action_selected(ns) or ns.watch or ns.batch or len(ns.rsids) > 1)
+    )
+
+
+def _unhandled_exit_code(exc: BaseException) -> int | None:
+    """The exit code of an error that no command handled.
+
+    None means a bug in the tool, which keeps its traceback."""
+    if isinstance(exc, KeyboardInterrupt):
+        return _INTERRUPTED
+    if isinstance(exc, AaAutoSdrError):
+        return exc.exit_code.value
+    return ExitCode.OUTPUT.value if isinstance(exc, OSError) else None
+
+
+def _report_unhandled(ns: argparse.Namespace, exc: BaseException, exit_code: int) -> None:
+    """Print an error that no command handled, in the form that the run promises."""
+    if exit_code == _INTERRUPTED:
+        exc = KeyboardInterrupt("cancelled")
+    if _uses_error_envelope(ns):
+        from aa_auto_sdr.output.error_envelope import emit_error_envelope
+
+        emit_error_envelope(exc, exit_code)
+    else:
+        text = str(exc) if exit_code == _INTERRUPTED else f"error: {exc}"
+        print(redact_text(text), file=sys.stderr, flush=True)
 
 
 def _run(argv: list[str]) -> int:
@@ -792,8 +884,14 @@ def _run(argv: list[str]) -> int:
     ns = parser.parse_args(argv)
     _apply_agent_mode_defaults(ns, argv, known_long_options=_configured_long_options(parser))
 
+    # An identifier that is given twice is one suite, for every command. A
+    # command that takes names also drops a name and an RSID of one suite.
+    ns.rsids = list(dict.fromkeys(ns.rsids))
+    if ns.batch:
+        ns.batch = list(dict.fromkeys(ns.batch))
+
     # A flag passed as one quoted token must not reach credential resolution.
-    rc = _reject_flag_like_identifiers(ns)
+    rc = _reject_bad_identifiers(ns)
     if rc != ExitCode.OK.value:
         return rc
 
@@ -804,7 +902,8 @@ def _run(argv: list[str]) -> int:
 
     # --config and --profile both name the credential, so giving both is an
     # error. Checked before any command so that no lookup runs with both set.
-    if ns.config and ns.profile:
+    # An empty --config counts as not given; the credential lookup warns about it.
+    if ns.config not in (None, "") and ns.profile is not None:
         message = "--profile and --config cannot be used together. Give one of them."
         if (ns.show_config or ns.config_status) and _explicit_format(ns, argv) == "json":
             # The config check reports this problem in its JSON too, as it does every other one.
@@ -814,7 +913,7 @@ def _run(argv: list[str]) -> int:
         return _early_error(ns, message, ExitCode.USAGE.value, code="profile_and_config_both_given")
     # --profile-test names a profile too, so the message names the option the person typed.
     # An empty name still counts as the option being given.
-    if ns.config and ns.profile_test is not None:
+    if ns.config not in (None, "") and ns.profile_test is not None:
         message = "--profile-test and --config cannot be used together. Give one of them."
         return _early_error(ns, message, ExitCode.USAGE.value, code="profile_and_config_both_given")
     from aa_auto_sdr.core import credentials
@@ -884,19 +983,24 @@ def _run(argv: list[str]) -> int:
     agent_mode = getattr(ns, "agent_mode", False)
     try:
         exit_code = _dispatch(ns, parser, argv)
-    except Exception as exc:
+    except (Exception, KeyboardInterrupt) as exc:
+        unhandled_code = _unhandled_exit_code(exc)
         duration_ms = int((time.monotonic() - started) * 1000)
         logger.error(
             "run_failure error_class=%s",
             type(exc).__name__,
             extra={
-                "exit_code": ExitCode.GENERIC.value,
+                "exit_code": ExitCode.GENERIC.value if unhandled_code is None else unhandled_code,
                 "error_class": type(exc).__name__,
                 "duration_ms": duration_ms,
                 "agent_mode": agent_mode,
             },
         )
-        raise
+        if unhandled_code is None:
+            raise
+        # Last, so that the error is the last line on stderr.
+        _report_unhandled(ns, exc, unhandled_code)
+        return unhandled_code
     duration_ms = int((time.monotonic() - started) * 1000)
     logger.info(
         "run_complete exit_code=%s duration_ms=%s",
@@ -922,6 +1026,7 @@ def _dispatch(ns: argparse.Namespace, parser: argparse.ArgumentParser, argv: lis
 
     for validate in (
         _validate_watch_modifiers,
+        _validate_dry_run,
         _validate_git_modifiers,
         _validate_template_modifiers,
         _validate_notion_modifiers,
@@ -957,15 +1062,18 @@ def _dispatch(ns: argparse.Namespace, parser: argparse.ArgumentParser, argv: lis
 
 def _run_notion_command(ns: argparse.Namespace, argv: list[str]) -> int | None:
     """The Notion commands: publish a saved SDR, and maintain the registry."""
+    notion_action = ns.notion_prune_orphans or ns.notion_repair_database or ns.notion_create_database
+    if ns.push_to_notion is not None or notion_action or ns.notion_print_database_schema:
+        rc = _reject_push_to_notion_conflicts(ns) if ns.push_to_notion is not None else int(ExitCode.OK)
+        rc = rc or _reject_quality_flags(ns)
+        if rc != int(ExitCode.OK):
+            return rc
+
     # v1.18.0 — --push-to-notion is a top-level mode. Dispatch before any
     # generate/discovery branch so it short-circuits cleanly. Registry path
     # falls back to the input file's parent dir when --output-dir is left at
     # its default of CWD; explicit --output-dir wins.
-    if getattr(ns, "push_to_notion", None):
-        rc = _reject_push_to_notion_conflicts(ns)
-        if rc != int(ExitCode.OK):
-            return rc
-
+    if ns.push_to_notion is not None:
         from aa_auto_sdr.cli.commands.push_to_notion import run_push_to_notion
 
         # Detect explicit --output-dir from argv rather than comparing the
@@ -1001,9 +1109,10 @@ def _run_notion_command(ns: argparse.Namespace, argv: list[str]) -> int | None:
 
     if getattr(ns, "notion_repair_database", False):
         from aa_auto_sdr.cli.commands.notion_repair import run_notion_repair_database
-        from aa_auto_sdr.output.notion_client_guard import resolve_notion_database_id
 
-        db_id = resolve_notion_database_id(cli_override=getattr(ns, "notion_registry_database", None), disabled=False)
+        db_id = _repair_database_id(ns)
+        if db_id is None:
+            return int(ExitCode.USAGE)
         return run_notion_repair_database(db_id, dry_run=not getattr(ns, "yes", False))
 
     if getattr(ns, "notion_create_database", False):
@@ -1058,9 +1167,8 @@ def _check_positionals(ns: argparse.Namespace, argv: list[str]) -> int | None:  
         ("profile_show", "--profile-show"),
     )
     for attr, flag in _inline_id_actions:
-        # An empty profile name is still the option being given.
-        given = getattr(ns, attr) is not None if attr.startswith("profile_") else bool(getattr(ns, attr))
-        if given and rsids:
+        # An empty value is still the option being given.
+        if getattr(ns, attr) is not None and rsids:
             print(
                 f"error: {flag} takes its RSID inline; extra positional arguments are not supported",
                 file=sys.stderr,
@@ -1106,38 +1214,9 @@ def _apply_quality_options(ns: argparse.Namespace, argv: list[str]) -> int | Non
             },
         )
 
-    # v1.12.0 — reject quality flags outside SDR generation (per spec §3.9).
-    _non_sdr_actions = (
-        getattr(ns, "stats", False),
-        getattr(ns, "inventory_summary", False),
-        getattr(ns, "describe_reportsuite", None),
-        getattr(ns, "list_reportsuites", False),
-        getattr(ns, "list_virtual_reportsuites", False),
-        getattr(ns, "list_metrics", None),
-        getattr(ns, "list_dimensions", None),
-        getattr(ns, "list_segments", None),
-        getattr(ns, "list_calculated_metrics", None),
-        getattr(ns, "list_classification_datasets", None),
-        getattr(ns, "diff", None),
-        getattr(ns, "compare_with_prev", False),
-        getattr(ns, "trending_window", None),
-        getattr(ns, "interactive", False),
-        getattr(ns, "list_snapshots", False),
-        getattr(ns, "prune_snapshots", False),
-    )
-    _quality_flags_set = bool(
-        getattr(ns, "fail_on_quality", None)
-        or getattr(ns, "quality_report", None)
-        or getattr(ns, "quality_policy", None),
-    )
-    if any(_non_sdr_actions) and _quality_flags_set:
-        print(
-            "error: --quality-report / --quality-policy / --fail-on-quality require "
-            "single-RSID or --batch SDR generation; not valid with list/inspect/diff/trending/snapshot actions.",
-            file=sys.stderr,
-            flush=True,
-        )
-        return ExitCode.USAGE.value
+    rc = _reject_quality_flags(ns)
+    if rc != int(ExitCode.OK):
+        return rc
 
     _apply_quality_auto_enable(ns)
     return None
@@ -1177,7 +1256,7 @@ def _run_report_command(ns: argparse.Namespace, argv: list[str]) -> int | None:
         )
 
     # v1.13.0 — trending-window action
-    if ns.trending_window:
+    if ns.trending_window is not None:
         from aa_auto_sdr.cli.commands import trending as trending_cmd
 
         # `ns.ignore_fields` is a CSV string (parser stores it as-is); split
@@ -1328,7 +1407,7 @@ def _run_discovery_command(ns: argparse.Namespace, argv: list[str]) -> int | Non
         from aa_auto_sdr.cli.commands import discovery as discovery_cmd
 
         return discovery_cmd.run_list_virtual_reportsuites(**_list_options(ns, argv))
-    if ns.describe_reportsuite:
+    if ns.describe_reportsuite is not None:
         from aa_auto_sdr.cli.commands import inspect as inspect_cmd
 
         return inspect_cmd.run_describe_reportsuite(
@@ -1349,11 +1428,12 @@ def _run_discovery_command(ns: argparse.Namespace, argv: list[str]) -> int | Non
     )
     for attr, fn_name in list_inspect_actions:
         identifier = getattr(ns, attr)
-        if identifier:
+        if identifier is not None:
             from aa_auto_sdr.cli.commands import inspect as inspect_cmd
 
             handler = getattr(inspect_cmd, fn_name)
-            return handler(identifier=identifier, name_match=ns.name_match, **_list_options(ns, argv))
+            code: int = handler(identifier=identifier, name_match=ns.name_match, **_list_options(ns, argv))
+            return code
     return None
 
 
@@ -1376,11 +1456,8 @@ def _run_generation(ns: argparse.Namespace, parser: argparse.ArgumentParser, arg
     rsids: list[str] = list(ns.rsids)
     # v1.2.1 — both want stdout: reject before any work happens.
     if ns.run_summary_json == "-" and ns.output == "-":
-        print(
-            "error: --run-summary-json - and --output - both want stdout (use a path for one)",
-            file=sys.stderr,
-            flush=True,
-        )
+        error = OutputError("--run-summary-json - and --output - both want stdout (use a path for one)")
+        _report_unhandled(ns, error, ExitCode.OUTPUT.value)
         return ExitCode.OUTPUT.value
 
     # Combine explicit --batch flag with positional RSIDs into a single list.

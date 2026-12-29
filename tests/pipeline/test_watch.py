@@ -1205,7 +1205,7 @@ def test_notion_missing_pending_path_warns_and_retries_next_cycle(monkeypatch, t
 
         def publish(self, *, snapshot_path: Path, rsid: str) -> None:
             self.calls.append(snapshot_path)
-            snapshot_path.read_text()
+            snapshot_path.read_text(encoding="utf-8")
 
     publisher = Publisher()
     with caplog.at_level("WARNING"):

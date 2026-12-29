@@ -13,7 +13,7 @@ from aa_auto_sdr.core.exit_codes import ExitCode
 
 def _touch(path: Path) -> Path:
     path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_text("{}")
+    path.write_text("{}", encoding="utf-8")
     return path
 
 

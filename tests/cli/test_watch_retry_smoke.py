@@ -184,8 +184,11 @@ def test_watch_permanent_failure_bypasses_retries(sdk, capsys, stage, error, boo
 def test_watch_control_flow_stops_without_retry(sdk, capsys, stage, error):
     target = _target(sdk, stage)
     target.side_effect = error
-    with pytest.raises(type(error)):
-        invoke(sdk, ["--max-retries", "6"])
+    if isinstance(error, KeyboardInterrupt):
+        assert invoke(sdk, ["--max-retries", "6"]) == 130
+    else:
+        with pytest.raises(SystemExit):
+            invoke(sdk, ["--max-retries", "6"])
     assert events(capsys) == []
     assert target.call_count == 1
     assert sdk.sleeps == []

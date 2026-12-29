@@ -139,8 +139,10 @@ def document_to_envelope(doc: SdrDocument, *, payload: dict[str, Any] | None = N
     return envelope
 
 
-def validate_envelope(env: dict[str, Any]) -> None:
-    """Raise SnapshotSchemaError if `env` is not a valid v1-v5 envelope.
+def validate_envelope(env: Any) -> dict[str, Any]:
+    """Return `env` as an envelope, or raise SnapshotSchemaError if it is not a valid v1-v5 one.
+
+    `env` is parsed JSON of any shape. The returned object is `env` itself.
 
     v1 envelopes do not require `degraded_components` / `partial_components`
     keys; this function defaults them in-memory (disk file unchanged) so every
@@ -241,6 +243,7 @@ def validate_envelope(env: dict[str, Any]) -> None:
         quality.setdefault("summary", {"by_severity": {}, "total": 0, "verdict": "n/a"})
     if captured_before(env, LEGACY_NAN_FIXED_IN):
         _scrub_legacy_nan(components)
+    return env
 
 
 # Model per row kind, for the field types the legacy "nan" scrub needs.

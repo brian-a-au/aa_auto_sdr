@@ -1,6 +1,6 @@
 # Logging
 
-User-facing reference for `aa_auto_sdr` log output. Invocations that reach logging setup write a per-run log file under `./logs/` (relative to the working directory). Argument-parsing failures and invalid sampling-option combinations exit before logging setup and do not create a run log. Standalone fast-path entries (`--version`, `--help`, `--exit-codes`, `--explain-exit-code`, `--completion`) also skip logging.
+User-facing reference for `aa_auto_sdr` log output. Invocations that reach logging setup write a per-run log file under `./logs/` (relative to the working directory). Argument-parsing failures and invalid sampling-option combinations exit before logging setup and do not create a run log. Standalone fast-path entries (`--version`, `--help`, `--exit-codes`, `--explain-exit-code`, `--completion`, `--notion-print-database-schema`) also skip logging.
 
 For the internal logger-call contract (canonical event names, required extras, vocabulary meta-test), see [`LOGGING_STYLE.md`](LOGGING_STYLE.md).
 
@@ -45,16 +45,16 @@ full canonical vocabulary and the binding contract.
 
 | Event | Level | Source | Meaning |
 |---|---|---|---|
-| `run_start` | INFO | `cli/main.py` | Top-level invocation begins. Carries `run_mode`, `argv_summary`. |
-| `run_complete` | INFO | `cli/main.py` | Top-level invocation succeeded. Carries `exit_code`, `duration_ms`. |
-| `run_failure` | ERROR | `cli/main.py` | Top-level exception escaped command dispatch. Carries `exit_code`, `error_class`. |
+| `run_start` | INFO | `cli/main.py` | Top-level invocation begins. Carries `run_mode`, `argv_summary`, `agent_mode`. |
+| `run_complete` | INFO | `cli/main.py` | Top-level invocation succeeded. Carries `exit_code`, `duration_ms`, `agent_mode`. |
+| `run_failure` | ERROR | `cli/main.py` | Top-level exception escaped command dispatch. Carries `exit_code`, `error_class`, `duration_ms`, `agent_mode`. |
 | `rsid_start` | INFO | `pipeline/batch.py` | Per-RSID processing begins. Carries `rsid`, `batch_id`. |
-| `rsid_complete` | INFO | `pipeline/batch.py` | Per-RSID processing succeeded. Carries `rsid`, `batch_id`, `duration_ms`, `count`. |
-| `rsid_failure` | ERROR | `pipeline/batch.py` | Per-RSID processing failed (continue-on-error swallowed it). Carries `rsid`, `batch_id`, `exit_code`, `error_class`. |
+| `rsid_complete` | INFO | `pipeline/batch.py` | Per-RSID processing succeeded. Carries `rsid`, `batch_id`, `duration_ms`, `count`, plus `worker_id` in a parallel batch. |
+| `rsid_failure` | ERROR | `pipeline/batch.py` | Per-RSID processing failed (continue-on-error swallowed it). Carries `rsid`, `batch_id`, `exit_code`, `error_class`, plus `worker_id` in a parallel batch. |
 | `auth_failure` | ERROR | `api/client.py` | Credentials bootstrap failed. Carries `error_class`, `reason`. |
 | `snapshot_save` | INFO | `snapshot/store.py` | Snapshot persisted to disk. Carries `snapshot_id`, `rsid`, `output_path`, `count`, `duration_ms`. |
-| `component_fetch` | INFO | `api/fetch.py` | Per-component AA fetch returned. Carries `rsid`, `component_type` (one of: dimension/metric/segment/calculated_metric/virtual_report_suite/classification), `count`, `duration_ms`. |
-| `output_write` | INFO | `output/writers/*` | Output file written. Carries `format` (one of: excel/csv/json/html/markdown/excel-template/notion/ossie), `output_path`, `count` (1 for excel/json/html/markdown/excel-template/notion, 2 for ossie, 7 for csv), `duration_ms`, `rsid`. |
+| `component_fetch` | INFO | `api/fetch.py` | Per-component AA fetch returned. Carries `rsid`, `component_type` (one of: dimension/metric/segment/calculated_metric/virtual_report_suite/classification), `count`, `duration_ms`, plus `expansion_level` for virtual report suites. |
+| `output_write` | INFO | `output/writers/*` | Output file written. Carries `format` (one of: excel/csv/json/html/markdown/excel-template/notion/ossie), `output_path`, `count` (1 for excel/json/html/markdown/excel-template/notion, 2 for ossie, 10 for csv, 11 with a quality audit), `duration_ms`, `rsid`, plus `notion_page_id` for notion. |
 
 ## Per-RSID instrumentation
 
@@ -78,10 +78,10 @@ grep "component_fetch" logs/SDR_*.log | grep duration_ms=$(seq -s'\|' 1000 5000)
 
 ```
 2026-05-06 12:35:01 - aa_auto_sdr.output.writers.excel - INFO - output_write format=excel output_path=output/demo.prod.xlsx count=1 duration_ms=820
-2026-05-06 12:35:02 - aa_auto_sdr.output.writers.csv - INFO - output_write format=csv output_path=output/demo.prod_summary.csv count=8 duration_ms=140
+2026-05-06 12:35:02 - aa_auto_sdr.output.writers.csv - INFO - output_write format=csv output_path=output/demo.prod.summary.csv count=10 duration_ms=140
 ```
 
-CSV emits ONE record with `count=7` (the writer produces a summary file plus six per-component files); other formats emit `count=1`. To verify the run wrote everything expected:
+CSV emits ONE record with `count=10`: six per-component files, the summary, coverage and references files, and the manifest. A quality audit adds one more file. Ossie emits `count=2`, and the other formats emit `count=1`. To verify the run wrote everything expected:
 
 ```
 grep "output_write" logs/SDR_*.log
@@ -95,9 +95,10 @@ Commands that resolve Adobe credentials, such as generation and profile tests, l
 2026-05-06 12:34:55 - aa_auto_sdr.core.credentials - INFO - creds_resolved source=env
 ```
 
-The four `creds_source` values are:
+The five `creds_source` values are:
 
 - `profile:<name>` — a named profile under `~/.aa/orgs/<name>/`
+- `config:<path>` — the file given with `--config`
 - `env` — environment variables (`ORG_ID`, `CLIENT_ID`, `SECRET`, `SCOPES`)
 - `.env` — a `.env` file in the working directory
 - `config.json` — a `config.json` file in the working directory

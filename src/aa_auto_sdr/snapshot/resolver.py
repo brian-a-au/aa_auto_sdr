@@ -16,12 +16,13 @@ from __future__ import annotations
 import json
 import logging
 import os
+from collections.abc import Iterator
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
-from aa_auto_sdr.core.exceptions import SnapshotError, SnapshotResolveError
-from aa_auto_sdr.core.json_io import read_json
+from aa_auto_sdr.core.exceptions import SnapshotError, SnapshotResolveError, SnapshotSchemaError
+from aa_auto_sdr.core.json_io import parse_json, read_json
 from aa_auto_sdr.snapshot.git import git_show
 from aa_auto_sdr.snapshot.schema import validate_envelope
 
@@ -85,7 +86,7 @@ def _dispatch(
     if "@" in token and not _looks_like_path(token):
         env, path = _resolve_rsid_at(token, profile_snapshot_dir=profile_snapshot_dir)
         return env, str(path)
-    path = Path(token).expanduser()
+    path = Path(os.path.expanduser(token))
     if os.path.exists(path):
         env = _resolve_path(path)
         return env, str(path)
@@ -127,8 +128,15 @@ def _resolve_path(path: Path) -> dict[str, Any]:
         raise SnapshotResolveError(f"snapshot file {path} is not valid UTF-8: {exc}") from exc
     except OSError as exc:
         raise SnapshotResolveError(f"could not read snapshot file {path}: {exc}") from exc
-    validate_envelope(env)
-    return env
+    return _validated(env, str(path))
+
+
+def _validated(env: Any, source: str) -> dict[str, Any]:
+    """`validate_envelope`, with an error that names the file: a diff reads two."""
+    try:
+        return validate_envelope(env)
+    except SnapshotSchemaError as exc:
+        raise exc.__class__(f"snapshot {source}: {exc}") from exc
 
 
 def _snapshot_files(rs_dir: Path) -> list[Path]:
@@ -138,8 +146,9 @@ def _snapshot_files(rs_dir: Path) -> list[Path]:
     `baseline.json` is never read as the latest snapshot. When the folder
     holds no other files they are used, in name order."""
     from aa_auto_sdr.snapshot.retention import has_time_name
+    from aa_auto_sdr.snapshot.store import snapshot_files
 
-    files = sorted(rs_dir.glob("*.json")) if os.path.exists(rs_dir) else []
+    files = snapshot_files(rs_dir) if os.path.exists(rs_dir) else []
     return [path for path in files if has_time_name(path)] or files
 
 
@@ -181,11 +190,10 @@ def _resolve_git(token: str, *, repo_root: Path | None) -> dict[str, Any]:
     root = repo_root if repo_root is not None else Path.cwd()
     raw = git_show(ref=ref, path=path, repo_root=root)
     try:
-        env = json.loads(raw)
+        env = parse_json(raw)
     except json.JSONDecodeError as exc:
         raise SnapshotResolveError(f"{token} did not decode as JSON: {exc}") from exc
-    validate_envelope(env)
-    return env
+    return _validated(env, token)
 
 
 @dataclass(frozen=True, slots=True)
@@ -225,7 +233,7 @@ def resolve_covering_pair(rsid: str, *, snapshot_dir: Path | None) -> CoveringPa
     # next envelope, so an object address is not a stable key.
     loaded: list[Path] = []
 
-    def _candidates():
+    def _candidates() -> Iterator[dict[str, Any]]:
         # Older files that cannot be used are passed over (as watch does);
         # only the latest snapshot must load.
         for path in older:

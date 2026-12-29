@@ -3,7 +3,7 @@ block keeps the item lines that fit."""
 
 from __future__ import annotations
 
-from aa_auto_sdr.output.diff_renderers.pr_comment import render_pr_comment
+from aa_auto_sdr.output.diff_renderers.pr_comment import LENGTH_CAP, render_pr_comment
 from aa_auto_sdr.snapshot.models import (
     AddedRemovedItem,
     ComponentDiff,
@@ -46,9 +46,9 @@ def test_added_removed_modified_names_with_line_breaks_stay_on_one_line() -> Non
     opens, closes = _block_tag_lines(out)
     assert opens == closes
     assert not [ln for ln in out.splitlines() if ln.startswith("# Injected")]
-    assert out.count("- `s1` — Line one  </details> # Injected _(segments)_\n") == 1
+    assert out.count("- `s1` — Line one  &lt;/details> # Injected _(segments)_\n") == 1
     assert "- `s2` — Two lines here _(segments)_\n" in out
-    assert out.count("- `s3` — Line one  </details> # Injected _(segments)_\n") == 1
+    assert out.count("- `s3` — Line one  &lt;/details> # Injected _(segments)_\n") == 1
 
 
 def test_name_without_line_breaks_renders_as_before() -> None:
@@ -62,8 +62,6 @@ _BANNER = "\n\n*(truncated — additional changes not shown; pipe full diff to a
 
 
 def test_oversized_added_block_keeps_the_items_that_fit() -> None:
-    from aa_auto_sdr.output.diff_renderers.pr_comment import LENGTH_CAP
-
     big = ComponentDiff(
         component_type="segments",
         added=[AddedRemovedItem(id=f"s{i}", name="n" * 50) for i in range(2000)],
@@ -81,8 +79,6 @@ def test_oversized_added_block_keeps_the_items_that_fit() -> None:
 
 
 def test_oversized_modified_block_cuts_whole_items_with_their_deltas() -> None:
-    from aa_auto_sdr.output.diff_renderers.pr_comment import LENGTH_CAP
-
     big = ComponentDiff(
         component_type="metrics",
         modified=[
@@ -120,8 +116,6 @@ def test_block_that_fits_alone_is_still_dropped_whole() -> None:
 
 def _legacy_cut(body: str) -> str:
     """The cut before oversized blocks kept their items."""
-    from aa_auto_sdr.output.diff_renderers.pr_comment import LENGTH_CAP
-
     truncated = body[: LENGTH_CAP - 200]
     last_close = truncated.rfind("</details>")
     if last_close >= 0:
@@ -152,15 +146,14 @@ def test_cut_outside_any_block_is_unchanged(monkeypatch) -> None:
     assert out == _legacy_cut(_uncapped(report, monkeypatch))
 
 
-def test_block_whose_first_item_does_not_fit_is_cut_as_before(monkeypatch) -> None:
-    """One modified item larger than the cap: no whole item fits, so the
-    block is dropped at the last `</details>` as before."""
+def test_block_whose_first_item_does_not_fit_shows_the_first_lines_of_it() -> None:
+    """One modified item larger than the cap: its first changes are shown, not nothing."""
     huge = ModifiedItem(id="m1", name="M1", deltas=[FieldDelta(f"f{i}", "a" * 300, "b" * 300) for i in range(200)])
     report = _report(ComponentDiff(component_type="metrics", modified=[huge]))
     out = render_pr_comment(report)
-    assert "Modified components" not in out
-    assert "Component breakdown" in out
-    assert out == _legacy_cut(_uncapped(report, monkeypatch))
+    assert "- `m1` — M1 _(metrics)_\n  - `f0`: `aaa" in out
+    assert out.endswith("`\n</details>" + _BANNER)
+    assert len(out) <= LENGTH_CAP
 
 
 def test_block_that_fits_alone_matches_the_old_cut(monkeypatch) -> None:

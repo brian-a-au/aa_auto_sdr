@@ -13,12 +13,14 @@ both names exactly as they are, or PyPI rejects the upload.
 
 ## What the workflow does
 
-The workflow has four jobs.
+The workflow has these jobs, in this order. The first three also run for a
+manual run, which publishes nothing.
 
-1. `build` runs for a tag push and for a manual run. It does the following:
-   - Runs `ruff check`, `ruff format --check`, `uv lock --check`, and
-     `scripts/check_version_sync.py`.
-   - Runs the full test suite on Python 3.14.
+1. `checks` runs `ruff check`, `ruff format --check`, `mypy`,
+   `uv lock --check`, `scripts/check_version_sync.py`, and the full test suite
+   on Python 3.14.
+2. `build` runs when `checks` passed. It installs no development package. It
+   does the following:
    - For a tag push, checks that the tag is `v` plus the version in
      `src/aa_auto_sdr/core/version.py`, and that the tagged commit is on
      `main`.
@@ -29,20 +31,21 @@ The workflow has four jobs.
    - Takes the release notes from the version's section in `CHANGELOG.md`. The
      job fails if that section is missing or empty.
    - Builds the wheel and the source package with `uv build`.
-   - Checks that the packaged README has no relative links, with
-     `scripts/check_distribution_readme_links.py`.
-   - Installs the wheel into a new environment on every supported Python, and
-     runs `--help`, `--exit-codes`, and `-V`. The `-V` output must show the
-     version.
    - Writes `SHA256SUMS` and stores the packages, the sums, and the release
      notes as the `dist` artifact.
-2. `publish` runs only for a tag push, and only when `build` passed. It runs
-   in the `pypi` environment, which has no required reviewer. It checks the
-   sums and uploads the same packages that `build` made to PyPI.
-3. `github-release` runs after `publish`. It checks the sums and creates the
+3. `check-dist` checks the packages that `build` made:
+   - The packaged README has no relative links, with
+     `scripts/check_distribution_readme_links.py`.
+   - The wheel installs into a new environment on every supported Python, and
+     `--help`, `--exit-codes`, and `-V` run. The `-V` output must show the
+     version.
+4. `publish` runs only for a tag push, and only when `build` and `check-dist`
+   passed. It runs in the `pypi` environment, which has no required reviewer.
+   It checks the sums and uploads the same packages that `build` made to PyPI.
+5. `github-release` runs after `publish`. It checks the sums and creates the
    GitHub Release. The release body is the `CHANGELOG.md` section, and the
    wheel, the source package, and `SHA256SUMS` are attached.
-4. `verify-release` runs after `github-release`. It checks what was published:
+6. `verify-release` runs after `github-release`. It checks what was published:
    - The SHA-256 digests on PyPI equal the built files.
    - The GitHub Release holds the built files and `SHA256SUMS`, and the
      digests match.

@@ -17,9 +17,9 @@ import time
 import warnings
 from collections.abc import Sequence
 from pathlib import Path
-from typing import Any
+from typing import IO, Any
 
-from aa_auto_sdr.core.atomic_io import atomic_write_path
+from aa_auto_sdr.core.atomic_io import atomic_write_built
 from aa_auto_sdr.output._helpers import (
     REFERENCE_HEADINGS,
     component_headers,
@@ -54,7 +54,7 @@ _FAMILY_SHEETS: dict[str, str] = {
 _MAX_ROWS = 2**20
 _MAX_COLS = 2**14
 # Excel's cell limit. xlsxwriter truncates longer strings; the writer warns.
-_CELL_MAX_CHARS = 32767
+CELL_MAX_CHARS = 32767
 
 
 class ExcelWriter:
@@ -66,7 +66,7 @@ class ExcelWriter:
 
         target.parent.mkdir(parents=True, exist_ok=True)
 
-        def serialize(staged: Path) -> None:
+        def build(workbook_file: IO[bytes]) -> None:
             import xlsxwriter
             from xlsxwriter.exceptions import FileCreateError
 
@@ -75,7 +75,7 @@ class ExcelWriter:
                 # leading-`=` string (user-authored component names) into a LIVE
                 # formula cell, and URL-looking strings into hyperlinks.
                 with xlsxwriter.Workbook(
-                    str(staged),
+                    workbook_file,
                     {"strings_to_formulas": False, "strings_to_urls": False},
                 ) as book:
                     _write_sheet(book, "Summary", ["Field", "Value"], _summary_rows(doc))
@@ -96,7 +96,7 @@ class ExcelWriter:
                 cause = exc.args[0] if exc.args else None
                 raise (cause if isinstance(cause, OSError) else OSError(str(exc))) from exc
 
-        atomic_write_path(target, serialize)
+        atomic_write_built(target, build)
         duration_ms = int((time.monotonic() - started) * 1000)
         logger.info(
             "output_write format=excel output_path=%s count=1 duration_ms=%s",
@@ -142,8 +142,8 @@ def _write_table(ws: Any, start_row: int, headers: Sequence[Any], rows: Sequence
             value = row[col]
             if isinstance(value, str):
                 length = len(value)
-                if length > _CELL_MAX_CHARS:
-                    _warn_truncated()
+                if length > CELL_MAX_CHARS:
+                    warn_truncated()
                 if length:
                     write(row_idx, col, value)
             else:
@@ -158,15 +158,15 @@ def _write_table(ws: Any, start_row: int, headers: Sequence[Any], rows: Sequence
 
 def _write_cell(write: Any, row: int, col: int, value: Any) -> None:
     if isinstance(value, str):
-        if len(value) > _CELL_MAX_CHARS:
-            _warn_truncated()
+        if len(value) > CELL_MAX_CHARS:
+            warn_truncated()
         if value:
             write(row, col, value)
     elif value is not None:
         write(row, col, value)
 
 
-def _warn_truncated() -> None:
+def warn_truncated() -> None:
     warnings.warn("Cell contents too long, truncated to 32767 characters", UserWarning, stacklevel=2)
 
 

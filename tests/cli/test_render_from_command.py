@@ -65,13 +65,13 @@ def _built_doc() -> SdrDocument:
 
 def _write_sdr_json(doc: SdrDocument, path: Path) -> Path:
     path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_text(json.dumps(doc.to_dict(), indent=2, sort_keys=True))
+    path.write_text(json.dumps(doc.to_dict(), indent=2, sort_keys=True), encoding="utf-8")
     return path
 
 
 def _write_envelope(env: dict, path: Path) -> Path:
     path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_text(json.dumps(env, indent=2, sort_keys=True))
+    path.write_text(json.dumps(env, indent=2, sort_keys=True), encoding="utf-8")
     return path
 
 

@@ -80,7 +80,8 @@ def _write_envelope(
                 },
             },
             sort_keys=True,
-        )
+        ),
+        encoding="utf-8",
     )
     return path
 

@@ -89,7 +89,7 @@ def measure(args: argparse.Namespace) -> dict:
                     with self.lock:
                         self.vrs_calls += 1
                         self.simulated_http_pages += max(1, math.ceil(len(vrs) / 1000))
-                time.sleep(args.latency_ms / 1000)
+                time.sleep(args.latency_ms / 1000)  # noqa: TID251 — simulates network latency
                 if name == "getReportSuites" and "rsid_list" in _kwargs:
                     requested = _kwargs["rsid_list"]
                     if isinstance(requested, str):

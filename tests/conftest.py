@@ -1,8 +1,44 @@
 """Pytest fixtures and auto-marker classification."""
 
+import inspect
 import logging
+import os
+import subprocess
+import sys
+from collections.abc import Iterator, Mapping
+from pathlib import Path
 
 import pytest
+
+REPO = Path(__file__).resolve().parents[1]
+_STATE = pytest.StashKey[tuple[dict[str, str], str]]()
+
+
+def _process_state() -> tuple[dict[str, str], str]:
+    # pytest itself writes the name of the running test.
+    return {k: v for k, v in os.environ.items() if k != "PYTEST_CURRENT_TEST"}, os.getcwd()
+
+
+@pytest.hookimpl(wrapper=True, tryfirst=True)
+def pytest_runtest_setup(item: pytest.Item) -> Iterator[None]:
+    item.stash[_STATE] = _process_state()
+    yield
+
+
+@pytest.hookimpl(wrapper=True, tryfirst=True)
+def pytest_runtest_teardown(item: pytest.Item) -> Iterator[None]:
+    """Fail a test that leaves another environment or working folder behind.
+
+    The next test in the process would run with it, and pass or fail with the
+    order of the tests. This runs after ``monkeypatch`` has undone its changes."""
+    yield
+    before, after = item.stash[_STATE], _process_state()
+    if before != after:
+        os.environ.clear()
+        os.environ.update(before[0])
+        os.chdir(before[1])
+        changed = sorted({name for name, _ in before[0].items() ^ after[0].items()})
+        pytest.fail(f"the test left changes behind: {changed or 'working folder'}. Use monkeypatch.setenv or chdir.")
 
 
 @pytest.fixture(autouse=True)
@@ -42,21 +78,32 @@ def _clear_notion_data_source_cache() -> None:
         pass  # module not yet imported — nothing to clear
 
 
-_CREDENTIAL_VARIABLES = ("ORG_ID", "CLIENT_ID", "SECRET", "SCOPES", "AA_PROFILE")
+_CREDENTIAL_VARIABLES = ("ORG_ID", "CLIENT_ID", "SECRET", "SCOPES", "AA_PROFILE", "NOTION_TOKEN")
+# Every other variable that src/ reads. tests/meta/test_test_rules.py compares both lists with the code.
+_SETTING_VARIABLES = (
+    "GITHUB_STEP_SUMMARY",
+    "LOG_LEVEL",
+    "NO_COLOR",
+    "NOTION_PARENT_PAGE_ID",
+    "NOTION_REGISTRY_COMPANY",
+    "NOTION_REGISTRY_DATABASE_ID",
+)
 
 
 @pytest.fixture(autouse=True)
-def _hide_developer_credentials(monkeypatch: pytest.MonkeyPatch, tmp_path_factory: pytest.TempPathFactory) -> None:
+def _hide_developer_credentials(
+    monkeypatch: pytest.MonkeyPatch, tmp_path_factory: pytest.TempPathFactory
+) -> Iterator[None]:
     """Keep the developer's own credentials out of every test.
 
-    The credential variables are cleared, and HOME points at an empty
+    Every variable that the tool reads is cleared, and HOME points at an empty
     temporary folder, so no test reads a real profile under ``~/.aa``. The
     ``--config`` path and the printed-once notices are reset too, because
     tests share one process. A test that needs a source sets it itself.
     """
     from aa_auto_sdr.core import credentials, notices
 
-    for name in _CREDENTIAL_VARIABLES:
+    for name in (*_CREDENTIAL_VARIABLES, *_SETTING_VARIABLES):
         monkeypatch.delenv(name, raising=False)
     home = tmp_path_factory.mktemp("home")
     monkeypatch.setenv("HOME", str(home))
@@ -104,9 +151,62 @@ def _block_network(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(socket.socket, "connect_ex", guarded_connect_ex)
 
 
+# A child process has no socket guard. A proxy that nothing listens on stops its web requests.
+# Lower case, since that wins over upper case.
+_NO_WEB = dict.fromkeys(("http_proxy", "https_proxy", "all_proxy"), "http://127.0.0.1:9") | {"no_proxy": ""}
+
+
+def child_process_leaks(command: object, env: Mapping[str, str], cwd: Path) -> list[str]:
+    """What a Python child process of a test could see of the developer: credentials, home, checkout."""
+    parts = [str(part) for part in command] if isinstance(command, list | tuple) else str(command).split()
+    is_tool = bool(parts) and Path(parts[0]).stem.replace("-", "_") == "aa_auto_sdr"
+    if not (is_tool or (parts and parts[0] == sys.executable)):
+        return []  # git and other programs do not read Adobe credentials
+    # Both names on every system, so that a test which forgets the one of Windows fails here too.
+    homes = {Path(env.get(name, str(REAL_HOME))).resolve() for name in ("HOME", "USERPROFILE")}
+    leaks = [f"env has {name}" for name in _CREDENTIAL_VARIABLES if name in env and env[name] == REAL_ENV.get(name)]
+    if REAL_HOME in homes:
+        leaks.append("HOME is the real home")
+    # A script may run in the checkout. The tool may not: it reads config.json and .env there.
+    if (is_tool or "aa_auto_sdr" in parts) and cwd.resolve().is_relative_to(REPO):
+        leaks.append(f"cwd is in the checkout: {cwd}")
+    return leaks
+
+
+REAL_ENV = dict(os.environ)
+REAL_HOME = Path.home().resolve()
+
+
+@pytest.fixture(autouse=True)
+def _isolate_child_processes(_hide_developer_credentials: None, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Refuse to start a Python child process that could reach the developer's own data.
+
+    A child inherits the environment and the working folder that the fixtures
+    above set. A test that passes its own ``env=`` or ``cwd=`` can undo that."""
+    real_init = subprocess.Popen.__init__
+    signature = inspect.signature(real_init)
+
+    def guarded(self: subprocess.Popen, *args: object, **kwargs: object) -> None:
+        given = signature.bind(self, *args, **kwargs).arguments
+        env = dict(os.environ if given.get("env") is None else given["env"])
+        if leaks := child_process_leaks(given["args"], env, Path(given.get("cwd") or Path.cwd())):
+            raise RuntimeError(f"start the tool with a temporary HOME and cwd, without credentials: {leaks}")
+        given["env"] = env | _NO_WEB
+        given.pop("self")
+        real_init(self, **given)
+
+    monkeypatch.setattr(subprocess.Popen, "__init__", guarded)
+
+
+def pytest_addoption(parser: pytest.Parser) -> None:
+    parser.addoption("--reverse-order", action="store_true", help="run the tests in reverse order")
+
+
 def pytest_collection_modifyitems(config: pytest.Config, items: list[pytest.Item]) -> None:
     """Auto-apply `unit` marker to anything not otherwise marked."""
     other_markers = {"integration", "smoke", "e2e"}
     for item in items:
         if not any(m.name in other_markers for m in item.iter_markers()):
             item.add_marker(pytest.mark.unit)
+    if config.getoption("--reverse-order"):
+        items.reverse()

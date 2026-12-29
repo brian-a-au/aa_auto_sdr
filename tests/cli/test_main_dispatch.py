@@ -645,3 +645,13 @@ def test_unknown_format_returns_output_via_dispatch(argv, monkeypatch: pytest.Mo
     monkeypatch.chdir(tmp_path)
     rc = run([*argv, "--output-dir", str(tmp_path)])
     assert rc == 15  # ExitCode.OUTPUT
+
+
+@pytest.mark.parametrize("argv", [["--list-metrics", ""], ["--describe-reportsuite", ""], ["--batch", "rs1", " "]])
+def test_an_empty_identifier_is_a_usage_error_before_any_lookup(argv: list[str], monkeypatch, capsys) -> None:
+    def no_lookup(**_k):
+        raise AssertionError("must not look up a credential")
+
+    monkeypatch.setattr("aa_auto_sdr.core.credentials.resolve", no_lookup)
+    assert run(argv) == 2
+    assert "identifier is empty" in capsys.readouterr().err

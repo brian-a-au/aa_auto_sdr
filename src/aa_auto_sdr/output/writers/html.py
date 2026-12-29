@@ -182,7 +182,8 @@ class HtmlWriter:
         started = time.monotonic()
         target = output_path if output_path.suffix == self.extension else output_path.with_suffix(self.extension)
         target.parent.mkdir(parents=True, exist_ok=True)
-        atomic_write_text(target, _document_html(doc), encoding="utf-8")
+        # newline="": a line break inside a name must reach the file as it is, also on Windows.
+        atomic_write_text(target, _document_html(doc), encoding="utf-8", newline="")
         duration_ms = int((time.monotonic() - started) * 1000)
         logger.info(
             "output_write format=html output_path=%s count=1 duration_ms=%s",

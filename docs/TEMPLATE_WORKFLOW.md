@@ -44,6 +44,8 @@ The writer is a content-shaped fit, not a file-identity match. Any `.xlsx` that 
 
 **Required:**
 
+<!-- check: template-sheets -->
+
 | Sheet name (case-sensitive) | `B4` value (case-insensitive match) | What the writer touches |
 |---|---|---|
 | `Glossary` | — (no section anchor) | Single-cell write at `C2` (org / report-suite name) |
@@ -198,6 +200,8 @@ Diff between two snapshots after a fill run is still meaningful: snapshots are c
 
 The writer fills the columns the AA 2.0 API can answer:
 
+<!-- check: template-sheets -->
+
 | Sheet | Filled by writer | Left blank (API gap) |
 |---|---|---|
 | `Glossary` | `C2` (org / report-suite name) | — |
@@ -230,7 +234,7 @@ Adobe's template ships with example calc metrics and segments (Average Time Spen
 
 The writer appends up to two sheets after the template's own sheets. Neither touches a template region, so template formulas, styles, and defined names are unchanged.
 
-- **`Overflow`** is created only when some rows could not go into their template sheet: either a soft cap clipped them, or the template sheet meant for them was skipped (missing, renamed, unanchored, without its ID column, or with none of the expected columns). Row 1 is a header. Each row is one component: `Template Sheet` (the template sheet it belongs in, by its expected name), `Reason` (`clipped`, `sheet missing or unanchored`, `sheet has no id column`, or `sheet has none of the expected columns`), `Component Type` (`Dimension`, `Metric`, `Calculated Metric`, or `Segment`), `Component ID` (the ID the writer matches on: the bare ID such as `evar120` for eVars, props, and events, and the AA ID for calculated metrics and segments), then one column per template column the sheet would have filled (for example `Variable Name`, `Name`, `Description`, `Format`). For a skipped sheet there is no header row to read, so every column the writer fills for that sheet is included. Every row the API supplied is in either its template sheet or `Overflow`. One limit applies: on `eVars`, `props`, and `custom events (metrics)`, IDs are matched without regard to case, so two components whose IDs differ only in case are treated as one and only the last of them is written.
+- **`Overflow`** is created only when some rows could not go into their template sheet: either a soft cap clipped them, or the template sheet meant for them was skipped (missing, renamed, unanchored, without its ID column, or with none of the expected columns). Row 1 is a header. Each row is one component: `Template Sheet` (the template sheet it belongs in, by its expected name), `Reason` (`clipped`, `sheet missing or unanchored`, `sheet has no id column`, or `sheet has none of the expected columns`), `Component Type` (`Dimension`, `Metric`, `Calculated Metric`, or `Segment`), `Component ID` (the ID the writer matches on: the bare ID such as `evar120` for eVars, props, and events, and the AA ID for calculated metrics and segments), then one column per template column the sheet would have filled (for example `Variable Name`, `Name`, `Description`, `Format`). For a skipped sheet there is no header row to read, so every column the writer fills for that sheet is included. Every row the API supplied is in either its template sheet or `Overflow`. One limit applies: on `eVars`, `props`, and `custom events (metrics)`, IDs are matched without regard to case, so two components whose IDs differ only in case are treated as one and only the last of them is written.<!-- check: overflow-reasons -->
 - **`Template Coverage`** is always created. It has three blocks separated by a blank row: a `Measure` / `Value` summary (components, rows matched, rows appended, rows sent to Overflow split into rows clipped by the soft cap and rows from skipped sheets, the Overflow sheet name, sheets skipped, and the quality audit status; rows matched, appended, and sent to Overflow add up to the component count), one row per template sheet (status `filled` or `skipped`, the skip reason, how many components were meant for the sheet, rows matched, appended, and sent to overflow, template columns the writer cannot fill, and writer columns the template lacks), and one row per component family with the same coverage state the other report formats show (collected, excluded, degraded, partial, or unknown scope) plus the template sheets that family fills.
 
 If the template already has a sheet with either name, in any letter case, the writer leaves it alone and uses `Overflow (2)` or `Template Coverage (2)`.
@@ -253,6 +257,8 @@ If the count is `0`, the API isn't returning user-configured slots for this RSID
 **Symptom: `template_sheet_skipped sheet=<name> reason=missing_or_unanchored` in the logs.**
 
 The named sheet either doesn't exist in your template (renamed?), or its `B4` cell doesn't match the expected section title. Check the template hasn't been edited away from the canonical layout. Anchors required:
+
+<!-- check: template-sheets -->
 
 | Sheet name (case-sensitive) | `B4` value (case-insensitive) |
 |---|---|

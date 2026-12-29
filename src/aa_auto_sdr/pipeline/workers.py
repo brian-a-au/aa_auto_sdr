@@ -24,15 +24,16 @@ from datetime import datetime
 from pathlib import Path
 from typing import Any
 
+from aa_auto_sdr.api.cache import ValidationCache
 from aa_auto_sdr.api.client import AaClient
 from aa_auto_sdr.api.report_suite_index import ReportSuiteIndex
 from aa_auto_sdr.api.vrs_source import VrsSource
 from aa_auto_sdr.core.exceptions import AaAutoSdrError
 from aa_auto_sdr.core.exit_codes import ExitCode
-from aa_auto_sdr.pipeline._results import error_exit_code, output_bytes
+from aa_auto_sdr.pipeline._results import output_bytes
 from aa_auto_sdr.pipeline.models import BatchFailure, BatchResult, RunResult
 from aa_auto_sdr.sdr.builder import ComponentFilter
-from aa_auto_sdr.sdr.quality import QualityRules
+from aa_auto_sdr.sdr.quality import QualityReportFormat, QualityRules
 
 logger = logging.getLogger(__name__)
 
@@ -44,6 +45,14 @@ _worker_local: threading.local = threading.local()
 def get_current_worker_id() -> int | None:
     """Return the worker_id of the current thread, or None if not in a worker."""
     return getattr(_worker_local, "worker_id", None)
+
+
+@dataclasses.dataclass(frozen=True, slots=True)
+class _Submission:
+    """Which RSID a future works on, and its place in the input order."""
+
+    submission_index: int
+    rsid: str
 
 
 # ---------------------------------------------------------------------------
@@ -61,13 +70,13 @@ def _run_single_for_batch(
     tool_version: str,
     snapshot_dir: Path | None = None,
     component_filter: ComponentFilter | None = None,
-    cache: object = None,
+    cache: ValidationCache | None = None,
     vrs_source: VrsSource | None = None,
     report_suites: list[dict[str, Any]] | ReportSuiteIndex | None = None,
     audit_naming: bool = False,  # v1.9.0
     flag_stale: bool = False,  # v1.9.0
     fail_on_quality: str | None = None,  # v1.12.0
-    quality_report: str | None = None,  # v1.12.0
+    quality_report: QualityReportFormat | None = None,  # v1.12.0
     quality_rules: QualityRules | None = None,
     # v1.15.0 — git integration
     git_commit: bool = False,
@@ -113,7 +122,7 @@ def _run_single_for_batch(
         fail_on_quality=foq,
         quality_report=quality_report,
         quality_rules=quality_rules,
-        cache=cache,  # type: ignore[arg-type]
+        cache=cache,
         vrs_source=vrs_source,
         report_suites=report_suites,
         git_commit=git_commit,
@@ -139,13 +148,13 @@ def _run_with_worker_id(
     tool_version: str,
     snapshot_dir: Path | None,
     component_filter: ComponentFilter | None,
-    cache: object,
+    cache: ValidationCache | None,
     vrs_source: VrsSource | None = None,
     report_suites: list[dict[str, Any]] | ReportSuiteIndex | None = None,
     audit_naming: bool = False,  # v1.9.0
     flag_stale: bool = False,  # v1.9.0
     fail_on_quality: str | None = None,  # v1.12.0
-    quality_report: str | None = None,  # v1.12.0
+    quality_report: QualityReportFormat | None = None,  # v1.12.0
     quality_rules: QualityRules | None = None,
     # v1.15.0 — git integration
     git_commit: bool = False,
@@ -216,7 +225,7 @@ def run_parallel(
     fail_fast: bool = False,
     snapshot_dir: Path | None = None,
     component_filter: ComponentFilter | None = None,
-    cache: object = None,
+    cache: ValidationCache | None = None,
     vrs_source: VrsSource | None = None,
     report_suites: list[dict[str, Any]] | ReportSuiteIndex | None = None,
     progress_callback: Callable[[int, int, str], None] | None = None,
@@ -224,7 +233,7 @@ def run_parallel(
     audit_naming: bool = False,  # v1.9.0
     flag_stale: bool = False,  # v1.9.0
     fail_on_quality: str | None = None,  # v1.12.0
-    quality_report: str | None = None,  # v1.12.0
+    quality_report: QualityReportFormat | None = None,  # v1.12.0
     quality_rules: QualityRules | None = None,
     # v1.15.0 — git integration
     git_commit: bool = False,
@@ -275,9 +284,9 @@ def run_parallel(
         extra={"batch_id": batch_id, "count": total, "workers": workers},
     )
 
-    # Map future → {"submission_index": int, "rsid": str} so we can reconstruct
-    # context when the future completes (as_completed gives no ordering guarantee).
-    future_to_ctx: dict[Future[RunResult], dict[str, object]] = {}
+    # Map each future to its submission, so we can reconstruct context when the
+    # future completes (as_completed gives no ordering guarantee).
+    future_to_ctx: dict[Future[RunResult], _Submission] = {}
 
     def _make_future(executor: ThreadPoolExecutor, idx: int, rsid: str) -> Future[RunResult]:
         """Submit one RSID to the executor and register it in future_to_ctx."""
@@ -312,7 +321,7 @@ def run_parallel(
             no_notion_registry=no_notion_registry,
             notion_company=notion_company,
         )
-        future_to_ctx[future] = {"submission_index": idx, "rsid": rsid}
+        future_to_ctx[future] = _Submission(submission_index=idx, rsid=rsid)
         return future
 
     def _record_success(result: RunResult, *, submission_index: int, rsid: str) -> None:
@@ -360,7 +369,7 @@ def run_parallel(
         Shared by both collection modes and the uncancellable-worker
         drain so both emit the terminal record consumers expect."""
         message = str(exc)
-        exit_code = error_exit_code(exc)
+        exit_code = exc.exit_code.value
         logger.error(
             "rsid_failure rsid=%s batch_id=%s error_class=%s",
             rsid,
@@ -407,15 +416,15 @@ def run_parallel(
             # Process results as they complete; submit the next task on success.
             # wait(FIRST_COMPLETED) avoids the O(N²) waiter-installation cost of
             # calling next(as_completed(pending)) on a new snapshot each iteration.
+            failed = False
+            pending_set: set[Future[RunResult]] = set(pending)
             try:
-                failed = False
-                pending_set: set[Future[RunResult]] = set(pending)
                 while pending_set and not failed:
                     done_set, pending_set = wait(pending_set, return_when=FIRST_COMPLETED)
                     for done_future in done_set:
                         ctx = future_to_ctx[done_future]
-                        submission_index = ctx["submission_index"]
-                        rsid = ctx["rsid"]
+                        submission_index = ctx.submission_index
+                        rsid = ctx.rsid
                         try:
                             result = done_future.result()
                         except CancelledError:
@@ -456,8 +465,8 @@ def run_parallel(
                             pf_ctx = future_to_ctx[pf]
                             if pf.cancel():
                                 _record_cancelled(
-                                    submission_index=pf_ctx["submission_index"],
-                                    rsid=pf_ctx["rsid"],
+                                    submission_index=pf_ctx.submission_index,
+                                    rsid=pf_ctx.rsid,
                                 )
                             else:
                                 running.append(pf)
@@ -471,11 +480,9 @@ def run_parallel(
                             try:
                                 late_result = pf.result()
                             except AaAutoSdrError as exc:
-                                _record_failure(exc, submission_index=pf_ctx["submission_index"], rsid=pf_ctx["rsid"])
+                                _record_failure(exc, submission_index=pf_ctx.submission_index, rsid=pf_ctx.rsid)
                             else:
-                                _record_success(
-                                    late_result, submission_index=pf_ctx["submission_index"], rsid=pf_ctx["rsid"]
-                                )
+                                _record_success(late_result, submission_index=pf_ctx.submission_index, rsid=pf_ctx.rsid)
                         pending_set = set()
                         # RSIDs still in the lazy-submission iterator were never
                         # submitted (fail-fast seeds only `workers` at a time).
@@ -501,8 +508,8 @@ def run_parallel(
             try:
                 for future in as_completed(future_to_ctx):
                     ctx = future_to_ctx[future]
-                    submission_index = ctx["submission_index"]
-                    rsid = ctx["rsid"]
+                    submission_index = ctx.submission_index
+                    rsid = ctx.rsid
                     try:
                         result = future.result()
                     except CancelledError:

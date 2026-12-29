@@ -11,6 +11,7 @@ from typing import Any
 
 from aa_auto_sdr.core import colors
 from aa_auto_sdr.core.constants import BANNER_WIDTH
+from aa_auto_sdr.output._helpers import one_line
 from aa_auto_sdr.snapshot.models import ComponentDiff, DiffReport, ModifiedItem
 
 
@@ -18,7 +19,7 @@ def _fmt_value(v: Any) -> str:
     """Format a value for the console diff output. Strings get double quotes;
     None becomes 'null'; dict/list become compact JSON; everything else str()."""
     if isinstance(v, str):
-        return f'"{v}"'
+        return f'"{one_line(v)}"'
     if v is None:
         return "null"
     if isinstance(v, (dict, list)):
@@ -93,7 +94,7 @@ def render_console(
     if report.report_suite_deltas:
         buf.write(colors.bold("Report Suite header") + "\n")
         for d in report.report_suite_deltas:
-            buf.write(f"  {colors.warn('~')} {d.field}: {_fmt_value(d.before)} → {_fmt_value(d.after)}\n")
+            buf.write(f"  {colors.warn('~')} {one_line(d.field)}: {_fmt_value(d.before)} → {_fmt_value(d.after)}\n")
         buf.write("\n")
 
     total_added = total_removed = total_modified = total_unchanged = 0
@@ -146,8 +147,8 @@ def _render_component(
             f"~{len(cd.modified)} modified, {cd.unchanged_count} unchanged"
         )
     buf.write(f"{label}: {summary}\n")
-    buf.writelines(f"  {colors.success('+')} {item.id} — {item.name}\n" for item in cd.added)
-    buf.writelines(f"  {colors.error('-')} {item.id} — {item.name}\n" for item in cd.removed)
+    buf.writelines(f"  {colors.success('+')} {one_line(item.id)} — {one_line(item.name)}\n" for item in cd.added)
+    buf.writelines(f"  {colors.error('-')} {one_line(item.id)} — {one_line(item.name)}\n" for item in cd.removed)
     for item in cd.modified:
         _render_modified_item(buf, item, side_by_side=side_by_side)
     if cd.added or cd.removed or cd.modified:
@@ -155,13 +156,14 @@ def _render_component(
 
 
 def _render_modified_item(buf: StringIO, item: ModifiedItem, *, side_by_side: bool = False) -> None:
-    buf.write(f"  {colors.warn('~')} {item.id} — {item.name}\n")
+    buf.write(f"  {colors.warn('~')} {one_line(item.id)} — {one_line(item.name)}\n")
     if side_by_side:
         for delta in item.deltas:
             before = _fmt_value(delta.before)
             after = _fmt_value(delta.after)
-            buf.write(f"      {delta.field}:  {before}  |  {after}\n")
+            buf.write(f"      {one_line(delta.field)}:  {before}  |  {after}\n")
     else:
         buf.writelines(
-            f"      {delta.field}: {_fmt_value(delta.before)} → {_fmt_value(delta.after)}\n" for delta in item.deltas
+            f"      {one_line(delta.field)}: {_fmt_value(delta.before)} → {_fmt_value(delta.after)}\n"
+            for delta in item.deltas
         )

@@ -1,8 +1,17 @@
-"""Typed exception hierarchy. See design spec §6."""
+"""Typed exception hierarchy. See design spec §6.
+
+`exit_code` is the process exit code of a run that ends with the error. A
+subclass has the code of its parent unless it sets its own."""
+
+from typing import ClassVar
+
+from aa_auto_sdr.core.exit_codes import ExitCode
 
 
 class AaAutoSdrError(Exception):
     """Base class for all aa_auto_sdr errors."""
+
+    exit_code: ClassVar[ExitCode] = ExitCode.GENERIC
 
     def __str__(self) -> str:
         # Scrub secrets at the source, so every stderr line, error envelope
@@ -19,12 +28,15 @@ class ConfigError(AaAutoSdrError):
     can name one, e.g. `profile_not_found`. `missing` lists the credential
     fields a partial source lacks."""
 
+    exit_code = ExitCode.CONFIG
     code: str | None = None
     missing: tuple[str, ...] = ()
 
 
 class AuthError(AaAutoSdrError):
     """OAuth Server-to-Server failure."""
+
+    exit_code = ExitCode.AUTH
 
 
 class NoCompanyAccessError(AuthError):
@@ -42,6 +54,7 @@ class ApiError(AaAutoSdrError):
     timed out. `in_sign_in` is true when the error came from a step of the
     bootstrap in which the SDK asks Adobe for a token."""
 
+    exit_code = ExitCode.API
     no_answer: bool = False
     in_sign_in: bool = False
 
@@ -63,8 +76,7 @@ class UnsupportedByApi20(ApiError):
 class TransientApiError(ApiError):
     """Retryable transient API failure surfaced through the AA SDK boundary.
 
-    Per `docs/superpowers/spikes/2026-05-08-aanalytics2-resilience-spike.md`,
-    `aanalytics2` 0.5.1 sets `urllib3.Retry(raise_on_status=False)` which
+    `aanalytics2` sets `urllib3.Retry(raise_on_status=False)` which
     swallows non-2xx responses into stub dicts. Downstream SDK code then
     indexes into those stubs and raises `KeyError`/`ValueError`. The
     `_retry_and_normalize` helper in `api/fetch.py` catches that pattern
@@ -78,16 +90,16 @@ class VrsEndpointShapeError(ApiError):
     """Adobe Analytics VRS-list endpoint returned a malformed/empty envelope.
 
     Permanent failure mode (for the duration of the run) where the SDK
-    indexes `vrsid['content']` on a response that lacks that key — the
-    pattern documented in
-    `docs/superpowers/spikes/2026-05-12-vrs-probe-script.md` and observed
-    in the field on tenants with zero VRS. Distinct from
+    indexes `vrsid['content']` on a response that lacks that key. This was
+    observed in the field on tenants with zero VRS. Distinct from
     `TransientApiError` so the resilience layer's retry policy skips it.
     """
 
 
 class ReportSuiteNotFoundError(AaAutoSdrError):
     """The requested RSID does not exist in this org."""
+
+    exit_code = ExitCode.NOT_FOUND
 
 
 class AmbiguousMatchError(AaAutoSdrError):
@@ -99,6 +111,8 @@ class AmbiguousMatchError(AaAutoSdrError):
     render candidate lists differently (one match required).
     """
 
+    exit_code = ExitCode.NOT_FOUND
+
     def __init__(self, message: str, candidates: list[tuple[str, str]]) -> None:
         super().__init__(message)
         self.candidates = candidates
@@ -106,6 +120,8 @@ class AmbiguousMatchError(AaAutoSdrError):
 
 class SnapshotError(AaAutoSdrError):
     """Base for snapshot-related errors."""
+
+    exit_code = ExitCode.SNAPSHOT
 
 
 class SnapshotResolveError(SnapshotError):
@@ -122,6 +138,8 @@ class SnapshotCorruptError(SnapshotSchemaError):
 
 class OutputError(AaAutoSdrError):
     """An output writer failed (I/O, formatting, etc.)."""
+
+    exit_code = ExitCode.OUTPUT
 
 
 class SdrPayloadError(AaAutoSdrError):

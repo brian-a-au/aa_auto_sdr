@@ -12,7 +12,7 @@ from pathlib import Path
 
 from aa_auto_sdr.core import profiles
 from aa_auto_sdr.core.atomic_io import atomic_write_text
-from aa_auto_sdr.core.exceptions import SnapshotError
+from aa_auto_sdr.core.exceptions import OutputError, SnapshotError
 from aa_auto_sdr.core.exit_codes import ExitCode
 from aa_auto_sdr.output.diff_renderers._filters import filter_for_render
 from aa_auto_sdr.output.diff_renderers.console import render_console
@@ -107,15 +107,14 @@ def run(
                 # A covering baseline (--compare-with-prev) is chosen by scope, not time.
                 baseline_by_time=covering_rsid is None and (is_time_relative_token(a) or is_time_relative_token(b)),
             )
-        if to_file:
-            try:
-                write_output(rendered, output)
-            except OSError as exc:
-                print(f"error: could not write {output}: {exc}", file=sys.stderr, flush=True)
-                exit_code = ExitCode.OUTPUT.value
-                return exit_code
-        else:
+        try:
             write_output(rendered, output)
+        except OSError as exc:
+            if not to_file:
+                raise
+            print(f"error: could not write {output}: {exc}", file=sys.stderr, flush=True)
+            exit_code = ExitCode.OUTPUT.value
+            return exit_code
 
         # GitHub Actions: when GITHUB_STEP_SUMMARY is set, append a markdown view
         # using the FULL report (no presentational filters) so CI surfaces are
@@ -252,18 +251,15 @@ def write_output(rendered: str, output: str | None) -> None:
 
 def validate_output_format(fmt: str, output: str | None) -> bool:
     if fmt not in _VALID_FORMATS:
-        print(
-            f"error: format '{fmt}' is not available for --diff (use console|json|markdown|pr-comment)",
-            file=sys.stderr,
-            flush=True,
-        )
-        return False
-    if fmt == "console" and output == "-":
-        print(
-            "error: --format console cannot pipe to stdout (use --format json|markdown for pipes)",
-            file=sys.stderr,
-            flush=True,
-        )
-        return False
+        message = f"error: format '{fmt}' is not available for --diff (use console|json|markdown|pr-comment)"
+    elif fmt == "console" and output == "-":
+        message = "error: --format console cannot pipe to stdout (use --format json|markdown for pipes)"
+    else:
+        return True
+    if output == "-":
+        from aa_auto_sdr.output.error_envelope import emit_error_envelope
 
-    return True
+        emit_error_envelope(OutputError(message), ExitCode.OUTPUT.value)
+    else:
+        print(message, file=sys.stderr, flush=True)
+    return False

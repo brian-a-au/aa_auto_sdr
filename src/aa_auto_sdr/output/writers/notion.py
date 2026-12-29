@@ -17,7 +17,7 @@ from pathlib import Path
 from typing import Any
 
 from aa_auto_sdr.core.exceptions import OutputError
-from aa_auto_sdr.output.notion_blocks import build_blocks_from_document
+from aa_auto_sdr.output.notion_blocks import build_blocks_from_document, rich_text
 from aa_auto_sdr.output.notion_client_guard import (
     _require_notion_client,
     notion_request_errors,
@@ -69,18 +69,18 @@ _MAX_ELEMENTS_PER_REQUEST = 1000
 _MAX_BYTES_PER_REQUEST = 450_000
 
 
-def _block_elements(block: dict) -> int:
+def _block_elements(block: dict[str, Any]) -> int:
     """Count `block` plus every block nested in its `children`."""
-    children = block.get(block.get("type"), {}).get("children", [])
+    children = block.get(block.get("type", ""), {}).get("children", [])
     return 1 + sum(_block_elements(child) for child in children)
 
 
-def _append_blocks(client: Any, page_id: str, blocks: list[dict], batch_size: int = 100) -> None:
+def _append_blocks(client: Any, page_id: str, blocks: list[dict[str, Any]], batch_size: int = 100) -> None:
     """Append `blocks` in order, packing each request within Notion's limits.
 
     A single block over the byte budget still goes out, alone in its request."""
     envelope = len(json.dumps({"children": []}))
-    batch: list[dict] = []
+    batch: list[dict[str, Any]] = []
     elements, size = 0, envelope
     for block in blocks:
         block_elements = _block_elements(block)
@@ -99,12 +99,23 @@ def _append_blocks(client: Any, page_id: str, blocks: list[dict], batch_size: in
         client.blocks.children.append(block_id=page_id, children=batch)
 
 
+def _record_page(registry_path: Path, rsid: str, page_id: str) -> None:
+    """Save the page ID. When that fails, the message names the page, since nothing else on disk does."""
+    try:
+        store_page_id(registry_path, rsid, page_id)
+    except OSError as exc:
+        raise OutputError(
+            f"the page registry {registry_path} could not be written "
+            f"(Notion page {page_id} belongs to {rsid}): {exc.strerror or exc}"
+        ) from exc
+
+
 def _create_or_update_page(
     client: Any,
     parent_page_id: str,
     page_title: str,
     rsid: str,
-    blocks: list[dict],
+    blocks: list[dict[str, Any]],
     registry_path: Path,
     *,
     force_new: bool,
@@ -121,7 +132,7 @@ def _create_or_update_page(
             known_pages[rsid] = existing
         _clear_page_blocks(client, existing)
         _append_blocks(client, existing, blocks)
-        store_page_id(registry_path, rsid, existing)
+        _record_page(registry_path, rsid, existing)
         return existing
 
     # Notion expects the parent-page title to be a fully-shaped `title` property
@@ -130,16 +141,16 @@ def _create_or_update_page(
         parent={"page_id": parent_page_id},
         properties={
             "title": {
-                "title": [{"type": "text", "text": {"content": page_title}}],
+                "title": rich_text(page_title),
             },
         },
     )
-    page_id = page["id"]
+    page_id: str = page["id"]
     if known_pages is not None:
         known_pages[rsid] = page_id
     # Save identity before block upload. A partial append can then retry by
     # clearing and repopulating this same page rather than creating another.
-    store_page_id(registry_path, rsid, page_id)
+    _record_page(registry_path, rsid, page_id)
     _append_blocks(client, page_id, blocks)
     return page_id
 

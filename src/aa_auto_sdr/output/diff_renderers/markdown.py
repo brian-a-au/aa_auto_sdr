@@ -8,7 +8,7 @@ from __future__ import annotations
 
 from io import StringIO
 
-from aa_auto_sdr.output._helpers import escape_pipe, stringify_cell
+from aa_auto_sdr.output._helpers import escape_pipe, inline_code, stringify_cell
 from aa_auto_sdr.snapshot.models import ComponentDiff, DiffReport
 
 _TYPE_LABELS = {
@@ -88,7 +88,7 @@ def render_markdown(
         buf.write("| Field | Before | After |\n|---|---|---|\n")
         for d in report.report_suite_deltas:
             buf.write(
-                f"| `{escape_pipe(d.field)}` "
+                f"| {inline_code(escape_pipe(d.field))} "
                 f"| {escape_pipe(stringify_cell(d.before))} "
                 f"| {escape_pipe(stringify_cell(d.after))} |\n",
             )
@@ -140,7 +140,7 @@ def _render_component_section(
             buf.writelines(
                 f"| {escape_pipe(item.id)} "
                 f"| {escape_pipe(item.name)} "
-                f"| `{escape_pipe(delta.field)}` "
+                f"| {inline_code(escape_pipe(delta.field))} "
                 f"| {escape_pipe(stringify_cell(delta.before))} "
                 f"| {escape_pipe(stringify_cell(delta.after))} |\n"
                 for delta in item.deltas

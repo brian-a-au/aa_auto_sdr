@@ -43,9 +43,11 @@ from aa_auto_sdr.cli.commands._generation import (
 from aa_auto_sdr.core import colors, timings
 from aa_auto_sdr.core.constants import BANNER_WIDTH
 from aa_auto_sdr.core.exceptions import (
+    AaAutoSdrError,
     AmbiguousMatchError,
     ApiError,
     ReportSuiteNotFoundError,
+    SnapshotError,
 )
 from aa_auto_sdr.core.exit_codes import ExitCode
 from aa_auto_sdr.core.version import __version__
@@ -54,7 +56,7 @@ from aa_auto_sdr.pipeline._results import output_bytes
 from aa_auto_sdr.pipeline.batch import SampleOutcome
 from aa_auto_sdr.pipeline.models import BatchFailure, BatchResult
 from aa_auto_sdr.sdr.builder import ComponentFilter
-from aa_auto_sdr.sdr.quality import QualityRules
+from aa_auto_sdr.sdr.quality import QualityReportFormat, QualityRules
 
 logger = logging.getLogger(__name__)
 
@@ -86,12 +88,12 @@ def run(
     cache_size: int = 1000,  # v1.8.0 — cache LRU max-size
     audit_naming: bool = False,  # v1.9.0
     flag_stale: bool = False,  # v1.9.0
-    name_match: str = "insensitive",  # v1.9.0
+    name_match: fetch.NameMatchStrategy = "insensitive",  # v1.9.0
     sample_size: int | None = None,  # v1.10.0
     sample_seed: int | None = None,  # v1.10.0
     sample_stratified: bool = False,  # v1.10.0
     fail_on_quality: str | None = None,  # v1.12.0
-    quality_report: str | None = None,  # v1.12.0
+    quality_report: QualityReportFormat | None = None,  # v1.12.0
     quality_rules: QualityRules | None = None,
     # v1.15.0 — git integration
     git_commit: bool = False,
@@ -198,12 +200,12 @@ def _run_impl(
     cache_size: int = 1000,
     audit_naming: bool = False,  # v1.9.0
     flag_stale: bool = False,  # v1.9.0
-    name_match: str = "insensitive",  # v1.9.0
+    name_match: fetch.NameMatchStrategy = "insensitive",  # v1.9.0
     sample_size: int | None = None,  # v1.10.0
     sample_seed: int | None = None,  # v1.10.0
     sample_stratified: bool = False,  # v1.10.0
     fail_on_quality: str | None = None,  # v1.12.0
-    quality_report: str | None = None,  # v1.12.0
+    quality_report: QualityReportFormat | None = None,  # v1.12.0
     quality_rules: QualityRules | None = None,
     # v1.15.0 — git integration
     git_commit: bool = False,
@@ -294,6 +296,7 @@ def _run_impl(
             output_dir=output_dir,
             captured_at=captured_at,
             snapshots=snapshots,
+            quality_report=quality_report,
         )
 
     cache: ValidationCache | None = None
@@ -377,10 +380,12 @@ def _on_progress(i: int, total: int, rsid: str) -> None:
 
 
 def _on_failure(i: int, total: int, rsid: str, message: str) -> None:
-    print(f"[{i}/{total}] {rsid}: FAILED — {message}", flush=True)
+    print(f"[{i}/{total}] {rsid}: FAILED — {message}", file=sys.stderr, flush=True)
 
 
-def _resolve_identifiers(client: AaClient, identifiers: list[str], *, name_match: str, fail_fast: bool) -> _Resolved:
+def _resolve_identifiers(
+    client: AaClient, identifiers: list[str], *, name_match: fetch.NameMatchStrategy, fail_fast: bool
+) -> _Resolved:
     """Look up every name or RSID of the batch.
 
     Prints a one-line `error: ...` immediately on failure (matches the
@@ -427,9 +432,10 @@ def _resolve_identifiers(client: AaClient, identifiers: list[str], *, name_match
                 # Already resolved, by RSID or by name; and this one has its own failure row.
                 handled = {*seen, *resolved_names, identifier}
                 for skipped in identifiers[i + 1 :]:
-                    if skipped in handled:
+                    suites = _listed_suites(client, skipped, name_match=name_match, listing=listing)
+                    if skipped in handled or suites <= handled:
                         continue
-                    handled.add(skipped)
+                    handled |= {skipped, *suites}
                     failures.append(
                         BatchFailure(
                             rsid=skipped,
@@ -440,6 +446,22 @@ def _resolve_identifiers(client: AaClient, identifiers: list[str], *, name_match
                     )
                 break
     return _Resolved(rsids=rsids, failures=failures, listing=listing)
+
+
+def _listed_suites(
+    client: AaClient,
+    identifier: str,
+    *,
+    name_match: fetch.NameMatchStrategy,
+    listing: list[dict[str, Any]] | ReportSuiteIndex | None,
+) -> set[str]:
+    """The suites that `identifier` names in the loaded listing, or the identifier itself. Makes no API call."""
+    if listing is None:
+        return {identifier}
+    try:
+        return set(fetch.resolve_rsid(client, identifier, name_match=name_match, preloaded_suites=listing)[0])
+    except AaAutoSdrError:
+        return {identifier}
 
 
 def _lookup_failure(identifier: str, exc: Exception, code: ExitCode) -> BatchFailure:
@@ -454,6 +476,7 @@ def _preview(
     output_dir: Path,
     captured_at: datetime,
     snapshots: SnapshotPlan,
+    quality_report: QualityReportFormat | None,
 ) -> int:
     """Preview-only path (v1.2): credentials resolved + auth round-trip done +
     all identifiers resolved → list what would be written per RSID and
@@ -461,7 +484,12 @@ def _preview(
     has the resolved RSIDs only: an unresolved identifier already got its
     `error: ...` line."""
     print_planned_files(
-        sample.rsids, record.formats, output_dir=output_dir, captured_at=captured_at, snapshot_folder=snapshots.folder
+        sample.rsids,
+        record.formats,
+        output_dir=output_dir,
+        captured_at=captured_at,
+        snapshot_folder=snapshots.folder,
+        quality_report=quality_report,
     )
     if sample.sampled:
         # The dry-run path returns before _print_summary, which is where a
@@ -604,7 +632,7 @@ def _apply_auto_prune(
     for rs in rsids:
         try:
             prune_snapshots(snapshot_dir, policy, rsid=rs)
-        except OSError as exc:
+        except (OSError, SnapshotError) as exc:
             logger.warning(
                 "prune failed rsid=%s error_class=%s",
                 rs,

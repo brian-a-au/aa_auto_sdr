@@ -6,6 +6,18 @@ from __future__ import annotations
 
 from typing import Any
 
+from aa_auto_sdr.core.text import text_or
+
+
+def check_filters(*, sort_field: str, limit: int | None, sort_field_allowlist: tuple[str, ...]) -> None:
+    """Raise ValueError for a --limit or --sort that `apply_filters` cannot use."""
+    if limit is not None and limit < 0:
+        raise ValueError(f"--limit must be >= 0, got {limit}")
+    if sort_field not in sort_field_allowlist:
+        raise ValueError(
+            f"--sort: '{sort_field}' not allowed; valid: {', '.join(sort_field_allowlist)}",
+        )
+
 
 def apply_filters(
     records: list[dict[str, Any]],
@@ -26,23 +38,18 @@ def apply_filters(
 
     Sort uses str() of the chosen field with empty-string fallback for missing.
     """
-    if limit is not None and limit < 0:
-        raise ValueError(f"--limit must be >= 0, got {limit}")
-    if sort_field not in sort_field_allowlist:
-        raise ValueError(
-            f"--sort: '{sort_field}' not allowed; valid: {', '.join(sort_field_allowlist)}",
-        )
+    check_filters(sort_field=sort_field, limit=limit, sort_field_allowlist=sort_field_allowlist)
 
     out = list(records)
 
     if name_filter:
         needle = name_filter.casefold()
-        out = [r for r in out if needle in str(r.get("name", "")).casefold()]
+        out = [r for r in out if needle in text_or(r.get("name"), "").casefold()]
     if name_exclude:
         needle = name_exclude.casefold()
-        out = [r for r in out if needle not in str(r.get("name", "")).casefold()]
+        out = [r for r in out if needle not in text_or(r.get("name"), "").casefold()]
 
-    out.sort(key=lambda r: str(r.get(sort_field, "")))
+    out.sort(key=lambda r: text_or(r.get(sort_field), ""))
 
     if limit is not None:
         out = out[:limit]

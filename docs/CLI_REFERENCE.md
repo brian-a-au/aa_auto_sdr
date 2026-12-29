@@ -44,6 +44,8 @@ Every flag and what it does. For onboarding, see [`QUICKSTART.md`](QUICKSTART.md
 
 Source of truth: `src/aa_auto_sdr/core/exit_codes.py`. Run `aa_auto_sdr --exit-codes` for the one-line table or `aa_auto_sdr --explain-exit-code CODE` for full remediation.
 
+<!-- check: exit-codes -->
+
 | Code | Meaning |
 |----|----|
 | 0 | Success |
@@ -150,7 +152,7 @@ Rebuilds the SDR document from a saved capture and runs the normal writers. Ther
 
 Only an existing file path can be SDR JSON. `git:<ref>:<path>` and `<RSID>@...` tokens must point to a snapshot envelope; SDR JSON read through them fails as a snapshot error (exit 16). A git ref or path that starts with `-` is rejected before git runs.
 
-The report-suite rsid in the input names the output files, so it must be a plain file-name token: no `/` or `\`, no `..`, no NUL byte, and no leading `.`. In a snapshot envelope the top-level `rsid` must also match `components.report_suite.rsid`. Inputs that break either rule are rejected and nothing is written.
+The report-suite rsid in the input names the output files, so it must be a plain file-name token: no `/` or `\`, no `..`, no control character, none of `<>:"|?*`, and no leading `.`. In a snapshot envelope the top-level `rsid` must also match `components.report_suite.rsid`. Inputs that break either rule are rejected and nothing is written.
 
 The output keeps the capture's own `captured_at`, `tool_version`, capture scope, fetch status, and quality block. A snapshot or SDR JSON that does not record scope (older files) keeps scope unknown: coverage rows say "Scope unknown", never "Collected — no components". The render step is recorded separately: JSON output gains `rendered_at` and `rendered_by_tool_version`, and the other formats add a "Rendered at … from a capture taken at …" line plus two summary rows. Normal generation output never carries these.
 
@@ -310,7 +312,7 @@ Profile-form tokens (`<rsid>@<spec>`) resolve against the active snapshot dir: `
 `--format console|json|markdown|pr-comment` (default `console`). `--output -` for json/markdown/pr-comment pipes; rejected for console (use `--format json|markdown` for pipes).
 
 ```bash
-uv run aa_auto_sdr --diff demo.prod@latest demo.prod@previous --profile prod
+uv run aa_auto_sdr --diff demo.prod@previous demo.prod@latest --profile prod
 uv run aa_auto_sdr --diff a.json b.json --format json --output -
 uv run aa_auto_sdr --diff git:HEAD~1:snap.json git:HEAD:snap.json
 ```
@@ -400,6 +402,8 @@ The policy-file keys `max_issues` and `allow_partial` are not supported (the loa
 
 Every finding carries a stable `rule_id`, a sorted `component_ids` list, and an `occurrences` count, next to the existing `severity`, `category`, `type`, `item_id`, `item_name`, `issue`, and `details` keys.
 
+<!-- check: rule-ids -->
+
 | Rule ID | Finding `type` | Default severity | Flags |
 |----|----|----|----|
 | `dq.stale_keyword.v1` | `stale_keyword` | MEDIUM (test, old, deprecated, legacy, obsolete, unused) or LOW (temp, backup, copy, archive) | `--flag-stale` |
@@ -415,6 +419,8 @@ Every finding carries a stable `rule_id`, a sorted `component_ids` list, and an 
 JSON output and `--quality-report` keep the full `component_ids` list. Excel, CSV, Markdown, and HTML show at most 50 IDs per finding, followed by `… (+N more)`.
 
 ### Policy file
+
+<!-- check: json-policy -->
 
 ```json
 {
@@ -517,7 +523,7 @@ Retries fire only on transient failures; permanent errors (auth, validation, unk
 | `aa_auto_sdr --profile-show <NAME>` | Print profile fields with `client_id` masked (first 4 characters, `****`, last 4) and `secret` shown as `****`. Includes snapshot count for the profile. Exit 10 if not found or if the name is invalid. |
 | `aa_auto_sdr --profile-test <NAME> [--format json]` | Live test with two results: sign-in (one token request), then the company check (Analytics discovery, with its HTTP status), which runs only when sign-in worked. Prints one line per result and then PASS/FAIL. A failed result has a code, e.g., `bad_secret`. `--format json` prints the `adobe-credentials/v1/live-test` JSON. Exit 0 on PASS, 10 on config error, 11 on auth failure, 12 on an API or network failure (for example, an exhausted retry budget, or `product_check_failed`). See [`CONFIGURATION.md`](CONFIGURATION.md#test-a-profile-against-adobe) for the codes. |
 | `aa_auto_sdr --profile-import <NAME> <FILE>` | Import a JSON config as a profile. Exit 10 on an invalid profile name (the same rule as `--profile-add`), missing file, bad JSON, missing required fields, or if profile already exists (use `--profile-overwrite`). `--profile-overwrite` does not rewrite a profile whose folder name breaks the name rule. It exits 10 and prints the command that renames the folder. |
-| `aa_auto_sdr --profile-overwrite` | Allow `--profile-import` to overwrite an existing profile. |
+| `aa_auto_sdr --profile-import <NAME> <FILE> --profile-overwrite` | Allow `--profile-import` to overwrite an existing profile. |
 
 ### Credential resolution diagnostics
 
@@ -651,6 +657,8 @@ A creation failure that returns no page ID cannot guarantee duplicate prevention
 aa_auto_sdr examplersid1 --watch --interval 1h --format notion
 ```
 
+<!-- check: notion-modes -->
+
 | Flag | Description |
 |------|-------------|
 | `--format notion` | Publish SDR to a Notion page as part of generation |
@@ -670,6 +678,8 @@ A failed Notion request (an error response, a timeout, or a network failure) exi
 
 When `--output -` (generate JSON pipe) or `--format json|markdown --output -` (diff pipe) is in effect and an error occurs, a one-line JSON envelope writes to stderr:
 
+<!-- check: json-error -->
+
 ```json
 {"error":{"code":11,"type":"AuthError","message":"...","hint":"Verify credentials in Adobe Developer Console."}}
 ```
@@ -679,6 +689,8 @@ The envelope is stable; agent consumers can parse it without text matching.
 ## Fast-path actions
 
 These complete in <100ms with no `pandas` / `aanalytics2` import:
+
+<!-- check: fast-path-flags -->
 
 | Command | Purpose |
 |---|---|

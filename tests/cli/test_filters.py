@@ -114,3 +114,11 @@ def test_sort_treats_missing_field_as_empty_string() -> None:
     )
     # Empty string sorts before non-empty
     assert [r["id"] for r in out] == ["a", "m", "z"]
+
+
+def test_a_null_name_is_not_the_text_none() -> None:
+    records = [{"id": "a", "name": None}, {"id": "b", "name": "Nonesuch"}]
+    kept = apply_filters(
+        records, name_filter="none", name_exclude=None, sort_field="name", limit=None, sort_field_allowlist=_ALLOW
+    )
+    assert [r["id"] for r in kept] == ["b"]

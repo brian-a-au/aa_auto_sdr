@@ -28,7 +28,7 @@ def _as_v4(env: dict) -> dict:
 
 def _write(path: Path, env: dict) -> Path:
     path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_text(json.dumps(env, sort_keys=True))
+    path.write_text(json.dumps(env, sort_keys=True), encoding="utf-8")
     return path
 
 

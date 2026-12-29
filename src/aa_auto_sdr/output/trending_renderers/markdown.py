@@ -4,7 +4,8 @@ from __future__ import annotations
 
 from io import StringIO
 
-from aa_auto_sdr.snapshot.trending import TrendingReport, not_comparable_by_reason
+from aa_auto_sdr.output._helpers import one_line
+from aa_auto_sdr.snapshot.trending import SnapshotPoint, TrendingReport, not_comparable_by_reason
 
 
 def render_markdown(reports: list[TrendingReport]) -> str:
@@ -17,12 +18,12 @@ def render_markdown(reports: list[TrendingReport]) -> str:
     return out.getvalue()
 
 
-def _settings_cell(point) -> str:
+def _settings_cell(point: SnapshotPoint) -> str:
     return "—" if point.settings_changes is None else str(point.settings_changes)
 
 
 def _render_one(report: TrendingReport, out: StringIO) -> None:
-    name_part = f" — {report.name}" if report.name else ""
+    name_part = f" — {one_line(report.name)}" if report.name else ""
     out.write(f"# Trending: {report.rsid}{name_part}\n\n")
     out.write(f"**Window:** {report.window.duration} ")
     out.write(f"({report.window.start_at.isoformat()} → {report.window.end_at.isoformat()})\n")

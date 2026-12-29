@@ -27,6 +27,7 @@ def test_module_invocation_show_config_with_creds(tmp_path: Path) -> None:
     env = {
         "PATH": os.environ["PATH"],
         "HOME": str(tmp_path),
+        "USERPROFILE": str(tmp_path),  # the name on Windows
         "ORG_ID": "O",
         "CLIENT_ID": "C",
         "SECRET": "S",

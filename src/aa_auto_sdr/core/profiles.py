@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import json
 import logging
 import os
 import re
@@ -10,15 +9,15 @@ import shlex
 from pathlib import Path
 from typing import Any
 
-from aa_auto_sdr.core.exceptions import ConfigError
-from aa_auto_sdr.core.json_io import write_json
+from aa_auto_sdr.core.exceptions import ConfigError, OutputError
+from aa_auto_sdr.core.json_io import read_json, write_json
 
 logger = logging.getLogger(__name__)
 
 
 def default_base() -> Path:
     """Default profile root: ~/.aa/"""
-    return Path(os.environ.get("HOME", "~")).expanduser() / ".aa"
+    return Path(os.path.expanduser(os.environ.get("HOME", "~"))) / ".aa"
 
 
 _NAME_MAX = 64
@@ -185,9 +184,7 @@ def read_config_object(path: Path, label: str) -> dict[str, Any]:
     Its code is `file_unreadable`, the error code of the Adobe credentials
     standard for a file that the lookup cannot use."""
     try:
-        # utf-8-sig: Windows PowerShell 5 writes UTF-8 with a byte-order mark.
-        with path.open(encoding="utf-8-sig") as fh:
-            data = json.load(fh)
+        data = read_json(path)
     except OSError as exc:
         raise unreadable_file_error(f"{label}: could not read {path}: {exc.strerror or exc}") from exc
     except ValueError as exc:  # JSONDecodeError and UnicodeDecodeError
@@ -210,8 +207,11 @@ def write_profile(name: str, data: dict[str, Any], *, base: Path | None = None) 
     New folders are created with mode 0700 and the file is written with mode 0600."""
     check_profile_name(name, base=base)
     path = _profile_dir(name, base) / "config.json"
-    _make_private_dirs(path.parent)
-    write_json(path, data)
+    try:
+        _make_private_dirs(path.parent)
+        write_json(path, data)
+    except OSError as exc:
+        raise OutputError(f"could not write profile '{name}' at {path}: {exc.strerror or exc}") from exc
     logger.debug("profile written")
     return path
 
@@ -254,6 +254,10 @@ def list_profiles(*, base: Path | None = None) -> list[str]:
     if not os.path.exists(root):
         logger.debug("list_profiles count=0", extra={"count": 0})
         return []
-    out = sorted(p.name for p in root.iterdir() if os.path.exists(p / "config.json"))
+    try:
+        names = os.listdir(root)
+    except OSError as exc:
+        raise unreadable_file_error(f"could not read the profiles folder {root}: {exc.strerror or exc}") from exc
+    out = sorted(name for name in names if os.path.exists(root / name / "config.json"))
     logger.debug("list_profiles count=%s", len(out), extra={"count": len(out)})
     return out

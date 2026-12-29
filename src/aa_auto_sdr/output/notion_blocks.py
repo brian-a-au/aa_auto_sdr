@@ -6,9 +6,7 @@ returns Notion block payload dicts ready to send to
 ``blocks.children.append``.
 
 The dict path exists so ``--push-to-notion`` can publish from JSON
-without reconstructing an :class:`SdrDocument` (the project has no
-``SdrDocument.from_dict`` today; adding one for one use site would be
-premature).
+without reconstructing an :class:`SdrDocument`.
 """
 
 from __future__ import annotations
@@ -49,56 +47,59 @@ _FETCH_STATUS_ICONS = {
 
 
 def _truncate(text: str) -> str:
+    """`text` as Notion accepts it: valid Unicode, and within the limit of one rich text."""
+    text = text.encode("utf-8", "replace").decode("utf-8")
     if len(text) <= _NOTION_RICH_TEXT_LIMIT:
         return text
     return text[: _NOTION_RICH_TEXT_LIMIT - 1] + "…"
 
 
-def _rich_text(content: str) -> list[dict]:
+def rich_text(content: str) -> list[dict[str, Any]]:
+    """The one way to make a rich text: each text that goes to Notion passes here."""
     return [{"type": "text", "text": {"content": _truncate(str(content))}}]
 
 
-def _heading2_block(content: str) -> dict:
+def _heading2_block(content: str) -> dict[str, Any]:
     return {
         "object": "block",
         "type": "heading_2",
-        "heading_2": {"rich_text": _rich_text(content)},
+        "heading_2": {"rich_text": rich_text(content)},
     }
 
 
-def _divider_block() -> dict:
+def _divider_block() -> dict[str, Any]:
     return {"object": "block", "type": "divider", "divider": {}}
 
 
-def _paragraph_block(content: str) -> dict:
+def _paragraph_block(content: str) -> dict[str, Any]:
     return {
         "object": "block",
         "type": "paragraph",
-        "paragraph": {"rich_text": _rich_text(content)},
+        "paragraph": {"rich_text": rich_text(content)},
     }
 
 
-def _callout_block(content: str, emoji: str = "📋") -> dict:
+def _callout_block(content: str, emoji: str = "📋") -> dict[str, Any]:
     return {
         "object": "block",
         "type": "callout",
         "callout": {
-            "rich_text": _rich_text(content),
+            "rich_text": rich_text(content),
             "icon": {"type": "emoji", "emoji": emoji},
             "color": "default",
         },
     }
 
 
-def _table_row_block(cells: list[str]) -> dict:
+def _table_row_block(cells: list[str]) -> dict[str, Any]:
     return {
         "object": "block",
         "type": "table_row",
-        "table_row": {"cells": [[{"type": "text", "text": {"content": _truncate(str(c))}}] for c in cells]},
+        "table_row": {"cells": [rich_text(c) for c in cells]},
     }
 
 
-def _table_block(rows: list[list[str]], columns: list[str]) -> dict:
+def _table_block(rows: list[list[str]], columns: list[str]) -> dict[str, Any]:
     table_rows = [_table_row_block(columns), *(_table_row_block(row) for row in rows)]
     return {
         "object": "block",
@@ -112,10 +113,10 @@ def _table_block(rows: list[list[str]], columns: list[str]) -> dict:
     }
 
 
-def _section_blocks(heading: str, columns: list[str], rows: list[list[str]]) -> list[dict]:
+def _section_blocks(heading: str, columns: list[str], rows: list[list[str]]) -> list[dict[str, Any]]:
     if not rows:
         return []
-    blocks: list[dict] = [_heading2_block(heading)]
+    blocks: list[dict[str, Any]] = [_heading2_block(heading)]
     header_size = len(json.dumps(_table_row_block(columns)))
     chunk: list[list[str]] = []
     size = header_size
@@ -174,7 +175,7 @@ def _rows_for(component_key: str, items: list[Any]) -> list[list[str]]:
     return []
 
 
-def _metadata_callout(rs: dict[str, Any], captured_at: Any, tool_version: str) -> dict:
+def _metadata_callout(rs: dict[str, Any], captured_at: Any, tool_version: str) -> dict[str, Any]:
     name = rs.get("name") or rs.get("rsid") or _MISSING
     rsid = rs.get("rsid") or _MISSING
     currency = rs.get("currency") or _MISSING
@@ -190,10 +191,10 @@ def _metadata_callout(rs: dict[str, Any], captured_at: Any, tool_version: str) -
     return _callout_block("\n".join(lines))
 
 
-def _fetch_status_blocks(fetch_status: dict[str, Any]) -> list[dict]:
+def _fetch_status_blocks(fetch_status: dict[str, Any]) -> list[dict[str, Any]]:
     if not fetch_status:
         return []
-    callouts: list[dict] = []
+    callouts: list[dict[str, Any]] = []
     for ctype, meta in sorted(fetch_status.items()):
         # meta may be FetchOutcomeMeta or its asdict() form
         status = meta.get("status") if isinstance(meta, dict) else getattr(meta, "status", None)
@@ -210,7 +211,7 @@ def _fetch_status_blocks(fetch_status: dict[str, Any]) -> list[dict]:
     return [_heading2_block("🛡️ Data Quality / Fetch Status"), *callouts]
 
 
-def _normalize_payload(payload: dict) -> dict:
+def _normalize_payload(payload: dict[str, Any]) -> dict[str, Any]:
     """Return a normalized SDR-shaped dict (report_suite at top level).
 
     Accepts a fresh ``SdrDocument.to_dict()`` shape **or** a snapshot
@@ -223,7 +224,7 @@ def _normalize_payload(payload: dict) -> dict:
         # Envelopes hoist degraded_components (list) and partial_components
         # (dict[ctype, expansion_level]) out of fetch_status; reconstitute so
         # the block builder's fetch-status section renders.
-        fetch_status: dict[str, dict] = {
+        fetch_status: dict[str, dict[str, Any]] = {
             ctype: {"status": "degraded", "expansion_level": None} for ctype in payload.get("degraded_components") or []
         }
         for ctype, level in (payload.get("partial_components") or {}).items():
@@ -240,19 +241,23 @@ def _normalize_payload(payload: dict) -> dict:
     raise ValueError(f"Unrecognized Notion push payload shape; top-level keys: {sorted(payload.keys())}")
 
 
-def _tool_version_footer(tool_version: str) -> dict:
+def _tool_version_footer(tool_version: str) -> dict[str, Any]:
     return _paragraph_block(f"Generated by aa_auto_sdr v{tool_version or _MISSING}")
 
 
-def _blocks_from_normalized(d: dict) -> list[dict]:
+def _blocks_from_normalized(d: dict[str, Any]) -> list[dict[str, Any]]:
     rs_raw = d.get("report_suite") or {}
-    rs = rs_raw if isinstance(rs_raw, dict) else (asdict(rs_raw) if is_dataclass(rs_raw) else {})
+    rs = (
+        rs_raw
+        if isinstance(rs_raw, dict)
+        else (asdict(rs_raw) if is_dataclass(rs_raw) and not isinstance(rs_raw, type) else {})
+    )
 
     captured_at = d.get("captured_at")
     tool_version = d.get("tool_version") or ""
     fetch_status = d.get("fetch_status") or {}
 
-    blocks: list[dict] = [_metadata_callout(rs, captured_at, tool_version), _divider_block()]
+    blocks: list[dict[str, Any]] = [_metadata_callout(rs, captured_at, tool_version), _divider_block()]
     blocks.extend(_fetch_status_blocks(fetch_status))
     for key, heading, columns in _SECTION_ORDER:
         items = d.get(key) or []
@@ -263,7 +268,7 @@ def _blocks_from_normalized(d: dict) -> list[dict]:
     return blocks
 
 
-def build_blocks_from_document(doc: SdrDocument) -> list[dict]:
+def build_blocks_from_document(doc: SdrDocument) -> list[dict[str, Any]]:
     """Build Notion blocks from an :class:`SdrDocument`.
 
     The block builder is pure — it does not read environment variables,
@@ -273,10 +278,19 @@ def build_blocks_from_document(doc: SdrDocument) -> list[dict]:
     return _blocks_from_normalized(d)
 
 
-def build_blocks_from_dict(payload: dict) -> list[dict]:
+def build_blocks_from_dict(payload: dict[str, Any]) -> list[dict[str, Any]]:
     """Build Notion blocks from a dict payload.
 
     Accepts a fresh SDR JSON output **or** a snapshot envelope; the
-    envelope shape is unwrapped via :func:`_normalize_payload`.
+    envelope shape is unwrapped via :func:`_normalize_payload`. The file comes
+    from the user, so a part of the wrong type raises ``ValueError``.
     """
-    return _blocks_from_normalized(_normalize_payload(payload))
+    try:
+        normalized = _normalize_payload(payload)
+        for key, _heading, _columns in _SECTION_ORDER:
+            rows = normalized.get(key) or []
+            if not isinstance(rows, list) or not all(isinstance(row, dict) for row in rows):
+                raise ValueError(f"'{key}' is not a list of objects")
+        return _blocks_from_normalized(normalized)
+    except (AttributeError, TypeError) as exc:
+        raise ValueError(f"a part has the wrong type ({exc})") from exc

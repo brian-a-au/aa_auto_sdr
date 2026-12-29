@@ -17,14 +17,6 @@ from aa_auto_sdr.api.client import AaClient
 from aa_auto_sdr.core.exceptions import ApiError, ReportSuiteNotFoundError
 
 
-def test_records_returns_empty_list_for_none() -> None:
-    assert fetch._records(None) == []
-
-
-def test_records_wraps_single_dict() -> None:
-    assert fetch._records({"a": 1}) == [{"a": 1}]
-
-
 def test_int_returns_default_on_non_coercible_value() -> None:
     # str that isn't a number → ValueError → default.
     assert fetch._int({"k": "not-an-int"}, "k") == 0

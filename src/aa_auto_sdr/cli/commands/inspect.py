@@ -21,7 +21,7 @@ from aa_auto_sdr.api.client import AaClient
 from aa_auto_sdr.api.models import FetchStatus
 from aa_auto_sdr.api.resilience import RetryPolicy
 from aa_auto_sdr.cli._filters import apply_filters
-from aa_auto_sdr.cli.list_output import annotate_cells, build_footer, render_records
+from aa_auto_sdr.cli.list_output import annotate_cells, build_footer, reject_list_options, render_records
 from aa_auto_sdr.core import credentials
 from aa_auto_sdr.core.exceptions import (
     AaAutoSdrError,
@@ -149,7 +149,7 @@ def _list_per_component(
     columns: list[str],
     sort_allowlist: tuple[str, ...],
     retry_policy: RetryPolicy | None = None,
-    name_match: str = "insensitive",  # v1.9.0
+    name_match: fetch.NameMatchStrategy = "insensitive",  # v1.9.0
 ) -> int:
     """Generic list-X handler: resolve identifier → fetch per RSID → flatten →
     filter → render. Pattern 9B.3 — one start/complete pair covers all five
@@ -158,6 +158,17 @@ def _list_per_component(
     logger.info("command_start command=%s", command, extra={"command": command})
     exit_code = ExitCode.GENERIC.value
     try:
+        refused = reject_list_options(
+            format_name=format_name,
+            output=_resolve_output(output),
+            sort_field=sort_field,
+            limit=limit,
+            sort_allowlist=sort_allowlist,
+        )
+        if refused is not None:
+            exit_code = refused
+            return exit_code
+
         client, rc = _bootstrap(profile, retry_policy=retry_policy)
         if client is None:
             exit_code = rc
@@ -210,7 +221,7 @@ def _list_per_component(
                 return exit_code
             except AaAutoSdrError as e:
                 print(f"error: {e}", flush=True, file=sys.stderr)
-                exit_code = ExitCode.GENERIC.value
+                exit_code = e.exit_code.value
                 return exit_code
             for item in items:
                 row = asdict(item)
@@ -341,7 +352,7 @@ def run_describe_reportsuite(
     format_name: str | None,
     output: str | None,
     retry_policy: RetryPolicy | None = None,
-    name_match: str = "insensitive",  # v1.9.0
+    name_match: fetch.NameMatchStrategy = "insensitive",  # v1.9.0
 ) -> int:
     """Print metadata + per-component counts for one RS (or several on multi-match)."""
     started_ms = time.monotonic()
@@ -351,6 +362,11 @@ def run_describe_reportsuite(
     )
     exit_code = ExitCode.GENERIC.value
     try:
+        refused = reject_list_options(format_name=format_name, output=_resolve_output(output))
+        if refused is not None:
+            exit_code = refused
+            return exit_code
+
         client, rc = _bootstrap(profile, retry_policy=retry_policy)
         if client is None:
             exit_code = rc
@@ -418,7 +434,7 @@ def run_describe_reportsuite(
                 return exit_code
             except AaAutoSdrError as e:
                 print(f"error: {e}", flush=True, file=sys.stderr)
-                exit_code = ExitCode.GENERIC.value
+                exit_code = e.exit_code.value
                 return exit_code
 
             record: dict[str, Any] = {
