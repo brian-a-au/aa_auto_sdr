@@ -786,11 +786,12 @@ def run(argv: list[str]) -> int:
     second `run()` call in the same process, or a caller that uses the lookup
     after `run()`, from reading the `--config` file of an earlier run.
 
-    The printed notices, the timings and the color theme are module state too.
+    The printed notices, the caches, the timings and the color theme are module state too.
     Each run starts without those of an earlier one."""
-    from aa_auto_sdr.core import colors, credentials, notices, timings
+    from aa_auto_sdr.core import colors, credentials, notices, run_state, timings
 
     notices.reset()
+    run_state.reset()
     timings.disable()
     timings.clear()
     colors.set_theme("default")

@@ -188,6 +188,7 @@ SELF_TESTS = {
     "test_a_wrong_jq_filter_is_reported",
     "test_the_source_scan_sees_each_kind_of_read",
     "test_a_wrong_json_example_is_reported",
+    "test_the_check_reports_a_planted_write",
 }
 _NOT_OURS = set(sys.stdlib_module_names) | {"pytest"}
 

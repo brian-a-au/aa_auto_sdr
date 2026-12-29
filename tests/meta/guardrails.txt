@@ -5,6 +5,7 @@ contracts/test_definitions_contract.py
 contracts/test_diff_laws.py
 contracts/test_flag_matrix.py
 contracts/test_flag_values.py
+contracts/test_git.py
 contracts/test_harness.py
 contracts/test_history.py
 contracts/test_input_files.py

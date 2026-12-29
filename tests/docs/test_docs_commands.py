@@ -33,8 +33,8 @@ WRONG_ON_PURPOSE = {
 
 # Options of other programs. The program must be named in the same paragraph or in the name of the file.
 OTHER_PROGRAMS = {
-    "git": {"--initial-branch", "--local", "--check", "--cached", "--show-toplevel", "--only"}
-    | {"--abbrev-ref", "--symbolic-full-name"},
+    "git": {"--initial-branch", "--local", "--check", "--cached", "--show-toplevel"}
+    | {"--abbrev-ref", "--symbolic-full-name", "--only", "--allow-empty"},
     "uv": {"--all-extras", "--upgrade", "--reinstall", "--no-sync", "--check", "--offline", "--no-project", "--python"},
     "pip": {"--only-binary"},
     "gh": {"--squash", "--match-head-commit", "--auto", "--ref", "--body-file"},

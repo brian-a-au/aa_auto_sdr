@@ -38,6 +38,7 @@ from aa_auto_sdr.pipeline import models, single, workers
 from aa_auto_sdr.pipeline.models import RunResult
 from aa_auto_sdr.snapshot.git import GitOpResult
 from tests.contracts._harness import ACTIONS, CLIENT_ACTIONS, RSID, RSID_2, Result, Workspace, fake_handle, raw_suite
+from tests.contracts._notion import NotionServer, connect
 
 RSID_3 = "demo.test"
 NAME = "Demo Production"  # the name of RSID in the fixture
@@ -746,6 +747,8 @@ def test_a_run_starts_with_the_module_state_of_a_first_run(three: Workspace, mon
         return real(argv)
 
     monkeypatch.setattr(cli_main, "_run", record)
+    monkeypatch.setenv("NOTION_REGISTRY_DATABASE_ID", "db1")
+    connect(monkeypatch, NotionServer())
     run, before, left = Runs(three), "nothing", {}
     commands: dict[str, Callable[[], Any]] = {
         **{name: functools.partial(three.action, name) for name in ACTIONS},

@@ -544,7 +544,8 @@ uv run aa_auto_sdr <RSID> --watch --interval 1h --git-commit --git-push
 
 **Auto-init:** First `--git-commit` on a non-repo directory runs:
 `git init --initial-branch=main`, `git config --local commit.gpgsign false`,
-writes `README.md`, creates the initial commit.
+writes `README.md`, creates the initial commit. A `README.md` that is
+already there stays as it is, and the initial commit is then empty.
 
 **Remote configuration:** Run `git remote add origin <url>` inside the
 snapshot directory before using `--git-push`. The first push then sets the
