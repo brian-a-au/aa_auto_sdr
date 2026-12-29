@@ -16,15 +16,16 @@ import logging
 from dataclasses import dataclass, field
 from typing import Any, NotRequired, TypedDict
 
+from aa_auto_sdr.core.run_state import run_cache
 from aa_auto_sdr.output.notion_blocks import rich_text
 from aa_auto_sdr.sdr.document import SdrDocument
 
 logger = logging.getLogger(__name__)
 
-# Module-level cache: database_id → (data_source_id, db_properties).
-# Populated lazily by _resolve_data_source; cleared between tests (and on
-# explicit refresh) via clear_data_source_cache().
-_DATA_SOURCE_CACHE: dict[str, tuple[str, dict[str, Any]]] = {}
+# Cache for one run: database_id → (data_source_id, db_properties).
+# Populated lazily by _resolve_data_source; cleared for each watch publish,
+# between tests, and on explicit refresh via clear_data_source_cache().
+_DATA_SOURCE_CACHE: dict[str, tuple[str, dict[str, Any]]] = run_cache()
 
 
 def clear_data_source_cache() -> None:
@@ -256,7 +257,7 @@ def _resolve_data_source(client: Any, database_id: str) -> tuple[str, dict[str, 
     we resolve the first data source and read the property schema from it.
 
     Results are cached in :data:`_DATA_SOURCE_CACHE` (keyed by ``database_id``)
-    so that batch and watch runs resolve each database only once. Call
+    so that a batch run resolves each database only once. Call
     :func:`clear_data_source_cache` to force a fresh round-trip.
     """
     if database_id in _DATA_SOURCE_CACHE:

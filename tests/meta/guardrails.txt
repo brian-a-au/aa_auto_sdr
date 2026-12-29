@@ -5,6 +5,7 @@ contracts/test_definitions_contract.py
 contracts/test_diff_laws.py
 contracts/test_flag_matrix.py
 contracts/test_flag_values.py
+contracts/test_git.py
 contracts/test_harness.py
 contracts/test_history.py
 contracts/test_input_files.py
@@ -14,6 +15,7 @@ contracts/test_outputs.py
 contracts/test_recorded.py
 contracts/test_saved_captures.py
 contracts/test_streams.py
+docs/test_docs_applies_to.py
 docs/test_docs_commands.py
 docs/test_docs_contract.py
 docs/test_docs_examples.py

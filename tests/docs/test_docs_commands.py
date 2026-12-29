@@ -33,8 +33,8 @@ WRONG_ON_PURPOSE = {
 
 # Options of other programs. The program must be named in the same paragraph or in the name of the file.
 OTHER_PROGRAMS = {
-    "git": {"--initial-branch", "--local", "--check", "--cached", "--show-toplevel", "--only"}
-    | {"--abbrev-ref", "--symbolic-full-name"},
+    "git": {"--initial-branch", "--local", "--check", "--cached", "--show-toplevel"}
+    | {"--abbrev-ref", "--symbolic-full-name", "--only", "--allow-empty"},
     "uv": {"--all-extras", "--upgrade", "--reinstall", "--no-sync", "--check", "--offline", "--no-project", "--python"},
     "pip": {"--only-binary"},
     "gh": {"--squash", "--match-head-commit", "--auto", "--ref", "--body-file"},
@@ -242,6 +242,25 @@ def test_page_names_every_option(page: str) -> None:
     named = set(_FLAG.findall(_expand_braces(read(ROOT / page))))
     missing = sorted(option for option in options(hidden=False) - named if option.startswith("--"))
     assert not missing, f"{page} does not name these options: {missing}. Say there what each one does."
+
+
+def explained_options(text: str) -> set[str]:
+    """The options in a heading, in the first cell of a table row, or at the start of a list item."""
+    places = re.findall(r"^(?:#+ .*|\|(?:\\\||[^|])*|- `[^`]*`)", _expand_braces(text), re.MULTILINE)
+    return set(_FLAG.findall("\n".join(places)))
+
+
+def test_the_reference_explains_every_option() -> None:
+    """A mention in the text about another option is not an explanation."""
+    missing = sorted(
+        o for o in options(hidden=False) - explained_options(read(ROOT / "docs/CLI_REFERENCE.md")) if o[1] == "-"
+    )
+    assert not missing, f"docs/CLI_REFERENCE.md mentions these options at most. Give each one a table row: {missing}"
+
+
+def test_only_a_heading_a_first_cell_or_a_list_item_explains_an_option() -> None:
+    text = "## `--a`\n| `--b X \\| --c` | not with `--d` |\n- `--list-{e,f}`: see `--g`\nRejected with `--h`."
+    assert explained_options(text) == {"--a", "--b", "--c", "--list-e", "--list-f"}
 
 
 _OPTION = r"`(--[a-z][\w-]*)[^`|]*`"

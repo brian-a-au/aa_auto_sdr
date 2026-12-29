@@ -23,10 +23,15 @@ All notable changes to this project will be documented in this file. Format foll
 - **The template output lists every component that it leaves out.** A component with no name and no description, or with no column to write to, was lost with no message. A template that cannot be read gives an error message.
 - **Secrets are masked in more forms.** Logs and error messages now mask the credential in use, also in JSON, in a URL and in structured log fields.
 - **Profiles are checked before they are saved.** `--profile-import` refuses a file with a value that cannot be used, e.g., a list or `true`, and exits 10. `--profile-show` prints an empty line and not `None` for a missing value.
+- **`--git-commit` leaves your `README.md` alone.** When it made a repository in a folder that already had a `README.md`, it replaced that file with its own text. The first commit is now empty in that case.
+- **`--git-push` sets a new upstream branch only when the branch has none.** After a refused push, any failure of the check for an upstream was read as "no upstream", and the tool pushed to `origin` and changed the upstream.
+- A `git:` snapshot gives exit code 16 when git cannot be started, e.g., because of missing permissions. Such a run ended in a traceback.
+- `--watch --format notion` reads the columns of the registry database again for each publish. It used the columns from its start, so after a change to the database each new row lacked a value or was refused until a restart.
 - A report suite that is given twice is used once, for every command. `--stats` counted it twice.
 - `--dry-run` lists the quality report file.
 - With `--output -`, the JSON result holds the quality verdict.
 - A bad `--sort`, `--limit` or `--format` is reported before the sign-in.
+- The help of `--notion-registry-database`, the text for exit code 2 and an error of `--quality-policy` no longer name old releases of the tool.
 - Tables on the terminal stay aligned, and a name cannot add a line to a report or send control characters to the terminal.
 - A name cannot add HTML to a `pr-comment` diff.
 - Rewriting a CSV report keeps the mode of the file.

@@ -124,6 +124,15 @@ _WRONG = {
     "half a character": "\ud800",
     "a control character": "a\x0bb",
 }
+# Text that is almost right, e.g. a date with a wrong month and a good offset. A check of the shape can miss it.
+_NEARLY: dict[str, Callable[[str], str]] = {
+    "with a wrong first part": lambda text: re.sub(r"^\w+", "x", text),
+    "with a wrong second part": lambda text: re.sub(r"^(\w+\W+)\w+", r"\1x", text),
+    "with numbers out of range": lambda text: re.sub(r"\d", "9", text),
+    "cut": lambda text: text[:-1],
+    "without its last part": lambda text: re.sub(r"\W+\w+$", "", text),
+    "with more behind it": lambda text: f"{text} x",
+}
 Path_ = tuple[str | int, ...]
 
 
@@ -133,6 +142,7 @@ class Damage:
 
     path: Path_
     kind: str
+    value: object
     payload: dict[str, Json]
 
     def __str__(self) -> str:
@@ -167,10 +177,13 @@ def _set(payload: Json, path: Path_, value: object) -> None:
 def damaged(payload: dict[str, Json]) -> Iterator[Damage]:
     text = json.dumps(payload)
     for path in _paths(payload):
-        for kind, value in _WRONG.items():
+        old, wrong = _get(payload, path), dict(_WRONG)
+        if isinstance(old, str) and re.search(r"\w\W+\w", old):  # text with parts: a time, a version, an id
+            wrong |= {kind: new for kind, change in _NEARLY.items() if (new := change(old)) != old}
+        for kind, value in wrong.items():
             changed = json.loads(text)
             _set(changed, path, value)
-            yield Damage(path, kind, changed)
+            yield Damage(path, kind, value, changed)
 
 
 def _report(problems: dict[str, list[str]], rule: str) -> None:
@@ -203,33 +216,39 @@ def test_damaged_snapshots_in_every_comparison(golden: dict[str, dict[str, Json]
     (suite / f"{_FIRST}.json").write_text(json.dumps(good), encoding="utf-8")
     window = trending.WindowSpec("1w", _NOW - timedelta(weeks=8), _NOW)
     problems: dict[str, list[str]] = defaultdict(list)
-    read = 0
+    read: dict[str, int] = defaultdict(int)
+
+    def diff(payload: dict[str, Json]) -> None:
+        bad = validate_envelope(copy.deepcopy(payload))
+        for a, b in ((good, bad), (bad, good)):
+            report = compare(a, b, extended_fields=True)
+            for fmt in diff_cmd._VALID_FORMATS:
+                diff_cmd.render_report(report, fmt=fmt, side_by_side=True)
+
+    # The others read the store, which holds a good capture and the damaged one.
+    def trend(_payload: dict[str, Json]) -> None:
+        reports = [trending.compute_trending(snapshot_dir=suite.parent, rsid=RSID, window=window)]
+        for fmt in trending._VALID_FORMATS:
+            trending._render(reports, fmt=fmt)
+
+    def watch(_payload: dict[str, Json]) -> None:
+        compare(_SnapshotStoreAdapter(suite.parent).latest(RSID) or good, good)
+
+    def prune(_payload: dict[str, Json]) -> None:
+        store.prune_snapshots(suite.parent, retention.RetentionPolicy(keep_last=1), dry_run=True)
+
     for damage in damaged(golden["envelope"]):
-        try:
-            bad = validate_envelope(copy.deepcopy(damage.payload))
-        except SnapshotError:
-            continue
-        except Exception as exc:
-            problems[_where(exc)].append(str(damage))
-            continue
-        read += 1
-        try:
-            for a, b in ((good, bad), (bad, good)):
-                report = compare(a, b, extended_fields=True)
-                for fmt in diff_cmd._VALID_FORMATS:
-                    diff_cmd.render_report(report, fmt=fmt, side_by_side=True)
-            (suite / f"{_LAST}.json").write_text(json.dumps(damage.payload), encoding="utf-8")
-            reports = [trending.compute_trending(snapshot_dir=suite.parent, rsid=RSID, window=window)]
-            for fmt in trending._VALID_FORMATS:
-                trending._render(reports, fmt=fmt)
-            previous = _SnapshotStoreAdapter(suite.parent).latest(RSID)
-            if previous is not None:
-                compare(previous, good)
-        except SnapshotError:
-            continue
-        except Exception as exc:
-            problems[_where(exc)].append(str(damage))
-    assert read > 100
+        (suite / f"{_LAST}.json").write_text(json.dumps(damage.payload), encoding="utf-8")
+        for reader in (diff, trend, watch, prune):
+            try:
+                reader(damage.payload)
+                read[f"{reader.__name__} {damage.kind in _NEARLY}"] += 1
+            except SnapshotError:
+                continue
+            except Exception as exc:
+                problems[_where(exc)].append(f"{reader.__name__}: {damage}")
+    assert len(read) == 8
+    assert min(read.values()) > 50, read
     _report(problems, _TYPED)
 
 
@@ -246,7 +265,7 @@ def _merged(good: dict[str, Json], damages: list[Damage]) -> dict[str, Json]:
     payload = copy.deepcopy(good)
     for number, damage in enumerate(damages):
         if (rows_at := _rows_at(damage.path)) is None:
-            _set(payload, damage.path, _WRONG[damage.kind])
+            _set(payload, damage.path, damage.value)
             continue
         table = damage.path[:rows_at]
         row = copy.deepcopy(_get(damage.payload, table)[0])
@@ -357,7 +376,7 @@ def test_damaged_quality_policies(tmp_path: Path) -> None:
     problems: dict[str, list[str]] = defaultdict(list)
     changes = list(damaged(policy))
     for text in ("(", "[", "*", "a{99999999999999999999}", "(" * 5000, "(?P<a>.)(?P<a>.)", "\\"):
-        changes.append(Damage(("naming", "metrics", "pattern"), text[:30], copy.deepcopy(policy)))
+        changes.append(Damage(("naming", "metrics", "pattern"), text[:30], text, copy.deepcopy(policy)))
         changes[-1].payload["naming"]["metrics"]["pattern"] = text
     for damage in changes:
         path.write_text(json.dumps(damage.payload), encoding="utf-8")

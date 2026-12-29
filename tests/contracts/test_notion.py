@@ -6,23 +6,38 @@ calls from the run itself, so a new action, error type or request is covered at 
 from __future__ import annotations
 
 import errno
+import inspect
+import itertools
 import json
 import os
 import shutil
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator
 from pathlib import Path
 from typing import Any
 
 import httpx
+import notion_client
 import pytest
 
 from aa_auto_sdr.core.exit_codes import ExitCode
-from aa_auto_sdr.output.notion_database import PROPERTY_SCHEMA, clear_data_source_cache
+from aa_auto_sdr.output import notion_database
+from aa_auto_sdr.output.notion_database import PROPERTY_SCHEMA, REQUIRED_PROPERTIES, clear_data_source_cache
 from aa_auto_sdr.output.notion_registry import REGISTRY_FILENAME, collect_superseded, load_registry
 from aa_auto_sdr.sdr.document import COMPONENT_FAMILIES
 from tests.contracts import _notion
-from tests.contracts._harness import ACTIONS, RSID, RSID_2, Action, Result, Workspace, fake_handle, raw_suite
+from tests.contracts._harness import (
+    ACTIONS,
+    RSID,
+    RSID_2,
+    Action,
+    Result,
+    Workspace,
+    fake_handle,
+    raw_suite,
+    watch_cycles,
+)
 from tests.contracts._notion import NotionServer, broken_limit, connect, faults
+from tests.contracts.test_diff_laws import document
 from tests.contracts.test_outputs import HOSTILE, SURROGATE
 
 FAULTS = faults()
@@ -35,6 +50,7 @@ NOTION_RUNS: dict[str, Action] = {name: action for name, action in ACTIONS.items
 PUBLISHING = [n for n in NOTION_RUNS if "--format" in n or n == "push_to_notion"]
 KEEPS_RUNNING = {"watch --format notion": "a failed publish waits for the next cycle, and the user stops the loop"}
 SCHEMA = {name: {"type": spec["type"]} for name, spec in PROPERTY_SCHEMA.items()}
+REQUIRED = {name: SCHEMA[name] for name in REQUIRED_PROPERTIES}
 ORPHANS = {RSID: {"current": "page9001", "superseded": ["page9002", "page9003"]}}
 
 
@@ -48,7 +64,6 @@ def start(ws: Workspace, name: str) -> tuple[NotionServer, Path]:
     """A new Notion with nothing in it, and the registry file as the command expects it."""
     registry = ws.root / REGISTRY_FILENAME
     registry.unlink(missing_ok=True)
-    clear_data_source_cache()
     server = NotionServer(schema={} if name == "notion_repair_database" else dict(SCHEMA))
     if name == "notion_prune_orphans":
         registry.write_text(json.dumps(ORPHANS), encoding="utf-8")
@@ -140,7 +155,6 @@ def test_a_failure_at_any_call_loses_no_page(ws: Workspace) -> None:
                 if repeat:
                     run(ws, name)
                 first = len(server.calls)
-                clear_data_source_cache()
                 server.fail = lambda n, at=first + number: FAULTS["ConnectError"] if n == at else None
                 result = run(ws, name)
                 more = len(server.calls) > first + number
@@ -149,7 +163,6 @@ def test_a_failure_at_any_call_loses_no_page(ws: Workspace) -> None:
                 if lost := lost_pages(server, registry, result):
                     failures.append(f"{label}: nothing records the page {lost}")
                 server.fail = lambda _n: None
-                clear_data_source_cache()
                 again = run(ws, name)
                 suites = 2 if "batch" in name else 1
                 if again.code != 0 or len(server.pages) != suites or len(server.rows) != suites:
@@ -193,6 +206,93 @@ def test_a_registry_that_cannot_be_written_or_read_loses_no_page(
             if name not in KEEPS_RUNNING and result.code == 0:
                 failures.append(f"{name}, registry {content!r}: exit code 0")
     report(failures, "The registry holds the only record of the page IDs. Do not replace it, and name a page it lacks.")
+
+
+# --- The columns of the registry database, which other people can change -------------
+
+_SDR: dict[str, Any] = {"report_suite": {"rsid": RSID, "name": "Suite", "currency": "USD"}, "captured_at": "2026-01-02"}
+_ROW: dict[str, Any] = {"database_id": "db1", "rsid": RSID, "detail_page_id": "page1", "company": "Acme"}
+# Every function that uses the columns, with a call of it.
+SCHEMA_USERS: dict[str, Callable[[Any], Any]] = {
+    "repair_database": lambda c: notion_database.repair_database(c, database_id="db1", dry_run=False),
+    "upsert_row": lambda c: notion_database.upsert_row(c, doc=document(), **_ROW),
+    "upsert_row_from_dict": lambda c: notion_database.upsert_row_from_dict(c, payload_dict=_SDR, **_ROW),
+}
+READS_ONCE = {"upsert_row", "upsert_row_from_dict"}  # a batch reads the columns once, for all of its suites
+CHANGES_BY_OTHERS: dict[str, Callable[[dict[str, Any]], Any]] = {
+    "nothing": lambda _schema: None,
+    "a column is added": lambda schema: schema.update(Company=SCHEMA["Company"]),
+    "a column is added with a wrong type": lambda schema: schema.update(Company={"type": "number"}),
+    "a column is removed": lambda schema: schema.pop("Metrics", None),
+}
+
+
+def two_steps(first: str, change: str, then: str, *, lost: bool, forget: bool) -> tuple[Any, ...]:
+    """What `then` returns and leaves in Notion. `forget` clears the cache before it, as in a new process."""
+    server = NotionServer(schema=dict(REQUIRED))
+    client = _notion._REAL_CLIENT(auth="x", client=httpx.Client(transport=httpx.MockTransport(server)))
+    client._max_retries = 0
+    clear_data_source_cache()
+    server.fail = lambda _n: server.lose_answers if lost else None
+    try:
+        SCHEMA_USERS[first](client)
+    except notion_client.errors.RequestTimeoutError:
+        assert lost
+    server.fail = None
+    CHANGES_BY_OTHERS[change](server.schema)
+    if forget:
+        clear_data_source_cache()
+    try:
+        outcome = repr(SCHEMA_USERS[then](client))
+    except (notion_database.NotionRegistryError, notion_client.errors.APIResponseError) as exc:
+        outcome = repr(exc)
+    return outcome, server.schema, server.rows
+
+
+def test_a_step_never_uses_columns_that_changed_since() -> None:
+    """Each function does the same after another one as in a new process, also when the answer to a change was lost."""
+    takes = {"client", "database_id"}
+    users = {
+        name
+        for name, function in inspect.getmembers(notion_database, inspect.isfunction)
+        if not name.startswith("_") and takes <= set(inspect.signature(function).parameters)
+    }
+    assert users == set(SCHEMA_USERS), "add the function to SCHEMA_USERS"
+    failures, stale = [], set()
+    for first, then, change, lost in itertools.product(SCHEMA_USERS, SCHEMA_USERS, CHANGES_BY_OTHERS, (False, True)):
+        got, expected = (two_steps(first, change, then, lost=lost, forget=forget) for forget in (False, True))
+        if got == expected:
+            continue
+        if then in READS_ONCE and change != "nothing":
+            stale.add(then)
+        else:
+            failures.append(f"{first}{', answer lost' * lost}, {change}, {then}: {got[0]} instead of {expected[0]}")
+    assert stale == READS_ONCE, "this test sees no stale columns, or an entry of READS_ONCE is not needed"
+    report(failures, "Read the columns again before a repair, and forget them after an attempt to change them.")
+
+
+def test_a_watch_cycle_uses_the_columns_of_now(ws: Workspace) -> None:
+    """A long run sees that the database was repaired, or lost a column."""
+    name = "watch --format notion"
+
+    def row(schema: dict[str, Any], *between: Callable[[], Any]) -> set[str]:
+        server, _registry = start(ws, name)
+        server.schema = schema
+        watch_cycles(ws, *(lambda step=step: step(server) for step in between))
+        result = run(ws, name)
+        assert result.code == 0, result
+        return {key for properties in server.rows.values() for key in properties}
+
+    for before, now in ((REQUIRED, SCHEMA), (SCHEMA, REQUIRED)):
+
+        def change(server: NotionServer, _now: dict[str, Any] = now) -> None:
+            server.schema = _now
+            fewer = raw_suite()
+            del fewer["metrics"][0]
+            ws.handle.getMetrics.side_effect = fake_handle([fewer]).getMetrics.side_effect
+
+        ws.handle.getMetrics.side_effect = fake_handle().getMetrics.side_effect
+        assert row(before, change) == row(now) != row(before), "clear the cached columns for each publish of --watch"
 
 
 def many_rows(count: int, text: str) -> dict[str, Any]:

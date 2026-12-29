@@ -46,6 +46,8 @@ def git_show(*, ref: str, path: str, repo_root: Path) -> str:
         )
     except FileNotFoundError as exc:  # git not installed
         raise SnapshotResolveError(f"git binary not found: {exc}") from exc
+    except OSError as exc:
+        raise SnapshotResolveError(f"git could not be started: {exc}") from exc
 
     if result.returncode != 0:
         stderr = result.stderr.decode("utf-8", errors="replace").strip() or "(no stderr)"
@@ -126,6 +128,11 @@ this directory and re-invoke `aa_auto_sdr --git-commit --git-push`.
 """
 
 
+def _english() -> dict[str, str]:
+    """The environment for a call whose message the tool reads."""
+    return {**os.environ, "LC_ALL": "C"}
+
+
 def is_git_repository(path: Path) -> bool:
     """True iff `path` is the ROOT of a git working tree (not just inside one).
 
@@ -148,9 +155,7 @@ def _probe_git_repository(path: Path) -> bool:
         return False
     if not stat.S_ISDIR(path_mode):
         return False
-    probe_env = os.environ.copy()
-    probe_env["LC_ALL"] = "C"
-    result = _run_git(["rev-parse", "--show-toplevel"], cwd=path, timeout_s=5, env=probe_env)
+    result = _run_git(["rev-parse", "--show-toplevel"], cwd=path, timeout_s=5, env=_english())
     if result.returncode != 0:
         metadata = path / ".git"
         try:
@@ -186,7 +191,8 @@ def git_init_snapshot_repo(snapshot_dir: Path, *, _already_checked: bool = False
     - `git init --initial-branch=main`
     - `git config --local commit.gpgsign false` (avoid unattended GPG prompts)
     - Writes `README.md` identifying the directory as an aa_auto_sdr snapshot store.
-    - Creates the initial commit with that README.
+    - Creates the initial commit with that README. When the directory already has
+      a `README.md`, that file stays as it is and the initial commit is empty.
     """
     try:
         if not _already_checked and _probe_git_repository(snapshot_dir):
@@ -214,12 +220,17 @@ def git_init_snapshot_repo(snapshot_dir: Path, *, _already_checked: bool = False
         )
 
     readme_path = snapshot_dir / "README.md"
+    content = ["--only", "--", "README.md"]
     try:
-        readme_path.write_text(_SNAPSHOT_README, encoding="utf-8")
-        add = _run_git(["add", "--", "README.md"], cwd=snapshot_dir)
+        if os.path.lexists(readme_path):
+            content = ["--allow-empty"]
+            add = None
+        else:
+            readme_path.write_text(_SNAPSHOT_README, encoding="utf-8")
+            add = _run_git(["add", "--", "README.md"], cwd=snapshot_dir)
     except (OSError, subprocess.TimeoutExpired) as exc:
         return GitOpResult(ok=False, error_kind="GitInitError", error_message=f"initial README/add failed: {exc}")
-    if add.returncode != 0:
+    if add is not None and add.returncode != 0:
         return GitOpResult(
             ok=False,
             error_kind="GitInitError",
@@ -228,7 +239,7 @@ def git_init_snapshot_repo(snapshot_dir: Path, *, _already_checked: bool = False
 
     try:
         commit = _run_git(
-            ["commit", "--only", "-m", "Initial commit: aa_auto_sdr snapshot store", "--", "README.md"],
+            ["commit", "-m", "Initial commit: aa_auto_sdr snapshot store", *content],
             cwd=snapshot_dir,
         )
     except (OSError, subprocess.TimeoutExpired) as exc:
@@ -323,11 +334,14 @@ def generate_commit_message(
 
 
 def _origin_without_upstream(cwd: Path, *, timeout_s: int) -> bool:
-    """True when a remote named `origin` exists and the current branch follows no remote branch."""
+    """True when a remote named `origin` exists and git says that the current branch follows no remote branch.
+
+    Any other failure of the second call leaves that open, so the branch is not given a new upstream."""
     if _run_git(["remote", "get-url", "origin"], cwd=cwd, timeout_s=timeout_s).returncode != 0:
         return False
     upstream = ["rev-parse", "--abbrev-ref", "--symbolic-full-name", "@{upstream}"]
-    return _run_git(upstream, cwd=cwd, timeout_s=timeout_s).returncode != 0
+    result = _run_git(upstream, cwd=cwd, timeout_s=timeout_s, env=_english())
+    return result.returncode != 0 and "no upstream configured" in result.stderr
 
 
 def git_commit_snapshot(

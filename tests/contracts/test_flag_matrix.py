@@ -26,6 +26,7 @@ from tests.contracts._flags import (
     Stage,
     action_options,
     exclusive_with,
+    forms_that_apply,
     options,
     parser,
     stage,  # noqa: F401  (fixture)
@@ -106,6 +107,27 @@ def test_the_matrix_reports_both_kinds_of_mismatch(stage: Stage) -> None:  # noq
         "list_metrics: --limit is applied now, so remove it from IGNORED",
         "list_metrics takes --open and ignores it",
     ]
+
+
+def test_every_item_of_a_list_counts(stage: Stage) -> None:  # noqa: F811
+    """`a,b` is not the same as `a` or `b`. Spaces and the order make no difference."""
+    lists = [o for o, a in options().items() if re.search(r"CSV|omma-separated", f"{a.metavar} {a.help}")]
+    assert {"--ignore-fields", "--show-only"} <= set(lists)
+    checked, found = 0, []
+    for option in lists:
+        first, second = SAMPLES[option][0].split(",")
+        for form in forms_that_apply(option):
+            values = (f"{first},{second}", f" {second} , {first}", first, second)
+            both, turned, *single = (stage.run(stage.command(form, option, value)[1]) for value in values)
+            if both.refused:
+                continue
+            checked += 1
+            if not both.same_as(turned, option):
+                found.append(f"{form} {option}: the order or a space changes the result")
+            if any(both.same_as(one, option) for one in single):
+                found.append(f"{form} {option} {first},{second}: one of the two does nothing")
+    assert checked > len(lists)
+    assert not found, "Split the text at the commas and strip each item:\n" + "\n".join(found)
 
 
 def _both_orders(stage: Stage, first: list[str], second: list[str]) -> list[str]:  # noqa: F811
