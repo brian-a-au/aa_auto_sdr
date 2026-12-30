@@ -15,6 +15,7 @@ import copy
 import html
 import io
 import json
+import logging
 import os
 import re
 import shlex
@@ -370,6 +371,9 @@ def run(folder: Path, command: str, client: AaClient) -> str:
         contextlib.redirect_stderr(errors),
     ):
         code = run_tool(shlex.split(command.replace("\\\n", " "))[1:])
+    for handler in logging.root.handlers[:]:  # Windows cannot delete a log file that is still open.
+        logging.root.removeHandler(handler)
+        handler.close()
     if code not in (0, 3):  # 3 is the result of a diff that found changes.
         raise SystemExit(f"{command} ended with exit code {code}.\n{errors.getvalue()}")
     return printed.getvalue()
