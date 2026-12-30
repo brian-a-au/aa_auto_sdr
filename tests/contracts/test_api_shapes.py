@@ -473,13 +473,17 @@ TOKEN, DISCOVERY = "token", "discovery/me"
 
 
 class FakeAdobe:
-    """Answers every HTTP request of the process. `fault` breaks one request, for `times` calls."""
+    """Answers every HTTP request of the process. `fault` breaks one request, for `times` calls.
+
+    No row has the field `absent`.
+    """
 
     def __init__(self) -> None:
         self.requests: list[str] = []
         self.broken = ""
         self.fault = Fault()
         self.times = 0
+        self.absent = ""
 
     def key(self, request: requests.PreparedRequest) -> str:
         """The name of a request: its path, and its page for a later page."""
@@ -501,7 +505,7 @@ class FakeAdobe:
                 raise self.fault.raises(f"{request.url} {request.headers.get('Authorization')} {form} {LONG}")
             return self._response(request, self.fault.status, self.fault.body)
         query = dict(parse_qsl((request.url or "").partition("?")[2]))
-        return self._response(request, 200, self._good(key, query.get("expansion", "").split(",")))
+        return self._response(request, 200, self._good(key, query.get("expansion", "").split(","), self.absent))
 
     @staticmethod
     def _response(request: requests.PreparedRequest, status: int, body: Any) -> requests.Response:
@@ -512,14 +516,14 @@ class FakeAdobe:
         return response
 
     @staticmethod
-    def _good(key: str, asked: list[str]) -> Any:
+    def _good(key: str, asked: list[str], absent: str = "") -> Any:
         path, _, page = key.partition(" page ")
         if path.startswith(TOKEN):
             return {"access_token": "made.up.token", "expires_in": 86_400}
         if path == DISCOVERY:
             return {"imsOrgs": [{"companies": [{"globalCompanyId": "testco", "companyName": "Test"}]}]}
         family = next(f for part, f in _LISTINGS.items() if part in path)
-        unasked = _ON_REQUEST.get(family, set()) - set(asked)
+        unasked = _ON_REQUEST.get(family, set()) - set(asked) | {absent}
         rows = [{k: v for k, v in row.items() if k not in unasked} for row in _rows(family)]
         if family in UNPAGED:
             return rows
@@ -663,6 +667,33 @@ def test_each_fetcher_asks_for_every_field_that_it_reads(adobe: FakeAdobe) -> No
             assert sent == expected, f"{name}, call {number}: ask the SDK for the full rows, e.g., extended_info=True"
     kept = {row["id"]: row for row in FakeAdobe._good("api/testco/segments", ["tags"])["content"]}
     assert all("tags" in row and "definition" not in row for row in kept.values())
+
+
+def _outcome(call: Callable[[AaClient], Any], client: AaClient) -> str:
+    try:
+        return repr(call(client))
+    except AaAutoSdrError as exc:
+        return type(exc).__name__
+
+
+def test_a_field_that_adobe_leaves_out_of_every_row_stops_no_fetch(adobe: FakeAdobe) -> None:
+    """The SDK can look for a column that Adobe did not send. The result is what the rows without the field give."""
+    client = _sign_in()
+    cases, failures = 0, []
+    for name, fetcher in FETCHERS.items():
+        rows = _rows(fetcher.family)
+        for adobe.absent in sorted({field for row in rows for field in row}):
+            kept = [{k: v for k, v in row.items() if k != adobe.absent} for row in rows]
+            for call in fetcher.calls:
+                cases += 1
+                try:
+                    sent = _outcome(call, client)
+                except Exception as exc:
+                    sent = f"{type(exc).__name__} escaped"
+                if sent != (expected := _outcome(call, _client(kept))):
+                    failures.append(f"{name} with no {adobe.absent!r}: {sent[:200]}\n    and not {expected[:200]}")
+    assert cases > 100
+    _report(failures)
 
 
 def _leaks(text: str) -> Iterator[str]:

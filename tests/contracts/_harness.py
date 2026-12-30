@@ -16,8 +16,11 @@ import signal
 import sys
 import time
 import traceback
+from collections.abc import Callable
 from dataclasses import dataclass, field
+from datetime import datetime, timedelta, tzinfo
 from pathlib import Path
+from types import SimpleNamespace
 from typing import Any
 from unittest.mock import MagicMock
 
@@ -248,6 +251,26 @@ def ws(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Workspace:
     workspace = Workspace(root, home, {"creds": str(tmp_path / "creds.json")}, handle, monkeypatch)
     _save_captures(workspace, tmp_path)
     return workspace
+
+
+def watch_cycles(ws: Workspace, *between: Callable[[], Any]) -> None:
+    """Let `--watch` run one cycle more than there are functions here. Each function runs while watch waits,
+    and the clock then shows two hours more. Ctrl+C ends the run after the last cycle."""
+    waits = 0
+
+    def now(tz: tzinfo) -> datetime:
+        return datetime.now(tz) + timedelta(hours=2 * waits)
+
+    def wait(_sleeper: object, _seconds: float) -> None:
+        nonlocal waits
+        if waits == len(between):
+            signal.raise_signal(signal.SIGINT)
+        else:
+            between[waits]()
+            waits += 1
+
+    ws.monkeypatch.setattr("aa_auto_sdr.cli.commands.watch.datetime", SimpleNamespace(now=now))
+    ws.monkeypatch.setattr("aa_auto_sdr.cli.commands.watch._RealSleeper.sleep", wait)
 
 
 def _save_captures(ws: Workspace, folder: Path) -> None:

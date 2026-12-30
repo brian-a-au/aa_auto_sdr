@@ -24,7 +24,7 @@ from aa_auto_sdr.cli.parser import build_parser
 from aa_auto_sdr.core.exceptions import AuthError
 from aa_auto_sdr.core.exit_codes import ExitCode
 from tests.contracts._harness import RSID, Workspace
-from tests.docs._markdown import CONTRIBUTOR_DOCS, ROOT, USER_DOCS, Command, commands, commands_in, read, rel
+from tests.docs._markdown import CONTRIBUTOR_DOCS, ROOT, USER_DOCS, Command, code, commands, commands_in, read, rel
 
 # Commands that the docs show because they are wrong.
 WRONG_ON_PURPOSE = {
@@ -33,8 +33,8 @@ WRONG_ON_PURPOSE = {
 
 # Options of other programs. The program must be named in the same paragraph or in the name of the file.
 OTHER_PROGRAMS = {
-    "git": {"--initial-branch", "--local", "--check", "--cached", "--show-toplevel", "--only"}
-    | {"--abbrev-ref", "--symbolic-full-name"},
+    "git": {"--initial-branch", "--local", "--check", "--cached", "--show-toplevel"}
+    | {"--abbrev-ref", "--symbolic-full-name", "--only", "--allow-empty"},
     "uv": {"--all-extras", "--upgrade", "--reinstall", "--no-sync", "--check", "--offline", "--no-project", "--python"},
     "pip": {"--only-binary"},
     "gh": {"--squash", "--match-head-commit", "--auto", "--ref", "--body-file"},
@@ -130,6 +130,43 @@ def test_a_wrong_command_is_reported(signed_out: Workspace, line: str) -> None:
 def test_exempt_commands_are_still_in_the_docs() -> None:
     shown = {command.text for path in USER_DOCS for command in commands(path)}
     assert set(WRONG_ON_PURPOSE) <= shown, "remove the unused entry from WRONG_ON_PURPOSE"
+
+
+# --- cron -------------------------------------------------------------------
+
+# Five time fields or a name such as @daily, and then a command.
+_CRON = re.compile(r"\s*(?:@[a-z]+|(?:[\d*][\d*/,-]*\s+){3}[\w*][\w*/,-]*\s+[\w*][\w*/,-]*)\s+\S")
+
+
+def cron_problems(text: str) -> Iterator[str]:
+    """Cron reads one line as one job. A backslash does not continue it, and a bare % ends the command."""
+    for line in filter(_CRON.match, text.splitlines()):
+        if line.rstrip().endswith("\\"):
+            yield f"cron does not continue a line, so write the job on one line: {line.strip()}"
+        if re.search(r"(?<!\\)%", line):
+            yield f"cron reads % as the end of the command, so write \\%: {line.strip()}"
+
+
+def test_documented_cron_jobs_work_when_pasted() -> None:
+    blocks = [block for path in USER_DOCS + CONTRIBUTOR_DOCS for block in code(path) if block.lang is not None]
+    assert any(_CRON.match(line) for block in blocks for line in block.text.splitlines()), "no cron job found"
+    found = [f"{block.where}: {problem}" for block in blocks for problem in cron_problems(block.text)]
+    assert not found, "Correct these cron jobs:\n" + "\n".join(found)
+
+
+@pytest.mark.parametrize(
+    ("text", "wrong"),
+    [
+        ("0 9 * * 1 cd /x && uv run aa_auto_sdr demo.prod \\\n  --auto-snapshot", True),
+        ("*/15 0-6 * jan mon-fri aa_auto_sdr demo.prod \\\n  --auto-snapshot", True),
+        ("@daily aa_auto_sdr demo.prod \\\n  --auto-snapshot", True),
+        ("0 2 * * * aa_auto_sdr demo.prod --output-dir /r/$(date +%Y)", True),
+        ("0 2 * * * aa_auto_sdr demo.prod --output-dir /r/$(date +\\%Y)", False),
+        ("aa_auto_sdr demo.prod \\\n  --output-dir /r/$(date +%Y)", False),
+    ],
+)
+def test_a_wrong_cron_job_is_reported(text: str, wrong: bool) -> None:
+    assert bool(list(cron_problems(text))) is wrong
 
 
 # --- the order of --diff ----------------------------------------------------
@@ -242,6 +279,25 @@ def test_page_names_every_option(page: str) -> None:
     named = set(_FLAG.findall(_expand_braces(read(ROOT / page))))
     missing = sorted(option for option in options(hidden=False) - named if option.startswith("--"))
     assert not missing, f"{page} does not name these options: {missing}. Say there what each one does."
+
+
+def explained_options(text: str) -> set[str]:
+    """The options in a heading, in the first cell of a table row, or at the start of a list item."""
+    places = re.findall(r"^(?:#+ .*|\|(?:\\\||[^|])*|- `[^`]*`)", _expand_braces(text), re.MULTILINE)
+    return set(_FLAG.findall("\n".join(places)))
+
+
+def test_the_reference_explains_every_option() -> None:
+    """A mention in the text about another option is not an explanation."""
+    missing = sorted(
+        o for o in options(hidden=False) - explained_options(read(ROOT / "docs/CLI_REFERENCE.md")) if o[1] == "-"
+    )
+    assert not missing, f"docs/CLI_REFERENCE.md mentions these options at most. Give each one a table row: {missing}"
+
+
+def test_only_a_heading_a_first_cell_or_a_list_item_explains_an_option() -> None:
+    text = "## `--a`\n| `--b X \\| --c` | not with `--d` |\n- `--list-{e,f}`: see `--g`\nRejected with `--h`."
+    assert explained_options(text) == {"--a", "--b", "--c", "--list-e", "--list-f"}
 
 
 _OPTION = r"`(--[a-z][\w-]*)[^`|]*`"

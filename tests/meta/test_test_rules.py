@@ -36,6 +36,20 @@ def test_a_test_sees_nothing_of_the_developer(tmp_path_factory: pytest.TempPathF
     assert not set(os.environ) & {*conftest._CREDENTIAL_VARIABLES, *conftest._SETTING_VARIABLES}
 
 
+def test_git_reads_no_setting_of_the_developer() -> None:
+    """A signing key, a hook folder or another default branch would change what the git tests do."""
+
+    def settings(**extra: str) -> set[str]:
+        command = ["git", "config", "--list", "--show-scope"]
+        listed = subprocess.run(command, env={**os.environ, **extra}, capture_output=True, encoding="utf-8", check=True)
+        return set(listed.stdout.splitlines())
+
+    ours = {f"command\t{conftest._GIT_SETTINGS['GIT_CONFIG_KEY_0']}={conftest._GIT_SETTINGS['GIT_CONFIG_VALUE_0']}"}
+    assert settings() == ours
+    Path("planted").write_text("[commit]\n\tgpgsign = true\n", encoding="utf-8")
+    assert settings(GIT_CONFIG_GLOBAL="planted") == ours | {"global\tcommit.gpgsign=true"}
+
+
 def _environment_reads(tree: ast.Module, readers: set[str]) -> set[str]:
     """Literal names in `os.environ.get("X")`, `os.environ["X"]`, `os.getenv("X")` and calls of `readers`."""
     names = set()
@@ -188,6 +202,8 @@ SELF_TESTS = {
     "test_a_wrong_jq_filter_is_reported",
     "test_the_source_scan_sees_each_kind_of_read",
     "test_a_wrong_json_example_is_reported",
+    "test_the_check_reports_a_planted_write",
+    "test_only_a_heading_a_first_cell_or_a_list_item_explains_an_option",
 }
 _NOT_OURS = set(sys.stdlib_module_names) | {"pytest"}
 

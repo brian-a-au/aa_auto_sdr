@@ -128,17 +128,37 @@ class NotionServer:
         self.calls.append(f"{request.method} {path}")
         if self.fail and (fault := self.fail(number)):
             return fault(request)
+        return self.answer(request)
+
+    def answer(self, request: httpx.Request) -> httpx.Response:
+        call = f"{request.method} {request.url.path.removeprefix('/v1/')}"
         body = json.loads(request.content) if request.content else {}
         if problem := broken_limit(body, len(request.content)):
-            self.refused.append(f"{self.calls[-1]}: {problem}")
+            self.refused.append(f"{call}: {problem}")
             return _answer(400, object="error", code="validation_error", message=problem)
         for route, handler in _ROUTES.items():
-            if match := re.fullmatch(route, self.calls[-1]):
+            if match := re.fullmatch(route, call):
                 return handler(self, body, *match.groups())
-        raise AssertionError(f"NotionServer has no answer for {self.calls[-1]}: add a route")
+        raise AssertionError(f"NotionServer has no answer for {call}: add a route")
+
+    def lose_answers(self, request: httpx.Request) -> httpx.Response:
+        """A fault for `fail`: the server does what it is asked, and the answer to a change never arrives."""
+        answer = self.answer(request)
+        if request.method == "PATCH":
+            raise httpx.ReadTimeout("planted")
+        return answer
+
+    def wrong_row(self, properties: dict[str, Any]) -> httpx.Response | None:
+        """Notion refuses a row with a property that the database does not have, or has with another type."""
+        for name, value in properties.items():
+            if self.schema.get(name, {}).get("type") not in value:
+                return _answer(400, object="error", code="validation_error", message=f"{name} is not a property")
+        return None
 
     def create_page(self, body: dict[str, Any]) -> httpx.Response:
         if "data_source_id" in body["parent"]:
+            if refusal := self.wrong_row(body["properties"]):
+                return refusal
             page_id = self._new_id("row")
             self.rows[page_id] = body["properties"]
         else:
@@ -150,6 +170,8 @@ class NotionServer:
     def update_page(self, body: dict[str, Any], page_id: str) -> httpx.Response:
         if body.get("archived"):
             self.archived.add(page_id)
+        elif refusal := self.wrong_row(body["properties"]):
+            return refusal
         else:
             self.rows[page_id] = body["properties"]
         return _answer(200, id=page_id)
@@ -179,8 +201,12 @@ class NotionServer:
         return _answer(200, results=found)
 
     def change_schema(self, body: dict[str, Any], _source: str) -> httpx.Response:
-        self.schema |= body["properties"]
+        self.schema |= {name: {**spec, "type": next(iter(spec))} for name, spec in body["properties"].items()}
         return _answer(200, id="source")
+
+    def create_database(self, body: dict[str, Any]) -> httpx.Response:
+        self.change_schema(body["initial_data_source"], "source")
+        return _answer(200, id="db1", url="https://www.notion.so/db1")
 
     def table_rows(self, page_id: str) -> list[str]:
         """The text of each cell of each table row of a page, header rows included."""
@@ -194,7 +220,7 @@ _ROUTES: dict[str, Callable[..., httpx.Response]] = {
     r"GET blocks/(\w+)/children": NotionServer.children,
     r"DELETE blocks/(\w+)": NotionServer.delete,
     r"GET databases/(\w+)": lambda *_a: _answer(200, data_sources=[{"id": "source"}]),
-    r"POST databases": lambda *_a: _answer(200, id="db1", url="https://www.notion.so/db1"),
+    r"POST databases": NotionServer.create_database,
     r"GET data_sources/(\w+)": lambda s, *_a: _answer(200, properties=s.schema),
     r"POST data_sources/(\w+)/query": NotionServer.query,
     r"PATCH data_sources/(\w+)": NotionServer.change_schema,

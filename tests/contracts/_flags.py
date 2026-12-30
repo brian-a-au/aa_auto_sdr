@@ -64,7 +64,7 @@ SAMPLES: dict[str, tuple[str, ...]] = {
     "--filter": ("aaa",),
     "--format": ("json",),
     "--git-message": ("a message",),
-    "--ignore-fields": ("name",),
+    "--ignore-fields": ("name,description",),
     "--interval": ("1h",),
     "--keep-last": ("1",),
     "--keep-since": ("1w",),
@@ -98,14 +98,14 @@ SAMPLES: dict[str, tuple[str, ...]] = {
     "--run-summary-json": ("{new}.summary.json",),
     "--sample": ("1",),
     "--sample-seed": ("3",),
-    "--show-only": ("segments",),
+    "--show-only": ("segments,metrics",),
     "--snapshot-dir": ("{new}",),
     "--sort": ("name",),
     "--template": ("{template}",),
     "--template-organization": ("Acme",),
     "--trending-window": ("500w",),
     "--warn-threshold": ("0",),
-    "--watch-threshold": ("0",),
+    "--watch-threshold": ("50",),
     "--workers": ("2",),
 }
 
@@ -115,6 +115,7 @@ COMPANIONS: dict[str, tuple[str, ...]] = {
     "--auto-prune": ("--snapshot", "--keep-last", "1"),
     "--git-message": ("--git-commit",),
     "--git-push": ("--git-commit",),
+    "--ignore-fields": ("--extended-fields",),
     "--keep-last": ("--snapshot", "--auto-prune"),
     "--keep-since": ("--snapshot", "--auto-prune"),
     "--output": ("--format", "json"),
@@ -201,6 +202,7 @@ _LOCAL = _OFFLINE | _COMPARISON | _STORE | _OUTPUT  # prints or changes somethin
 _NOTION = _LOCAL - {"--dry-run", "--yes"}
 _GENERATES = _BATCH | _LISTING | _COMPARISON | _CONSENT
 _WATCH = _BATCH | _LISTING | _COMPARISON | _CONSENT | _NAMES | {"--audit-naming", "--auto-snapshot", "--flag-stale"}
+_WATCH -= {"--extended-fields", "--ignore-fields"}
 _WATCH |= {"--notion-force-new", "--open", "--show-timings", "--snapshot"}
 
 IGNORED: dict[str, frozenset[str]] = {
@@ -481,9 +483,12 @@ class Stage:
         """The files that the run changed. Puts every one of them back."""
         now = self._tree()
         changed: dict[str, Any] = dict.fromkeys(self._before.keys() - now.keys())
-        for path, stamp in now.items():
+        for path, stamp in sorted(now.items()):
             if self._stamps.get(path) != stamp:
-                changed[_stable(path)] = _content(Path(path))
+                name = _stable(path)
+                while name in changed:  # two files that differ only in the time of their name
+                    name += " and later"
+                changed[name] = _content(Path(path))
                 if path not in self._before:
                     os.unlink(path)
         if changed:
@@ -612,6 +617,17 @@ def stage(ws: Workspace, tmp_path: Path) -> Stage:
         self.trace.append(f"sleep {seconds}")
 
     patch.setattr("time.sleep", nap)
+
+    metrics = ws.handle.getMetrics.side_effect
+
+    def drifting(*args: Any, **kwargs: Any) -> Any:
+        """The second cycle of --watch finds a new name and a new description."""
+        rows = metrics(*args, **kwargs)
+        if self._cycles:
+            rows[0]["name"], rows[1]["description"] = "New name", "New description"
+        return rows
+
+    ws.handle.getMetrics.side_effect = drifting
 
     # --watch runs two cycles: its first wait moves the clock, the second one ends the run.
     def wait(_sleeper: object, _seconds: float) -> None:

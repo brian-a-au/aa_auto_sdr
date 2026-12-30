@@ -273,10 +273,10 @@ Profiles live in `~/.aa/orgs/<name>/`. Snapshots are profile-scoped: `~/.aa/orgs
 | `--fail-fast` | Cancel pending workers on first failure | Batch |
 | `--sample N`, `--sample-seed N`, `--sample-stratified` | Subset RSIDs before dispatch | Batch |
 | `--snapshot` / `--auto-snapshot` | Persist a snapshot (profile-scoped; `default` store without `--profile`) | Generate |
-| `--auto-prune` + `--keep-last N` / `--keep-since DUR` | Retention policy | Snapshot |
+| `--auto-prune` + `--keep-last N` / `--keep-since DUR` | Retention policy | Generate/Batch/Watch (`--keep-*` also with `--prune-snapshots`) |
 | `--snapshot-dir PATH` | Override the active snapshot directory | Snapshot/Diff/Trending/Watch |
-| `--name-match {exact,insensitive,fuzzy}` | Name-resolution strategy (default `insensitive`) | All |
-| `--max-retries`, `--retry-base-delay`, `--retry-max-delay` | Tune transient-failure retries | All |
+| `--name-match {exact,insensitive,fuzzy}` | Name-resolution strategy (default `insensitive`) | Generate/Batch, list/inspect, stats, inventory |
+| `--max-retries`, `--retry-base-delay`, `--retry-max-delay` | Tune transient-failure retries | Commands that call Adobe |
 | `--log-level`, `--log-format {text,json}`, `--quiet` / `-q` | Logging controls | All |
 | `--show-timings` | Per-stage timings to stderr at end of run | Generate |
 | `--run-summary-json PATH \| -` | Structured JSON run summary | Generate/Batch |
@@ -435,7 +435,7 @@ Exit 11 or 12 at the start of a run comes from the company check. HTTP 401 or 40
 - [Installation](INSTALLATION.md) — platform setup, install methods, optional extras
 - [Configuration](CONFIGURATION.md) — credential sources, OAuth scopes, profiles, diagnostics
 - [CLI Reference](CLI_REFERENCE.md) — every flag with semantics and examples
-- [Use Cases & Best Practices](USE_CASES.md) — scenario playbooks, automation, CI/CD
+- [Use Cases](USE_CASES.md) — an example for each scenario, schedules, CI/CD
 - [Snapshot & Diff](SNAPSHOT_DIFF.md) — snapshot format, resolver tokens, diff semantics
 - [Output Formats](OUTPUT_FORMATS.md) — formats, aliases, file layouts
 - [Notion Setup](NOTION_SETUP.md) — Notion publishing and the SDR Registry

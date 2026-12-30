@@ -68,7 +68,7 @@ Likely causes:
 - A flag was combined with a mutually-exclusive flag (e.g. `--diff` + `<RSID>`).
 - `--prune-snapshots` invoked on a non-interactive stdin without `--yes` and without
   `--dry-run` — the confirmation prompt cannot be answered, so the run
-  refuses with USAGE rather than silently no-op (changed in v1.2.1).
+  refuses with USAGE rather than silently no-op.
 
 What to try:
 - Run `aa_auto_sdr --help` to see the full surface.

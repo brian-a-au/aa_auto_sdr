@@ -245,7 +245,10 @@ class _NotionWatchPublisher:
     def publish(self, *, snapshot_path: Path, rsid: str) -> None:
         from aa_auto_sdr.cli.commands.push_to_notion import publish_payload_to_notion
         from aa_auto_sdr.core.json_io import read_json
+        from aa_auto_sdr.output.notion_database import clear_data_source_cache
 
+        # Watch runs for days, and the database can be repaired or changed meanwhile.
+        clear_data_source_cache()
         payload = read_json(snapshot_path)
         publish_payload_to_notion(
             self.client,

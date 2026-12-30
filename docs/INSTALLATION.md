@@ -195,11 +195,11 @@ uv sync --reinstall
 
 ## Security
 
-`config.json` and `.env` are already in `.gitignore` — never commit credentials. Use a dedicated service-account integration for automated runs and rotate the client secret periodically. Locally written artifacts (snapshots, output files, `~/.aa/orgs/` profiles) are unrelated to Adobe and safe to keep on disk.
+`config.json` and `.env` are already in `.gitignore` — never commit credentials. Use a dedicated service-account integration for automated runs and rotate the client secret periodically. The tool only reads from Adobe Analytics, but a person who gets your credential can read your data with it. Locally written artifacts (snapshots, output files, `~/.aa/orgs/` profiles) are unrelated to Adobe and safe to keep on disk.
 
 ## Project layout
 
-The on-disk module map is in the README's [Project Structure](../README.md#project-structure) section. It is descriptive — you don't need to know it to install or run the tool.
+The [Project structure](../CONTRIBUTING.md#project-structure) section of `CONTRIBUTING.md` shows the main files. You do not need it to install or run the tool.
 
 ## Next steps
 

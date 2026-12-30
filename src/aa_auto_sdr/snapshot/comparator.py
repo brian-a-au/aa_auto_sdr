@@ -3,7 +3,7 @@
 Adopts two patterns from cja_auto_sdr/diff/comparator.py (audited 2026-04-26):
   * generic ID-keyed loop with parameterized field-allowlist
   * value normalization (whitespace strip, NaN/None/'' equivalence,
-    order-insensitive 'tags'/'categories')
+    order-insensitive 'tags'/'categories' and lists in 'compatibility')
 
 See v0.7 design spec §5 + §5.1 for design rationale."""
 
@@ -40,6 +40,10 @@ _COMPONENT_TYPES = (
 
 # §5.1 — list fields whose semantic content is set-like (sort before compare).
 ORDER_INSENSITIVE_LIST_FIELDS = {"tags", "categories"}
+
+# Objects in which every list is set-like, at any depth. Adobe sends e.g.
+# `compatibility.functions` in another order from one call to the next.
+_ORDER_INSENSITIVE_OBJECTS = {"compatibility"}
 
 # v1.9.0 — fields suppressed from diff output by default. Pass
 # extended_fields=True (CLI: --extended-fields) to include them.
@@ -351,7 +355,7 @@ def _diff_dict(
 
 def _normalize_value(value: Any, *, field_name: str) -> Any:
     """§5.1 normalization: strip strings, treat None/NaN/'' equivalently,
-    sort order-insensitive list fields by repr."""
+    sort order-insensitive list fields by repr, and the lists in `compatibility`."""
     if value is None:
         return ""
     if isinstance(value, float) and math.isnan(value):
@@ -360,4 +364,15 @@ def _normalize_value(value: Any, *, field_name: str) -> Any:
         return value.strip()
     if isinstance(value, list) and field_name in ORDER_INSENSITIVE_LIST_FIELDS:
         return sorted((_normalize_value(v, field_name="") for v in value), key=repr)
+    if isinstance(value, dict) and field_name in _ORDER_INSENSITIVE_OBJECTS:
+        return _sort_lists(value)
+    return value
+
+
+def _sort_lists(value: Any) -> Any:
+    """`value` with every list in it sorted, and every key, because the sort is by repr."""
+    if isinstance(value, dict):
+        return {key: _sort_lists(value[key]) for key in sorted(value)}
+    if isinstance(value, list):
+        return sorted((_sort_lists(item) for item in value), key=repr)
     return value

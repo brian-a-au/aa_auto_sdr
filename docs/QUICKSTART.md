@@ -113,6 +113,20 @@ You need these four values:
 
 ## Step 2: Install the Tool
 
+This step installs the tool from source. If you do not need the source, install it from PyPI instead, and go on with [Step 3](#step-3-configure-authentication):
+
+```bash
+# With uv
+uv tool install aa-auto-sdr
+
+# Or with pip and Python 3.11+
+pip install aa-auto-sdr
+
+aa_auto_sdr --version
+```
+
+To install `uv` first, see [2.1](#21-install-uv-package-manager). After an install from PyPI, leave out `uv run` in all commands of this guide.
+
 ### 2.1 Install uv Package Manager
 
 [`uv`](https://docs.astral.sh/uv/) is a modern Python package manager that's faster and more reliable than pip. ([What's a package manager?](https://realpython.com/what-is-pip/) — pip concepts apply to uv.)
@@ -780,7 +794,7 @@ auth error: ...
 
 ### `--list-reportsuites` returns empty (but auth succeeded)
 
-This is the most common first-run surprise.
+This is the most common first-run surprise. The command can also stop with exit 11 and the message "Sign-in worked, but this credential sees no Analytics company." The cause is the same.
 
 **Solution:** The integration's service account isn't on a Product Profile yet. Go back to [Step 1.5](#15-add-the-integration-to-a-product-profile) and add it to the Adobe Analytics Product Profile that contains your report suites. If it's already on a profile, try adding the `read_organizations` scope.
 

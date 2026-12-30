@@ -851,8 +851,7 @@ def build_parser() -> argparse.ArgumentParser:
         help=(
             "Override NOTION_REGISTRY_DATABASE_ID for this run. When set "
             "(via flag or env var), --format notion / --push-to-notion runs "
-            "also upsert a row into the named Notion SDR Registry database. "
-            "(v1.19.0)"
+            "also upsert a row into the named Notion SDR Registry database."
         ),
     )
     notion_group.add_argument(

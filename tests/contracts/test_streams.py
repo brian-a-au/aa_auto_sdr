@@ -24,6 +24,7 @@ from aa_auto_sdr.api.client import AaClient
 from aa_auto_sdr.cli.parser import build_parser
 from aa_auto_sdr.core.exceptions import ApiError
 from aa_auto_sdr.output import registry
+from tests.contracts._flags import IGNORED
 from tests.contracts._harness import (
     ACTIONS,
     CLIENT_ACTIONS,
@@ -391,6 +392,30 @@ def test_one_and_several_report_suites_fail_alike(ws: Workspace) -> None:
         bad
     )
     assert len(alike) >= 3, alike
+
+
+def test_several_report_suites_give_one_json_document(ws: Workspace) -> None:
+    """On stdout and in the file of --output. The document names each suite."""
+    checked, bad = set(), []
+    for name, action in ACTIONS.items():
+        if RSID not in action.argv or action.notion or name in {"watch", *TEXT_COMMANDS}:
+            continue  # watch prints one document for each event
+        at = action.argv.index(RSID) + 1
+        rest = [t for t in action.argv[at:] if t != RSID_2]
+        argv = [*ws.argv(type(action)((*action.argv[:at], RSID_2, *rest))), "--format", "json", "--output"]
+        printed = ws.run([*argv, "-"])
+        if printed.code == 2:
+            continue  # the command takes one suite
+        checked.add(name)
+        places, target = {"stdout": printed.out}, ws.root / f"{name}.json"
+        if "--output" not in IGNORED[name]:
+            ws.run([*argv, str(target)])
+            places["the file"] = target.read_text("utf-8") if target.is_file() else ""
+        for place, text in places.items():
+            if not is_json(text) or not all(f'"{rsid}"' in text for rsid in (RSID, RSID_2)):
+                bad.append(f"{name}: {place} is not one JSON document with both suites: {text[:120]!r}")
+    assert {"compare_with_prev", "trending_window"} <= checked, checked
+    assert not bad, "Collect the results of all suites and print them once:\n" + "\n".join(bad)
 
 
 def _refuse(*_args: Any, **_kwargs: Any) -> Any:
