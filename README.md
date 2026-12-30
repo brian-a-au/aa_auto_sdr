@@ -16,6 +16,8 @@ A **Solution Design Reference** lists what an analytics implementation collects 
 
 **The solution:** This tool reads every component of a report suite from the Adobe Analytics 2.0 API and writes the SDR for you. It can also save snapshots and show what changed between any two of them.
 
+![Slideshow of aa_auto_sdr in seven steps with sample data: generate the SDR of a report suite, review the components, extract Excel, JSON, Notion and Apache Ossie output, read formulas and rules as text, find quality issues, compare two snapshots, and track the changes over time](https://raw.githubusercontent.com/brian-a-au/aa_auto_sdr/main/docs/showcase.gif)
+
 ### How It Works
 
 1. **Sign in** with Adobe OAuth Server-to-Server credentials.
