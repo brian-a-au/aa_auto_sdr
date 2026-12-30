@@ -153,7 +153,8 @@ aa_auto_sdr/
 ├── scripts/
 │   ├── check_version_sync.py  # version drift gate
 │   ├── extract_release_notes.py  # CHANGELOG section for the GitHub Release
-│   └── build_sample_outputs.py  # deterministic sample generator
+│   ├── build_sample_outputs.py  # deterministic sample generator
+│   └── make_showcase.py  # README slideshow, docs/showcase.gif (needs Chrome and FFmpeg)
 ├── docs/                      # user-facing markdown (gitignored docs/superpowers/ excluded)
 ├── sample_outputs/            # representative outputs, generated from fixture
 ├── pyproject.toml

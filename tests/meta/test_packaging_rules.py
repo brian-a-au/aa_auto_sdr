@@ -208,6 +208,7 @@ SMALLEST_RUN: dict[str, tuple[str, ...]] = {
     "scripts/dependabot_review.py": ("--help",),
     "scripts/extract_release_notes.py": ("--help",),
     "scripts/import_every_module.py": (),
+    "scripts/make_showcase.py": ("--check",),
     "scripts/prune_actions_cache.py": ("--help",),
     "scripts/report_test_metrics.py": ("--help",),
 }
